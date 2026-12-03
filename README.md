@@ -67,7 +67,7 @@ docs/                plan, work plan and spike reports
 | `pnpm lint` | Biome check per package |
 | `pnpm format` / `pnpm check` | Biome format / check with fixes on the whole repo |
 | `pnpm test` | Unit tests (vitest) |
-| `pnpm e2e` | API e2e tests against `fila_test` (migrated automatically) |
+| `pnpm e2e` | API e2e (supertest), then the admin's Playwright e2e, both against `fila_test` (migrated and seeded automatically; Playwright starts its own API on :4100 and a production build of the web app on :3100, and uses the installed Chrome — set `PLAYWRIGHT_CHROMIUM=1` for the bundled Chromium) |
 | `pnpm db:up` / `db:down` | Start / stop Postgres (`docker compose`) |
 | `pnpm db:migrate` | `prisma migrate dev` + `prisma generate` |
 | `pnpm db:generate` | `prisma generate` (Prisma client in `apps/example-api/src/generated`, git-ignored) |
