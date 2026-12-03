@@ -1,0 +1,49 @@
+{
+  "name": "@fila-ts/example-api",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "nest build",
+    "start": "node --env-file-if-exists=.env --enable-source-maps dist/main.js",
+    "dev": "nest build && concurrently -k -n swc,api -c blue,green \"nest build --watch --preserveWatchOutput\" \"node --env-file-if-exists=.env --watch --enable-source-maps dist/main.js\"",
+    "typecheck": "tsc --noEmit",
+    "lint": "biome check .",
+    "test": "vitest run",
+    "test:e2e": "vitest run --config vitest.config.e2e.ts",
+    "generate": "prisma generate",
+    "db:generate": "prisma generate",
+    "db:migrate": "prisma migrate dev && prisma generate",
+    "db:seed": "prisma db seed",
+    "db:reset": "prisma migrate reset --force && prisma generate && prisma db seed"
+  },
+  "dependencies": {
+    "@fila-ts/core": "workspace:*",
+    "@fila-ts/nest": "workspace:*",
+    "@nestjs/common": "12.6.3",
+    "@nestjs/core": "12.6.3",
+    "@nestjs/platform-express": "12.6.3",
+    "@prisma/adapter-pg": "7.10.1",
+    "@prisma/client": "7.10.1",
+    "reflect-metadata": "0.2.2",
+    "rxjs": "7.8.2",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@faker-js/faker": "10.6.0",
+    "@nestjs/cli": "12.0.15",
+    "@nestjs/schematics": "12.0.17",
+    "@nestjs/testing": "12.6.3",
+    "@swc/cli": "0.8.2",
+    "@swc/core": "1.16.22",
+    "@types/node": "24.19.4",
+    "@types/supertest": "7.2.1",
+    "concurrently": "10.1.0",
+    "prisma": "7.10.1",
+    "supertest": "7.3.2",
+    "tsx": "4.23.15",
+    "typescript": "~6.0.3",
+    "vite": "8.4.1",
+    "vitest": "5.1.2"
+  }
+}

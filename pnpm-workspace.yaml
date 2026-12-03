@@ -1,0 +1,13 @@
+packages:
+  - packages/*
+  - apps/*
+
+allowBuilds:
+  "@swc/core": true
+  "@prisma/engines": true
+  prisma: true
+  esbuild: true
+
+permissions:
+  tsdown:
+    skills: false
