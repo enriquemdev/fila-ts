@@ -39,6 +39,8 @@ Tabla de asignación:
 | Lanes de implementación, tests, spikes | Opus 5.5 (subtarea en worktree) | high |
 | Revisión de ramas | Opus 5.5 (subtarea nueva, rol `review`) | high |
 
+> **Cuentas Claude**: repartir las subtareas Opus entre las dos instancias disponibles en T3, `claude_tiqui` ("Claude-Tiqui") y `claudeAgent` ("Claude Enrique"), alternando para balancear el uso. Las lanes en paralelo se reparten entre ambas.
+>
 > **GPT-6.1 Sol** queda reservado para **revisión adversarial**, solo cuando el usuario lo invoque explícitamente. El orquestador no lo lanza por iniciativa propia.
 
 ### Reglas de orquestación
