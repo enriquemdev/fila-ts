@@ -1,0 +1,59 @@
+{
+  "name": "@fila-ts/nest",
+  "version": "0.0.0",
+  "description": "NestJS module for fila-ts: generated CRUD endpoints with whitelisted querying.",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "@fila-ts/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./package.json": "./package.json"
+    }
+  },
+  "files": [
+    "dist",
+    "src"
+  ],
+  "scripts": {
+    "build": "tsdown",
+    "dev": "tsdown --watch --no-clean",
+    "typecheck": "tsc --noEmit",
+    "lint": "biome check .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@fila-ts/core": "workspace:*"
+  },
+  "peerDependencies": {
+    "@nestjs/common": "^12.0.0",
+    "@nestjs/core": "^12.0.0",
+    "reflect-metadata": "^0.2.0",
+    "rxjs": "^7.8.0",
+    "zod": "^4.6.0"
+  },
+  "devDependencies": {
+    "@nestjs/common": "12.6.3",
+    "@nestjs/core": "12.6.3",
+    "@nestjs/testing": "12.6.3",
+    "@types/node": "24.19.4",
+    "reflect-metadata": "0.2.2",
+    "rxjs": "7.8.2",
+    "tsdown": "0.23.8",
+    "typescript": "~6.0.3",
+    "vite": "8.4.1",
+    "vitest": "5.1.2",
+    "zod": "4.6.7"
+  }
+}
