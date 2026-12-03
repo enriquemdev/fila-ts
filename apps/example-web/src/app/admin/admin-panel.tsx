@@ -3,31 +3,32 @@
 import { Refine } from '@refinedev/core';
 import routerProvider from '@refinedev/nextjs-router/app';
 import { type ReactNode, Suspense } from 'react';
-import { stubDataProvider } from '@/lib/stub-data-provider';
+import { AdminShell } from '@/components/admin/admin-shell';
+import { createDataProvider, DEFAULT_API_URL } from '@/lib/data-provider';
+import { notificationProvider } from '@/lib/notification-provider';
+import { customersResource } from '@/resources/customers';
 
-// Placeholder until `FilaPanel` (WP1.3) owns this. Resources are declared with full paths so the
-// single catch-all route `app/admin/[[...slug]]` serves every resource page.
-const resources = [
-  {
-    name: 'customers',
-    list: '/admin/customers',
-    create: '/admin/customers/create',
-    edit: '/admin/customers/:id/edit',
-    show: '/admin/customers/:id',
-  },
-];
+// Placeholder until `FilaPanel` (WP1.3) owns this.
+const dataProvider = createDataProvider(process.env.NEXT_PUBLIC_API_URL ?? DEFAULT_API_URL);
+const resources = [customersResource];
 
 export function AdminPanel({ children }: { children: ReactNode }) {
   return (
     // Required with cacheComponents: Refine's router reads usePathname()/useSearchParams().
     <Suspense fallback={null}>
       <Refine
-        dataProvider={stubDataProvider}
+        dataProvider={dataProvider}
         routerProvider={routerProvider}
+        notificationProvider={notificationProvider}
         resources={resources}
-        options={{ syncWithLocation: true, disableTelemetry: true }}
+        options={{
+          syncWithLocation: true,
+          warnWhenUnsavedChanges: true,
+          mutationMode: 'pessimistic',
+          disableTelemetry: true,
+        }}
       >
-        {children}
+        <AdminShell>{children}</AdminShell>
       </Refine>
     </Suspense>
   );

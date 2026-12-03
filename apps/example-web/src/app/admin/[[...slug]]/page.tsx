@@ -1,5 +1,5 @@
-import { AdminHome } from './admin-home';
+import { AdminPage } from './admin-page';
 
-export default function AdminPage() {
-  return <AdminHome />;
+export default function Page() {
+  return <AdminPage />;
 }
