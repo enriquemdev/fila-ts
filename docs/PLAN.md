@@ -15,7 +15,7 @@ edición, vista, filtros, acciones, permisos y validación en ambos lados.
 |---|---|---|
 | `filament` (rama 5.x, v5.12) | 2026-12-01 | **Diseño de API y UX**: conceptos, nombres, features, comportamiento. Docs en `docs/` y `packages/*/docs/`. No reutilizable como código (PHP/Livewire). |
 | `refine` (v5) | 2026-09-10 | **Motor frontend**: `@refinedev/core` (data hooks, routing de resources, access control, notifications, auth), `react-hook-form` y `react-table` adapters, `nextjs-router`. `packages/refine-ui` = registry shadcn con DataTable, filtros, views, botones y layout → punto de partida de la UI. |
-| `shadcn-ui` (CLI 4.24) | 2026-12-03 | Primitivos UI. Componentes nuevos clave para formularios tipo Filament: `field`, `input-group`, `combobox`, `empty`, `item`, `spinner`, `kbd`, `button-group`, `sidebar`. Bases `radix`, `base` (Base UI), `aria`. |
+| `shadcn-ui` (CLI 4.24) | 2026-12-03 | Primitivos UI (usamos la base **Base UI**, default de shadcn 4.24). Componentes nuevos clave para formularios tipo Filament: `field`, `input-group`, `combobox`, `empty`, `item`, `spinner`, `kbd`, `button-group`, `sidebar`. Bases `radix`, `base` (Base UI), `aria`. |
 | `tablecn` | 2026-12-03 | Mejor referente de **UX de tabla avanzada** en shadcn: filter list con operadores por tipo, sort list, action bar para bulk actions, estado en URL. |
 | `shadcn-admin` | 2026-11-29 | Referente de **shell de admin** (sidebar, header, command palette, settings, auth pages). |
 | `nestjsx-crud` | 2022-12-07 (abandonado) | Solo ideas para el backend: parser/validator de query, whitelist (`allow`/`exclude`), joins. **No depender de él.** |
@@ -59,6 +59,7 @@ corre en el cliente sin round-trips. La autoridad (validación, permisos, querie
 - `nestjsx/crud` está muerto y solo soporta TypeORM. El adapter de Refine para Nest depende de él.
   → Escribimos nuestro propio **query compiler** (CrudFilters → query del ORM) con whitelist derivada del resource.
 - Validación con **zod** compartido (zod 4) para tener un solo schema en ambos lados. `nestjs-zod` 5.6 no soporta Nest 12 → pipe de validación propio.
+- **Metadata del modelo**: Prisma 7 no la expone en runtime con suficiente detalle → `@fila-ts/nest` incluye un **generador Prisma propio** que el host añade a su `schema.prisma` (ver `docs/spikes/S1-prisma.md`).
 
 ## 4. Arquitectura propuesta
 

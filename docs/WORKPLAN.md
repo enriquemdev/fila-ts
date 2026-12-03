@@ -112,7 +112,25 @@ F3   DSL fluida │ widgets │ import/export │ tenancy │ i18n │ CLI gener
 - **Objetivo**: confirmar Refine 5 (`core`, `nextjs-router` app router, `react-hook-form`, `react-table`) en Next 16.5 / React 19.3. Confirmar que un paquete UI interno (compilado con tsdown, con `"use client"` preservado) con clases Tailwind se estiliza en la app vía `@source`. Y que los tokens de shadcn del host aplican a los componentes del paquete.
 - **Entregable**: `docs/spikes/S3-next-refine.md` con configuración recomendada (build del paquete, exports, `transpilePackages` vs. paquete precompilado).
 
-### WP0.1 · Scaffold del monorepo (Opus, sobre `main`, tras S1–S3)
+### Resultado de los spikes (2026-12-03) — decisiones vinculantes para WP0.1+
+Detalle en [`docs/spikes/`](spikes/). Resumen:
+- **ESM en todo el monorepo** (Nest 12 es ESM-only). TypeScript 6.0.x, `experimentalDecorators` + `emitDecoratorMetadata` en `packages/nest` y `apps/example-api`.
+- **Paquetes compilados con tsdown 0.23**. Convención única de `exports` para los tres paquetes:
+  `{ "@fila-ts/source": "./src/index.ts", "development": "./src/index.ts" (solo core y react), "types": "./dist/index.d.ts", "default": "./dist/index.js" }`.
+  - `tsc` usa `customConditions: ["@fila-ts/source"]` y vitest `ssr.resolve.conditions`, así que typecheck y tests no dependen de `dist/`.
+  - Next en dev resuelve `development` → fuente con HMR (Turbopack transpila el workspace; sin `transpilePackages`). Node siempre usa `dist/`.
+  - `publishConfig.exports` elimina las condiciones de fuente al publicar.
+  - tsdown: `platform: neutral` (core, react), `node` + `fixedExtension: false` (nest), **`unbundle: true` en react** (si no, se pierde `"use client"`).
+  - tsdown no hace typecheck, así que cada paquete tiene `tsc --noEmit`.
+  - En watch se usa `--no-clean`.
+- **Nest**: un controlador generado por resource en `FilaModule.forRoot/forRootAsync` (`ConfigurableModuleBuilder.setExtras`). La validación usa la nativa de Nest 12 (`StandardSchemaValidationPipe`) con `exceptionFactory` → 422 `{ statusCode, message, errors }`. Builder SWC; dev con `nest build --watch` + `node --watch`. vitest 5 sin `unplugin-swc`.
+- **Prisma 7**: el runtime no expone metadata suficiente → **generador Prisma propio** (`@prisma/generator-helper`) que emite `metadata.ts` (modelos, campos, relaciones, enums, uniques y mapa constraint→campos). La librería tipa contra `PrismaClientLike`/`PrismaDelegateLike` propios, nunca contra el cliente del host. El compiler coerciona valores según el tipo del campo (Int, fechas ISO, `mode: insensitive` solo en String). Errores: P2002→422 con campo, P2025→404, P2003→409; nunca se reenvía el mensaje de Prisma. No usar `prisma init`; los scripts corren `migrate` + `generate`.
+- **Next 16.5 + Refine 5**: un catch-all `app/admin/[[...slug]]` sirve todos los resources si las rutas de Refine se declaran como paths completos. `<Refine>` va dentro de `<Suspense>` (por `cacheComponents`), y `FilaPanel` lo incluye. Usar `useId` (Next mantiene rutas ocultas montadas) y ejecutar `next typegen` antes de `tsc`.
+- **UI**: primitivos con **Base UI** (default de shadcn 4.24). El paquete exporta `styles.css` con `@source`; el host añade `@import "@fila-ts/react/styles.css"`. Todo lo que tenga contexto global (react, next, refine, react-query, react-table, rhf, next-themes, sonner, zod) es **peer**. Las variantes `cva` van en archivos aparte (HMR). shadcn 4.24 usa el paquete `cn`.
+- **pnpm 12**: `allowBuilds` para `@swc/core`, `prisma`, `@prisma/engines` y similares. Denegar el permiso `skills` de tsdown. Biome fijado a 2.6.9 (2.6.10 es demasiado reciente para la política de pnpm), con `unsafeParameterDecoratorsEnabled` y `useImportType` desactivado en código Nest.
+- Pins: `@tanstack/react-table` 8.21.x, `prisma`/`@prisma/client`/`@prisma/adapter-pg` 7.10.x, `typescript` ~6.0.3.
+
+### WP0.1 · Scaffold del monorepo (subtarea Opus en worktree, tras S1–S3; la revisa el orquestador)
 - Raíz: pnpm workspace, Turborepo, `tsconfig.base.json` (TS 6, strict), Biome, vitest workspace, `packageManager`/`engines`, scripts `dev/build/typecheck/lint/test/e2e`.
 - `packages/core`, `packages/nest`, `packages/react` vacíos pero compilando, con exports y build según los spikes.
 - `apps/example-api`: Nest 12, Prisma 7, `docker-compose.yml` con Postgres 17 (BD `fila_dev` y `fila_test`). Schema: `User`, `Customer`, `Product`, `Order`, `OrderItem` (con enum de status). Seed realista con ~200 registros por tabla.
