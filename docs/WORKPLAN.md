@@ -39,6 +39,8 @@ Tabla de asignación:
 | Lanes de implementación, tests, spikes | Opus 5.5 (subtarea en worktree) | high |
 | Revisión de ramas | Opus 5.5 (subtarea nueva, rol `review`) | high |
 
+> **GPT-6.1 Sol** queda reservado para **revisión adversarial**, solo cuando el usuario lo invoque explícitamente. El orquestador no lo lanza por iniciativa propia.
+
 ### Reglas de orquestación
 1. **Commit antes de delegar.** Las subtareas con `isolation: "worktree"` parten del último commit y no ven cambios sin commitear.
 2. **Una lane = un worktree = una rama** `wp/<id>-<slug>`, creada desde `main`.
