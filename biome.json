@@ -65,6 +65,12 @@
           }
         }
       }
+    },
+    {
+      "includes": ["apps/example-web/src/components/ui/**"],
+      "linter": {
+        "enabled": false
+      }
     }
   ]
 }
