@@ -38,8 +38,10 @@ describe('admin customers (fila_test)', () => {
   let app: INestApplication<App>;
   let prisma: PrismaService;
   const http = () => request(app.getHttpServer());
-  const list = (query: Record<string, string | number>) =>
-    http().get(BASE).query(query).expect(200) as Promise<request.Response & { body: ListJson }>;
+  const list = async (query: Record<string, string | number>): Promise<{ body: ListJson }> => {
+    const res = await http().get(BASE).query(query).expect(200);
+    return { body: res.body as ListJson };
+  };
   const filtersParam = (filters: unknown) => JSON.stringify(filters);
 
   beforeAll(async () => {

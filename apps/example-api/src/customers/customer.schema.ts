@@ -19,13 +19,12 @@ export const customerSchema = z.object({
     .toLowerCase()
     .max(255, 'Email must have at most 255 characters')
     .pipe(z.email('Invalid email address')),
-  // Optional: an empty input ('' from a text field) is stored as null.
+  // Optional: an empty (or blank) input from a text field is stored as null.
   phone: z
     .string()
     .trim()
     .max(30, 'Phone must have at most 30 characters')
-    .regex(/^\+?[0-9 ().-]{6,30}$/, 'Invalid phone number')
-    .or(z.literal(''))
+    .regex(/^(\+?[0-9 ().-]{6,30})?$/, 'Invalid phone number')
     .nullish()
     .transform((value) => value || null),
 });
