@@ -1,0 +1,9 @@
+/*
+ * Import from the host app's global stylesheet, after `@import "tailwindcss"`:
+ *   @import "@fila-ts/react/styles.css";
+ * Paths are relative to this file, so they work both from the workspace and from node_modules.
+ * The package never defines design tokens: it only uses shadcn semantic utilities
+ * (bg-primary, text-muted-foreground, rounded-md…), so the host theme applies.
+ */
+@source "./src";
+@source "./dist";
