@@ -30,7 +30,11 @@ export const OrderResource = resource('orders', {
 
 ## Status
 
-Planning stage; nothing implemented yet. The plan is in `docs/PLAN.md` (decided: Prisma 7, UI as npm package, Postgres in Docker for the example, name `fila-ts` with packages `@fila-ts/core|nest|react`). Execution plan (phases, work packages, T3 orchestration with Opus 5.5 only — orchestrator + Opus subtasks in worktrees, worktree/merge rules) is in `docs/WORKPLAN.md`. Next step is Fase 0 — wait for the user to say go before scaffolding.
+Fase 0 in progress. WP0.1 (monorepo scaffold) is merged: `packages/{core,nest,react}` are placeholders; `apps/example-api` (Nest 12 + Prisma 7, port 4000, `/api`) and `apps/example-web` (Next 16.5 + shadcn Base UI + Refine catch-all at `/admin`, port 3000). Plan: `docs/PLAN.md`; execution plan, spike decisions (binding) and deviations: `docs/WORKPLAN.md` §5; spike reports: `docs/spikes/`.
+
+**Commands:** `pnpm i` → `pnpm db:up` (Postgres 17 on :54320, dbs `fila_dev`/`fila_test`) → `pnpm db:migrate` → `pnpm db:seed` → `pnpm dev`. Verify with `pnpm turbo build typecheck lint test` and `pnpm e2e`. `prisma migrate reset` is blocked for AI agents — ask the user to run `pnpm db:reset`.
+
+**Conventions:** ESM everywhere; inside `packages/*` relative imports use `.ts`/`.tsx` extensions (tsdown rewrites them), apps use `.js`; package `exports` use the `@fila-ts/source`/`development` conditions (see WORKPLAN §5); anything with global React context is a peer dependency of `@fila-ts/react`.
 
 **Version pins (verified 2026-12-03):** TypeScript 6.0.x (Nest CLI 12 needs it; TS 7 is `latest` on npm), `prisma`/`@prisma/client` 7.10.x (npm `latest` is an 8.0 RC), TanStack Table v8. Don't use `nestjs-zod` (no Nest 12 support).
 
