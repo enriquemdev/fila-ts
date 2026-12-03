@@ -1,6 +1,5 @@
 'use client';
 
-import { useResourceParams } from '@refinedev/core';
 import Link from 'next/link';
 import { buttonVariants } from '@/components/ui/button';
 import { CustomerForm } from '@/resources/customers/customer-form';
@@ -8,20 +7,40 @@ import { CustomerList } from '@/resources/customers/customer-list';
 import { CustomerShow } from '@/resources/customers/customer-show';
 import { AdminHome } from './admin-home';
 
-/**
- * Picks the view for the current URL. Refine matches the pathname against the resources' full
- * paths (no Next params needed). Hand-written for WP0.2; `FilaPage` (WP1.3) generalises it.
- */
-export function AdminPage() {
-  const { resource, action, id } = useResourceParams();
+type View =
+  | { page: 'home' }
+  | { page: 'list' | 'create'; resource: string }
+  | { page: 'show' | 'edit'; resource: string; id: string }
+  | { page: 'not-found' };
 
-  if (!resource) return <AdminHome />;
-  if (resource.name === 'customers') {
-    if (action === 'list') return <CustomerList />;
-    if (action === 'create') return <CustomerForm key="create" action="create" />;
-    if (action === 'edit' && id !== undefined)
-      return <CustomerForm key={`edit-${id}`} action="edit" id={id} />;
-    if (action === 'show' && id !== undefined) return <CustomerShow key={id} id={id} />;
+/** `/admin/<resource>[/create | /:id | /:id/edit]` (the same paths the Refine resources declare). */
+export function resolveView(slug: string[]): View {
+  const [resource, second, third, ...rest] = slug;
+  if (resource === undefined) return { page: 'home' };
+  if (rest.length > 0) return { page: 'not-found' };
+  if (second === undefined) return { page: 'list', resource };
+  if (second === 'create' && third === undefined) return { page: 'create', resource };
+  if (third === undefined) return { page: 'show', resource, id: second };
+  if (third === 'edit') return { page: 'edit', resource, id: second };
+  return { page: 'not-found' };
+}
+
+/** Renders the view for this route instance. Hand-written for WP0.2; `FilaPage` (WP1.3) generalises it. */
+export function AdminPage({ slug }: { slug: string[] }) {
+  const view = resolveView(slug);
+
+  if (view.page === 'home') return <AdminHome />;
+  if (view.page !== 'not-found' && view.resource === 'customers') {
+    switch (view.page) {
+      case 'list':
+        return <CustomerList />;
+      case 'create':
+        return <CustomerForm action="create" />;
+      case 'edit':
+        return <CustomerForm action="edit" id={view.id} />;
+      case 'show':
+        return <CustomerShow id={view.id} />;
+    }
   }
   return <NotFound />;
 }

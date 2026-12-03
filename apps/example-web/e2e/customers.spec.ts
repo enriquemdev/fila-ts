@@ -186,6 +186,22 @@ test('edit: saves changes; warns before leaving with unsaved changes', async ({ 
   await expect(nameCells(page)).toHaveText(['Alan M. Turing']);
 });
 
+test('edit: discarded changes do not come back when reopening the form', async ({ page }) => {
+  await openList(page, '?pageSize=50');
+  await rowAction(page, 'Customer 05', 'Edit');
+  await expect(field(page, 'Name')).toHaveValue('Customer 05');
+  await field(page, 'Name').fill('Discard me');
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.getByRole('link', { name: 'Cancel' }).click();
+  await expect(table(page)).toBeVisible();
+
+  await rowAction(page, 'Customer 05', 'Edit');
+  await expect(field(page, 'Name')).toHaveValue('Customer 05');
+  // Leaving a clean form does not ask.
+  await page.getByRole('link', { name: 'Cancel' }).click();
+  await expect(table(page)).toBeVisible();
+});
+
 test('show: displays the record', async ({ page }) => {
   await openList(page);
   await searchBox(page).fill('lovelace');
@@ -193,7 +209,7 @@ test('show: displays the record', async ({ page }) => {
   await table(page).getByRole('link', { name: 'Ada Lovelace' }).click();
   await expect(page).toHaveURL(/\/admin\/customers\/\d+$/);
   await expect(page.getByRole('heading', { name: 'Customer', exact: true })).toBeVisible();
-  await expect(page.getByText('ada@example.org')).toBeVisible();
+  await expect(page.getByRole('definition').filter({ hasText: 'ada@example.org' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Edit' })).toBeVisible();
 });
 

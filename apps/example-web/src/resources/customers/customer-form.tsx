@@ -5,7 +5,7 @@ import type { HttpError } from '@refinedev/core';
 import { useForm } from '@refinedev/react-hook-form';
 import { Loader2Icon } from 'lucide-react';
 import Link from 'next/link';
-import { useId } from 'react';
+import { useEffect, useId, useRef } from 'react';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { Field, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field';
@@ -29,6 +29,7 @@ export function CustomerForm({ action, id }: CustomerFormProps) {
     refineCore: { onFinish, formLoading, query },
     register,
     handleSubmit,
+    reset,
     formState: { errors, isSubmitting },
   } = useForm<Customer, HttpError, CustomerInput>({
     resolver: zodResolver(customerSchema),
@@ -51,6 +52,19 @@ export function CustomerForm({ action, id }: CustomerFormProps) {
       }),
     },
   });
+
+  // Next keeps this page mounted but hidden after navigating away (cacheComponents/Activity) and
+  // shows the same instance when the user comes back. Effects are cleaned up on hide: drop any
+  // discarded edits then, so the form reopens with the saved record (or empty, when creating).
+  const record = useRef<Customer | undefined>(undefined);
+  record.current = query?.data?.data;
+  useEffect(
+    () => () => {
+      const saved = record.current;
+      reset(saved ? { name: saved.name, email: saved.email, phone: saved.phone ?? '' } : undefined);
+    },
+    [reset],
+  );
 
   const isLoadingRecord = action === 'edit' && query?.isLoading;
   const title = action === 'create' ? 'New customer' : 'Edit customer';
