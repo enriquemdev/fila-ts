@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FILA_VERSION, titleCase } from './index.js';
+import { FILA_VERSION, titleCase } from './index.ts';
 
 describe('titleCase', () => {
   it.each([

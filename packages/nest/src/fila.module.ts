@@ -1,6 +1,6 @@
 import { Module } from '@nestjs/common';
-import { FilaConfigurableModule } from './fila.module-definition.js';
-import { FilaService } from './fila.service.js';
+import { FilaConfigurableModule } from './fila.module-definition.ts';
+import { FilaService } from './fila.service.ts';
 
 /**
  * Entry point of fila-ts on the server. Placeholder for now: Fase 1 adds the generated

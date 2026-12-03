@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { Button, buttonVariants } from '../index.js';
+import { Button, buttonVariants } from '../index.ts';
 
 describe('Button', () => {
   it('renders a <button> with the default (primary) variant', () => {

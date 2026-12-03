@@ -1,9 +1,9 @@
 import { FILA_VERSION } from '@fila-ts/core';
 import { Test } from '@nestjs/testing';
 import { describe, expect, it } from 'vitest';
-import { FilaModule } from './fila.module.js';
-import { FILA_MODULE_OPTIONS } from './fila.module-definition.js';
-import { FilaService } from './fila.service.js';
+import { FilaModule } from './fila.module.ts';
+import { FILA_MODULE_OPTIONS } from './fila.module-definition.ts';
+import { FilaService } from './fila.service.ts';
 
 describe('FilaModule', () => {
   it('forRoot provides FilaService with the given options', async () => {

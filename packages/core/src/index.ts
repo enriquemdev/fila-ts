@@ -1,2 +1,2 @@
-export { titleCase } from './strings.js';
-export { FILA_VERSION } from './version.js';
+export { titleCase } from './strings.ts';
+export { FILA_VERSION } from './version.ts';
