@@ -1,0 +1,31 @@
+{
+  "name": "fila-ts",
+  "private": true,
+  "type": "module",
+  "description": "Admin panel toolkit for NestJS + Next.js, inspired by Filament.",
+  "packageManager": "pnpm@12.25.1",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "turbo run dev",
+    "build": "turbo run build",
+    "typecheck": "turbo run typecheck",
+    "lint": "turbo run lint",
+    "format": "biome format --write .",
+    "check": "biome check --write .",
+    "test": "turbo run test",
+    "e2e": "turbo run test:e2e",
+    "db:up": "docker compose up -d --wait",
+    "db:down": "docker compose down",
+    "db:migrate": "pnpm --filter @fila-ts/example-api db:migrate",
+    "db:generate": "pnpm --filter @fila-ts/example-api db:generate",
+    "db:seed": "pnpm --filter @fila-ts/example-api db:seed",
+    "db:reset": "pnpm --filter @fila-ts/example-api db:reset"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.9",
+    "turbo": "2.11.13",
+    "typescript": "~6.0.3"
+  }
+}

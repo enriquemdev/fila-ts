@@ -1,0 +1,24 @@
+# Postgres for apps/example-api. Run from the repo root: `pnpm db:up` / `pnpm db:down`.
+name: fila-ts
+
+services:
+  postgres:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: fila
+      POSTGRES_PASSWORD: fila
+      POSTGRES_DB: fila_dev
+    ports:
+      - "54320:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./docker/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U fila -d fila_dev"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+volumes:
+  postgres-data:
