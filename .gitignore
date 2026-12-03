@@ -1,0 +1,5 @@
+node_modules/
+.DS_Store
+
+# Upstream reference repos (cloned locally, not committed)
+source-projects/

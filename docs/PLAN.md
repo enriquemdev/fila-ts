@@ -1,0 +1,214 @@
+# fila-ts — Plan
+
+> Estado: **propuesta**. Las decisiones marcadas con ❓ están pendientes de confirmar.
+> Fecha del análisis: 2026-12-03.
+
+## 1. Objetivo
+
+Una base reutilizable para construir admin panels con la calidad y DX de Filament en proyectos con
+**Next.js (frontend) + NestJS (backend)**: defines un *resource* una vez y obtienes listado, creación,
+edición, vista, filtros, acciones, permisos y validación en ambos lados.
+
+## 2. Repos de referencia (`source-projects/`, ignorados por git)
+
+| Repo | Versión clonada | Para qué lo usamos |
+|---|---|---|
+| `filament` (rama 5.x, v5.12) | 2026-12-01 | **Diseño de API y UX**: conceptos, nombres, features, comportamiento. Docs en `docs/` y `packages/*/docs/`. No reutilizable como código (PHP/Livewire). |
+| `refine` (v5) | 2026-09-10 | **Motor frontend**: `@refinedev/core` (data hooks, routing de resources, access control, notifications, auth), `react-hook-form` y `react-table` adapters, `nextjs-router`. `packages/refine-ui` = registry shadcn con DataTable, filtros, views, botones y layout → punto de partida de la UI. |
+| `shadcn-ui` (CLI 4.24) | 2026-12-03 | Primitivos UI. Componentes nuevos clave para formularios tipo Filament: `field`, `input-group`, `combobox`, `empty`, `item`, `spinner`, `kbd`, `button-group`, `sidebar`. Bases `radix`, `base` (Base UI), `aria`. |
+| `tablecn` | 2026-12-03 | Mejor referente de **UX de tabla avanzada** en shadcn: filter list con operadores por tipo, sort list, action bar para bulk actions, estado en URL. |
+| `shadcn-admin` | 2026-11-29 | Referente de **shell de admin** (sidebar, header, command palette, settings, auth pages). |
+| `nestjsx-crud` | 2022-12-07 (abandonado) | Solo ideas para el backend: parser/validator de query, whitelist (`allow`/`exclude`), joins. **No depender de él.** |
+
+Todos MIT.
+
+## 3. Hallazgos del análisis
+
+### Filament: qué lo hace bueno (lo que hay que replicar)
+
+1. **Un resource = una pantalla CRUD completa** con List/Create/Edit/View auto-ruteadas, navegación y breadcrumbs.
+2. **Schemas unificados** (v4+): forms e infolists comparten componentes de layout (`Section`, `Grid`, `Tabs`, `Fieldset`, `Wizard`).
+3. **Fields reactivos**: closures con *utility injection* (`$get`, `$set`, `$record`, `$operation`, `$state`) para `visible`, `disabled`, `required`, `options`, `afterStateUpdated`, etc.
+4. **Tablas potentes**: columnas tipadas (text, badge, icon, image, boolean, toggle editable), búsqueda global/individual, sort, filtros (select, ternary, trashed, query builder), row actions, bulk actions, grouping, summaries, empty states.
+5. **Actions**: botón → modal (confirmación o form) → handler en servidor → notificación. Reutilizables en tabla, header, fila y bulk.
+6. **Relaciones**: `Select::relationship()` buscable, relation managers (tabla de hijos dentro de edit/view), repeaters.
+7. **Policies** que gobiernan UI y servidor a la vez. Global search, notifications, widgets, multi-tenancy, plugins.
+8. **Convenciones y generadores**: `make:filament-resource --generate` crea el resource leyendo la BD.
+
+La diferencia de arquitectura: Filament es *server-driven* (Livewire); todo corre en PHP. Nosotros
+tenemos TypeScript en ambos lados, así que la definición declarativa se comparte y la lógica reactiva
+corre en el cliente sin round-trips. La autoridad (validación, permisos, queries) sigue en el servidor.
+
+### Refine: qué aporta y qué riesgo tiene
+
+- Aporta lo que no queremos hacer a mano: cache e invalidación (TanStack Query), `useTable` con estado
+  de filtros, sort y paginación sincronizado a URL, `useForm` con **mapeo de errores de validación del servidor**
+  (`HttpError.errors`), modos de mutación (optimistic/undoable), `useCan`/`CanAccess`, auth, notifications,
+  breadcrumbs, i18n.
+- Su modelo de filtros (`CrudFilters`: `{ field, operator, value }` con `and`/`or` anidados y ~30 operadores)
+  es suficiente para todo lo de Filament (incluido el query builder). **Lo adoptamos tal cual como protocolo.**
+- ⚠️ **Riesgo**: los paquetes `@refinedev/*` no se publican desde 2026-04-20 (core 5.0.12) y el repo no tiene
+  commits desde 2026-09. Mitigación:
+  - depender solo de `core`, `react-hook-form`, `react-table` y `nextjs-router` (APIs estables y MIT);
+  - el data provider es nuestro y la UI se copia de `refine-ui` (queda en nuestro código);
+  - nuestros componentes no exponen tipos de Refine en su API pública, así que se podría reemplazar por TanStack Query directo sin romper a los consumidores.
+- Versiones: Refine y shadcn usan **TanStack Table v8**. `tablecn` ya usa v9. Nos quedamos en **v8** y portamos la UX de tablecn.
+
+### Backend
+
+- `nestjsx/crud` está muerto y solo soporta TypeORM. El adapter de Refine para Nest depende de él.
+  → Escribimos nuestro propio **query compiler** (CrudFilters → query del ORM) con whitelist derivada del resource.
+- Validación con **zod** compartido (zod 4) para tener un solo schema en ambos lados. `nestjs-zod` 5.6 no soporta Nest 12 → pipe de validación propio.
+
+## 4. Arquitectura propuesta
+
+### Paquetes (monorepo pnpm + Turborepo)
+
+```
+packages/
+  core/     @fila-ts/core       Isomórfico, sin deps salvo zod. DSL (resource, fields, columns, filters,
+                               actions), tipos, derivación de schemas zod, protocolo de query
+                               (tipos + zod + serialize/parse), tipos de policy.
+  nest/     @fila-ts/nest      FilaModule.forRoot({ resources, orm, getUser }). Controlador genérico,
+                               query compiler con whitelist, validación, policies, hooks de ciclo de vida,
+                               handlers de actions, endpoints de options/search, errores en formato Refine.
+  react/    @fila-ts/react     Panel provider (envuelve Refine), data provider de nuestro protocolo,
+                               auto-rutas, <ResourceTable>, <ResourceForm>, <ResourceInfolist>, fields,
+                               filtros, modales de actions, layout (sidebar, topbar, user menu, dark mode).
+apps/
+  example-api/   NestJS + Prisma 7 + Postgres (docker)
+  example-web/   Next.js 16 (App Router) + Tailwind v4
+```
+
+### Dónde vive la definición de un resource
+
+El host (cada proyecto que use esto) tiene un paquete compartido entre su Nest y su Next:
+
+```ts
+// shared/resources/orders.ts  — isomórfico, se importa en Next y en Nest
+export const OrderResource = defineResource('orders', {
+  recordTitle: 'reference',
+  schema: z.object({ reference: z.string().max(50), status: z.enum(OrderStatus), customerId: z.string() }),
+  form: [
+    section('Detalles', [
+      text('reference').required(),
+      select('status').options(OrderStatus).default('pending'),
+      belongsTo('customerId', 'customers').searchable(['name', 'email']),
+    ]),
+  ],
+  table: {
+    columns: [col('reference').searchable().sortable(), badge('status'), col('customer.name')],
+    filters: [selectFilter('status')],
+    actions: ['edit', 'delete'],
+    bulkActions: ['delete'],
+  },
+});
+
+// api/src/admin/orders.server.ts  — solo servidor
+export const OrderServer = defineResourceServer(OrderResource, {
+  policy: { delete: (user, order) => user.isAdmin && order.status !== 'paid' },
+  scope: (query, user) => query,                       // equivalente a getEloquentQuery()
+  hooks: { beforeCreate: (data, ctx) => data },        // mutateFormDataBeforeCreate
+  actions: { markPaid: async (records, data, ctx) => { /* ... */ } },
+});
+```
+
+La separación shared/server evita que código de ORM o secretos lleguen al bundle del navegador.
+Las policies puras pueden ejecutarse también en el cliente para ocultar UI, pero **el servidor siempre decide**.
+
+### Protocolo HTTP (Nest ↔ data provider)
+
+```
+GET    /admin/:resource?page=1&perPage=25&sort=-createdAt,name&search=foo&filters=<CrudFilters JSON>
+GET    /admin/:resource/:id
+POST   /admin/:resource
+PATCH  /admin/:resource/:id
+DELETE /admin/:resource/:id
+POST   /admin/:resource/bulk/:action            { ids, data }
+POST   /admin/:resource/:id/actions/:action     { data }
+GET    /admin/:resource/options/:field?search=  (belongsTo buscable)
+GET    /admin/_search?q=                         (global search)
+GET    /admin/_me                                (usuario + abilities para la UI)
+```
+
+Errores: `{ statusCode, message, errors: { [field]: string[] } }`, que Refine mapea al formulario.
+El servidor rechaza cualquier campo, operador o relación que no esté declarado en el resource (whitelist).
+
+### UI: cómo se distribuye
+
+✅ Decidido: **paquete npm** (`@fila-ts/react`) con sus propios primitivos shadcn incluidos, estilado
+con los mismos tokens CSS de shadcn (`--primary`, `--radius`, …) para que el tema del host aplique, y el host
+añade `@source` del paquete en Tailwind v4. Actualizar es un `pnpm up`, y la personalización se hace con props, slots y
+custom fields/columns registrables (como Filament con sus vistas publicables). Más adelante, opcionalmente, un
+registry shadcn para hacer "eject" de componentes concretos.
+
+La alternativa (todo como registry shadcn copiado al proyecto) da control total pero convierte cada actualización en
+un merge manual entre N proyectos.
+
+### Rutas en Next
+
+Un catch-all `app/admin/[[...slug]]/page.tsx` que resuelve resource y página desde el registry del panel.
+Así, añadir un resource al panel lo publica sin crear archivos de ruta, igual que en Filament. Las páginas del admin
+son client-rendered (Refine + React Query). La auth la provee el host mediante un `authProvider`.
+
+## 5. ORM ✅ Prisma 7 (decidido 2026-12-03)
+
+**Recomendación: Prisma 7.**
+- Su `where`/`orderBy`/`include` es un objeto JSON, así que compilar `CrudFilters` (incluido `customer.name`
+  y `and`/`or` anidados) a Prisma es una transformación directa y fácil de testear.
+- Expone metadata del modelo (campos, tipos, relaciones), útil para validar la whitelist y para un futuro
+  `make:resource --generate`. *(Verificar en Fase 0 cómo se expone en Prisma 7 con el generador `prisma-client`.)*
+- Es el ORM más usado en proyectos Nest + Next.
+
+Segunda opción: **MikroORM 7** (unit of work, metadata excelente, filtros en objetos parecidos a Prisma; la
+experiencia más cercana a Eloquent, pero con menos comunidad). Drizzle (0.45, aún pre-1.0) y TypeORM son menos adecuados
+para queries dinámicas guiadas por metadata.
+
+El query compiler interno se diseña contra una interfaz mínima (`compile(filters, sort, page) → args`) para no
+cerrar la puerta, pero **solo implementamos un ORM**.
+
+## 6. Roadmap
+
+### Fase 0 — Esqueleto y spike (la base funciona de punta a punta)
+- Monorepo pnpm + Turborepo, TS estricto, tsdown/tsup, vitest, biome o eslint.
+- `example-api` (Nest 12 + ORM + seed) y `example-web` (Next 16 + Tailwind v4 + shadcn + Refine core).
+- Un resource (`customers`) hecho **a mano**, sin DSL: list (search, sort, paginación), create y edit con validación del servidor.
+- Spikes: Refine 5 con Next 16 y React 19.3; metadata del ORM; `@source` de Tailwind desde un paquete.
+
+**Listo cuando:** CRUD de customers funciona end-to-end y los errores de validación del servidor aparecen en el form.
+
+### Fase 1 — MVP "middle ground" (como dice CLAUDE.md)
+- `core`: protocolo de query y builders mínimos de fields y columns.
+- `nest`: controlador genérico + query compiler con whitelist + validación zod + hooks + errores Refine.
+- `react`: data provider, panel layout (sidebar, breadcrumbs, dark mode, toasts), `<ResourceTable>` y `<ResourceForm>`.
+- Columnas: text, badge, boolean/icon, date, relación (`customer.name`).
+- Filtros: select, ternary, rango de fechas.
+- Fields: text, textarea, number, select, toggle, date, belongsTo buscable.
+- Acciones: edit, delete y bulk delete con confirmación.
+- Example: `customers`, `products`, `orders` (con relaciones).
+
+**Listo cuando:** añadir un 4º resource cuesta menos de ~60 líneas y cero archivos de ruta.
+
+### Fase 2 — Paridad con el núcleo de Filament
+- View page + infolists; layout de schemas (section, grid, tabs, fieldset, wizard).
+- Reactividad: `visible`/`disabled`/`required`/`options` como closures con `get`/`set`/`operation`/`record`.
+- Actions custom con modal + form + handler en el servidor + notificación; header, row y bulk actions.
+- Policies integradas (UI vía `_me` + `useCan`, y el servidor como autoridad); soft deletes; global search.
+- Relation managers (hasMany como tabla dentro de edit/view), repeater, file upload.
+- Filtro query builder (UX de tablecn: filter list y sort list) y estado en URL.
+
+### Fase 3 — DSL definitiva y ecosistema
+- Extraer y estabilizar la DSL fluida cuando haya 5–10 resources reales.
+- Widgets (stats, charts), import/export CSV, multi-tenancy, i18n.
+- CLI generador (`make:resource Order --generate` desde el schema del ORM).
+- Sistema de plugins, custom pages, documentación y publicación npm.
+
+## 7. Fuera de alcance (por ahora)
+- Varios ORMs, GraphQL, live updates, SSR de las páginas del admin, UI server-driven tipo Livewire.
+
+## 8. Decisiones
+- ✅ ORM: Prisma 7.
+- ✅ UI: paquete npm con tokens shadcn (registry opcional más adelante).
+- ✅ BD del ejemplo: Postgres en Docker.
+- ✅ Nombre: **fila-ts**; paquetes `@fila-ts/core`, `@fila-ts/nest`, `@fila-ts/react`. No usamos "Filament" como nombre de producto ni de paquete (es marca de otro proyecto); en la documentación sí decimos "inspirado en Filament" y le damos crédito.
+- ❓ Supuesto: los proyectos host son monorepos (o publican un paquete compartido) para que Next y Nest importen los mismos resources.

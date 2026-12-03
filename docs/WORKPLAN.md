@@ -1,0 +1,203 @@
+# fila-ts — Plan de trabajo (ejecución en T3 Code)
+
+> Complementa a [PLAN.md](PLAN.md), que describe el **qué** (arquitectura y decisiones). Este documento describe el
+> **cómo**: paquetes de trabajo, orden, paralelismo, qué modelo hace cada cosa y cómo se integra.
+> Fecha: 2026-12-03.
+
+## 1. Hallazgos que condicionan la ejecución
+
+Verificados contra npm y la máquina local el 2026-12-03:
+
+| Hallazgo | Consecuencia |
+|---|---|
+| Docker: **OrbStack** instalado (Docker 29.8, Compose 5.5). | Postgres del ejemplo vía `docker compose`. |
+| `prisma@latest` apunta a **8.0.0-rc.39**; Prisma 7 es `7.10.1`. | Fijar `prisma` y `@prisma/client` a `7.10.x` explícitamente. Encapsular Prisma en `@fila-ts/nest` para que migrar a 8 sea local. |
+| `typescript@latest` es **7.0.2** (compilador nativo), pero `@nestjs/cli@12` depende de `typescript ~6.0.2`. | Fijar **TypeScript 6.0.x** en todo el monorepo. Pasar a TS 7 más adelante, tras un spike. |
+| `nestjs-zod@5.6` declara como peer `@nestjs/common ^10 \|\| ^11`; Nest ya va por **12.6**. | No usar `nestjs-zod`. Escribimos nuestro propio `ZodValidationPipe` y el filtro de errores (~50 líneas). |
+| `@refinedev/react-table` requiere TanStack Table **v8**; `@refinedev/*` sin releases desde 2026-04. | Usar TanStack Table v8 (es la que usa shadcn). Mantener aislado el acoplamiento a Refine (ver PLAN §3). |
+| Next 16.5 acepta React 19; Refine 5 acepta React 18/19 y `next: *`. | Sin bloqueo teórico. Se confirma en el spike S3. |
+| No hay remote de GitHub ni `gh` instalado. | Las integraciones se hacen con merges locales a `main`. Crear un remote es opcional pero recomendable para tener CI. |
+| Local: Node 26.14, pnpm 12.25. | Fijar `packageManager` y `engines` en el `package.json` raíz. |
+
+Versiones objetivo iniciales:
+- Next 16.5, React 19.3, Nest 12.6, Prisma 7.10, zod 4.6, Tailwind 4.3.
+- shadcn CLI 4.24, Refine core 5.0.12, react-hook-form 7.92, TanStack Table 8.21, TanStack Query 5.
+- vitest 5, Playwright 1.65, Biome 2.6, tsdown 0.23, Turborepo 2.11.
+
+## 2. Modelo de ejecución en T3
+
+### Roles (decisión 2026-12-03: **solo modelos Opus**)
+- **Orquestador**: un hilo principal con **Claude Opus 5.5**. Mantiene `main`, escribe los briefs, lanza subtareas, revisa, integra y actualiza los docs. Hace él mismo las tareas de *contrato* (APIs públicas, tipos de `core`).
+- **Implementador**: subtareas `delegate_task` con **Claude Opus 5.5** (`isolation: "worktree"`), para paquetes de trabajo bien acotados.
+- **Revisión**: cada rama la revisa una subtarea Opus *nueva* (rol `review`, sin el contexto de quien la implementó) sobre el diff de la rama. Los hallazgos pequeños los corrige el orquestador directamente.
+
+Tabla de asignación:
+
+| Tipo de tarea | Modelo | Effort |
+|---|---|---|
+| Contratos y API pública, genéricos de TS complejos, integración | Opus 5.5 (orquestador) | high / xhigh |
+| Lanes de implementación, tests, spikes | Opus 5.5 (subtarea en worktree) | high |
+| Revisión de ramas | Opus 5.5 (subtarea nueva, rol `review`) | high |
+
+### Reglas de orquestación
+1. **Commit antes de delegar.** Las subtareas con `isolation: "worktree"` parten del último commit y no ven cambios sin commitear.
+2. **Una lane = un worktree = una rama** `wp/<id>-<slug>`, creada desde `main`.
+3. **Propiedad de rutas.** Cada brief indica qué rutas puede tocar la lane. Ninguna lane edita contratos de `packages/core` salvo la tarea de contrato. Si una lane necesita un cambio de contrato, lo propone en su resumen y lo aplica el orquestador.
+4. **Dependencias.** Una lane solo añade dependencias en *su* `package.json`. El lockfile se regenera al integrar (`pnpm install`).
+5. **Máximo 3–4 lanes en paralelo** para que la integración siga siendo manejable.
+6. **Integración.** Antes de mergear cada rama a `main`: `pnpm install && pnpm turbo build typecheck lint test`; e2e cuando aplique. Merge con `--no-ff` y mensaje que referencie el WP.
+7. **Definición de hecho de cada WP**: criterios de aceptación cumplidos, tests verdes, sin `any` en API pública, docs del paquete actualizados si cambia la API, y resumen final con rama, commit y estado.
+8. **Esperas sin polling.** Tras lanzar subtareas, el orquestador sigue el `next` que devuelve la herramienta y no hace polling.
+
+### Plantilla de brief para subtareas
+Los hijos no heredan el historial del orquestador, así que cada brief debe ser autocontenido:
+
+```
+Proyecto: fila-ts (/Users/aiengineer/Documents/Dev/fila-ts). Lee CLAUDE.md, docs/PLAN.md y docs/WORKPLAN.md §<WP>.
+Objetivo: <1–2 frases>
+Contexto/contratos: <archivos y tipos que debes respetar>
+Referencias: <rutas en source-projects/ a estudiar>
+Rutas que puedes modificar: <lista>   No toques: <lista>
+Entregables: <archivos/funciones>
+Criterios de aceptación: <lista verificable>
+Verificación: <comandos exactos>
+Al terminar: commit en tu rama wp/<id>-<slug>; resumen con decisiones, desviaciones y propuestas de cambio de contrato.
+```
+
+## 3. Mapa de fases y dependencias
+
+```
+Prerrequisitos (usuario) ─┐
+                          ▼
+F0  S1 ║ S2 ║ S3 (spikes en paralelo) ──► WP0.1 scaffold ──► WP0.2 CRUD a mano (customers)
+                                                                   │
+F1                                    WP1.0 contratos core (Opus) ◄┘
+                                          │
+          ┌───────────────┬───────────────┼────────────────┬─────────────────┐
+          ▼               ▼               ▼                ▼                 │
+   WP1.1 query      WP1.3 data       WP1.4 UI shell   (espera 1.4)           │
+   compiler         provider+panel   + tokens                                │
+          ▼               │               ├──► WP1.5 ResourceTable           │
+   WP1.2 FilaModule       │               └──► WP1.6 ResourceForm            │
+   (CRUD genérico)        │                                                  │
+          └───────────────┴──────────► WP1.7 integración + 3 resources + e2e ◄┘
+                                          ▼
+F2   WP2.0 contratos F2 ──► policies │ actions │ infolist+layouts │ reactividad │ relaciones │ búsqueda/soft-delete/upload
+                                          ▼
+F3   DSL fluida │ widgets │ import/export │ tenancy │ i18n │ CLI generador │ CI + publicación
+```
+
+## 4. Prerrequisitos (los hace el usuario)
+- [x] Instalar **OrbStack**.
+- [ ] *(Opcional, recomendado)* Crear el repo remoto en GitHub e instalar `gh` para tener CI en GitHub Actions.
+- [ ] *(Opcional)* Crear la organización `fila-ts` en npmjs.com para reservar el scope.
+- [ ] Hacer commit del estado actual (`CLAUDE.md`, `docs/`, `.gitignore`, `README.md`) para que los worktrees lo hereden. Lo puede hacer el orquestador si se lo pides.
+
+## 5. Fase 0 — Fundaciones
+
+### S1 · Spike Prisma 7 (Opus, research, worktree)
+- **Objetivo**: confirmar cómo obtener **en runtime** la metadata del schema (modelos, campos, tipos, relaciones, ids) con el generador `prisma-client` de Prisma 7, usando `@prisma/adapter-pg`.
+- **También**: cómo acceder a un delegate dinámico (`client[model]`) con tipos razonables; cómo expresar `contains` + `mode: 'insensitive'`, filtros sobre relaciones (`customer: { is: { name: … } }`), `orderBy` sobre relaciones, y `count` + `findMany` en una transacción.
+- **Entregable**: `docs/spikes/S1-prisma.md` con hallazgos y snippets verificados en un mini proyecto desechable dentro del worktree (no se mergea código).
+
+### S2 · Spike Nest 12 toolchain (Opus, research, worktree)
+- **Objetivo**: confirmar Nest 12 con TS 6.0 y builder SWC, en ESM o CJS (decidir cuál), dentro de un workspace pnpm que consume un paquete TS local (`workspace:*`) sin build previo. Resolver también cómo se registran rutas dinámicas por resource (módulo dinámico vs. un solo controlador con `:resource`).
+- **Entregable**: `docs/spikes/S2-nest.md` con recomendación de configuración (tsconfig, nest-cli.json, module system).
+
+### S3 · Spike Next 16 + Refine + paquete UI (Opus, research, worktree)
+- **Objetivo**: confirmar Refine 5 (`core`, `nextjs-router` app router, `react-hook-form`, `react-table`) en Next 16.5 / React 19.3. Confirmar que un paquete UI interno (compilado con tsdown, con `"use client"` preservado) con clases Tailwind se estiliza en la app vía `@source`. Y que los tokens de shadcn del host aplican a los componentes del paquete.
+- **Entregable**: `docs/spikes/S3-next-refine.md` con configuración recomendada (build del paquete, exports, `transpilePackages` vs. paquete precompilado).
+
+### WP0.1 · Scaffold del monorepo (Opus, sobre `main`, tras S1–S3)
+- Raíz: pnpm workspace, Turborepo, `tsconfig.base.json` (TS 6, strict), Biome, vitest workspace, `packageManager`/`engines`, scripts `dev/build/typecheck/lint/test/e2e`.
+- `packages/core`, `packages/nest`, `packages/react` vacíos pero compilando, con exports y build según los spikes.
+- `apps/example-api`: Nest 12, Prisma 7, `docker-compose.yml` con Postgres 17 (BD `fila_dev` y `fila_test`). Schema: `User`, `Customer`, `Product`, `Order`, `OrderItem` (con enum de status). Seed realista con ~200 registros por tabla.
+- `apps/example-web`: Next 16 (App Router), Tailwind 4, `shadcn init`, Refine core configurado, ruta `/admin`.
+- **Aceptación**: `pnpm i && docker compose up -d && pnpm db:migrate && pnpm db:seed && pnpm dev` levanta API y web; `pnpm turbo build typecheck lint test` está en verde.
+
+### WP0.2 · CRUD de customers a mano (Opus, worktree)
+- Sin abstracciones. Un controlador Nest `customers` (list con search, sort y paginación, get, create, update, delete), validación zod y errores en formato Refine. En Next: página de lista con la DataTable de `refine-ui` y formularios create/edit con `@refinedev/react-hook-form`.
+- **Aceptación**: flujo completo en el navegador; un email duplicado devuelve 422 y el error aparece bajo el campo; un test e2e de Playwright cubre list → create → edit → delete.
+- **Por qué**: valida el stack real y deja un *golden path* que la Fase 1 generaliza. Se borra en WP1.7.
+
+**Gate F0**: revisión (subtarea Opus nueva). Se actualiza PLAN.md con lo aprendido en los spikes.
+
+## 6. Fase 1 — MVP "middle ground"
+
+### WP1.0 · Contratos de `@fila-ts/core` (Opus, xhigh, sobre `main`)
+La pieza más importante: todo lo demás depende de ella.
+- **Protocolo de query**:
+  - tipos `Filter` (subset de `CrudFilters` de Refine: `eq ne lt gt lte gte in nin contains ncontains startswith endswith between null nnull`, más `and`/`or`), `Sort`, `Pagination` y `ListQuery`;
+  - schemas zod y `serializeListQuery`/`parseListQuery` (round-trip testeado);
+  - formato de error `{ statusCode, message, errors }`.
+- **Resource v0** (objeto plano, todavía sin DSL fluida): `defineResource(name, { schema, recordTitle, table: { columns, filters, defaultSort, searchable }, form: { fields }, relations })`. Tipos de columna (`text`, `badge`, `boolean`, `date`, `relation`), de filtro (`select`, `ternary`, `dateRange`) y de campo (`text`, `textarea`, `number`, `select`, `toggle`, `date`, `belongsTo`).
+- **Derivación**: de un resource se obtiene la *whitelist* (campos filtrables, ordenables y buscables, operadores por tipo, relaciones permitidas) que usarán servidor y cliente.
+- **Server v0**: tipo `defineResourceServer(resource, { model, scope?, hooks? })`.
+- **Aceptación**: tests de tipos (`expectTypeOf`) y de runtime; inferencia correcta del tipo de registro desde el zod schema; cero dependencias salvo zod.
+- Revisión (subtarea Opus nueva) antes de abrir las lanes.
+
+### Lanes en paralelo (worktrees desde `main` con WP1.0)
+
+| WP | Modelo | Rutas | Contenido | Aceptación |
+|---|---|---|---|---|
+| **1.1 Query compiler** | Opus | `packages/nest/src/query/**` | `compileListQuery(query, whitelist) → { where, orderBy, skip, take }` para Prisma. Rechaza campos, operadores y relaciones fuera de la whitelist. Búsqueda multi-campo case-insensitive. | Tests unitarios puros (tabla de casos y ataques: campo no permitido, relación profunda, operador inválido, `perPage` excesivo). Tests de integración contra `fila_test`. |
+| **1.3 Data provider + Panel** | Opus | `packages/react/src/{data,panel,routing}/**` | `dataProvider(apiUrl, fetcher?)` del protocolo; `<FilaPanel resources={…}>` que configura Refine (resources, router, notifications); catch-all `/admin/[[...slug]]` que resuelve resource y página. | Tests con MSW para cada método del provider; la navegación entre list/create/edit funciona en `example-web` con un resource stub. |
+| **1.4 UI shell + tokens** | Opus | `packages/react/src/{ui,layout,theme}/**` | Primitivos shadcn internos (button, input, select, dialog, dropdown, table, sidebar, sonner, field, combobox, …) con tokens del host; layout: sidebar generado desde resources, topbar, breadcrumbs, user menu, dark mode, toasts. Referencias: `refine-ui`, `shadcn-admin`. | Se ve correcto en light y dark; responsive; tema del host aplicado (cambiar `--primary` en la app se refleja). |
+
+En cadena:
+
+| WP | Modelo | Depende de | Contenido | Aceptación |
+|---|---|---|---|---|
+| **1.2 FilaModule** | Opus | 1.1 | `FilaModule.forRoot({ prisma, resources, getUser })`. Controlador genérico con los endpoints de PLAN §4 (sin actions ni search todavía), `ZodValidationPipe` propio, filtro de errores, hooks `beforeCreate/beforeUpdate/afterSave`, `scope`, endpoint `options/:field` para belongsTo. | e2e (supertest) contra `fila_test` para customers, products y orders, incluida la validación 422 y la whitelist 400. |
+| **1.5 ResourceTable** | Opus | 1.3, 1.4 | Tabla desde la definición: renderers de columnas, búsqueda con debounce, sort, paginación, filtros select/ternary/dateRange (UX de `refine-ui`/`tablecn`), estado en URL, row actions (edit/delete con confirmación), selección y bulk delete, empty y loading states. | Funciona con `products` en example-web; Playwright: buscar, ordenar, filtrar, paginar, bulk delete. |
+| **1.6 ResourceForm** | Opus | 1.3, 1.4 | Formulario desde la definición: zod resolver, fields listados, `belongsTo` con combobox buscable contra `options/:field`, errores del servidor mapeados al campo, aviso de cambios sin guardar, create/edit pages. | Create/edit de `orders` (con belongsTo customer) funciona; los errores del servidor aparecen en su campo. |
+| **1.7 Integración** | Opus | todas | Definir `customers`, `products` y `orders` con el toolkit; borrar el CRUD manual de WP0.2; Playwright smoke de los tres; README de uso. Medir cuántas líneas cuesta un 4º resource (`users`). | `users` añadido en ≤ 60 líneas y sin archivos de ruta; build, test y e2e en verde. |
+
+**Gate F1**:
+- revisión cruzada de cada lane antes de mergear;
+- revisión global final (subtarea Opus nueva) sobre `main`, centrada en seguridad de la whitelist y la validación;
+- actualizar PLAN.md: qué patrones se repiten y qué debería volverse DSL.
+
+## 7. Fase 2 — Paridad con el núcleo de Filament
+
+Se detalla en briefs al cerrar la Fase 1, porque depende de lo aprendido. Orden y lanes previstos:
+
+1. **WP2.0 Contratos F2** (Opus): tipos de actions (header/row/bulk, modal con form, confirmación, handler en servidor, notificación de resultado), de policies (`viewAny/view/create/update/delete/…` + abilities en `_me`), schema layouts (section, grid, tabs, fieldset, wizard), contexto de reactividad (`get`, `set`, `operation`, `record`), relation managers, global search y soft deletes.
+2. Lanes paralelas tras WP2.0 (cada una cubre servidor y UI de su feature):
+   - **2.1 Policies** (Opus): enforcement en Nest (403) + `_me` + ocultar y deshabilitar en la UI.
+   - **2.2 Actions** (Opus): endpoint de actions + modales + notificaciones; DeleteAction, BulkDelete y custom.
+   - **2.3 Infolist + View page + layouts** (Opus).
+   - **2.4 Reactividad de forms** (orquestador, por la complejidad de tipos e inferencia).
+3. Después:
+   - **2.5 Relation managers** (hasMany como tabla dentro de view/edit, reutilizando ResourceTable y actions);
+   - **2.6 Global search + soft deletes**;
+   - **2.7 File upload** (adapter de storage; local en el ejemplo);
+   - **2.8 Filtros avanzados** (query builder estilo tablecn).
+
+**Gate F2**: un resource real de cada tipo funciona en example-web; la revisión cruzada confirma que ninguna policy se puede saltar desde el cliente.
+
+## 8. Fase 3 — DSL y ecosistema
+
+- **3.1 DSL fluida** (Opus): `text('name').required()` y demás builders sobre el modelo v0, sin romperlo; codemod o migración de los resources de ejemplo.
+- **3.2 Widgets** (stats, charts) — **3.3 Import/Export CSV** — **3.4 Multi-tenancy** — **3.5 i18n (es/en)**.
+- **3.6 CLI generador**: `fila make:resource Order --generate` desde la metadata de Prisma.
+- **3.7 Calidad y release**: CI (GitHub Actions), changesets, publicación npm `@fila-ts/*`, sitio de docs, app de ejemplo como template.
+
+## 9. Riesgos y mitigaciones
+
+| Riesgo | Mitigación |
+|---|---|
+| Refine se abandona o rompe con Next o React futuros | Acoplamiento aislado en `packages/react/src/{data,panel}`; la API pública no expone tipos de Refine. |
+| Prisma 8 cambia APIs | Prisma solo vive en `packages/nest/src/{query,prisma}`; spike de upgrade en la Fase 3. |
+| Lanes paralelas en conflicto | Propiedad de rutas, contratos congelados por fase, ≤ 4 lanes y lockfile regenerado al integrar. |
+| Sobre-abstracción temprana | La DSL fluida espera a la Fase 3; la Fase 1 usa objetos planos validados por tipos. |
+| Seguridad de filtros (inyección de campos o relaciones) | Whitelist derivada del resource, tests de ataque en WP1.1 y revisión de seguridad en el gate F1. |
+| Deriva de calidad entre modelos | Revisión cruzada obligatoria, briefs con criterios verificables y comandos de verificación. |
+
+## 10. Cómo arrancar
+
+1. Usuario: completar los prerrequisitos de §4.
+2. Orquestador (Opus): commit del estado actual en `main`.
+3. Lanzar S1, S2 y S3 en paralelo (Opus, worktree, rol `research`).
+4. Con los tres reportes: WP0.1 (orquestador) → WP0.2 (subtarea) → revisión → gate F0.
+5. Continuar con la Fase 1 según §6.
