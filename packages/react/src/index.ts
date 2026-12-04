@@ -28,12 +28,31 @@ export * from './layout/admin-header.tsx';
 export * from './layout/admin-nav.tsx';
 export * from './layout/admin-shell.tsx';
 export * from './layout/admin-sidebar.tsx';
+// Resources → navigation and the icon registry (WP1.3b)
+export {
+  defaultNavigationIcons,
+  type FilaIcon,
+  type FilaIconProps,
+  type FilaIconRegistry,
+  fallbackNavigationIcon,
+  resolveNavigationIcon,
+} from './layout/icon-registry.tsx';
 export { pathMatches, resolveActiveHref } from './layout/navigation.ts';
 export * from './layout/page-header.tsx';
+export {
+  type NavigationFromResourcesOptions,
+  navigationFromResources,
+} from './layout/resource-navigation.tsx';
 export * from './layout/states.tsx';
 export * from './layout/types.ts';
 export * from './layout/user-menu.tsx';
 // Panel (WP1.3): <FilaPanel> (Refine + resources + views registry) and its hooks.
+export {
+  defaultBreadcrumbLabels,
+  defaultBreadcrumbs,
+  type FilaBreadcrumbLabels,
+  recordTitleOf,
+} from './panel/breadcrumbs.ts';
 export {
   type FilaPanelContextValue,
   useFilaPanel,
@@ -48,8 +67,13 @@ export {
   type FilaPanelProps,
   type FilaRefineOptions,
 } from './panel/fila-panel.tsx';
+export { defaultIdentityToUser } from './panel/identity.ts';
 export { type FilaLayoutProps, MinimalLayout } from './panel/minimal-layout.tsx';
 export { sonnerNotificationProvider } from './panel/notification-provider.ts';
+// Panel layout (WP1.3b): AdminShell as FilaPanel's default layout, page header, sidebar cookie.
+export { useFilaPageHeader, useFilaPageHeaderState } from './panel/page-header.ts';
+export type { FilaPageHeader, FilaPageHeaderState } from './panel/page-header-store.ts';
+export { PanelLayout } from './panel/panel-layout.tsx';
 export { PanelLink, type PanelLinkProps } from './panel/panel-link.tsx';
 export {
   DefaultNotFound,
@@ -60,6 +84,19 @@ export {
   PlaceholderShow,
 } from './panel/placeholder-views.tsx';
 export { type FilaResourceMeta, toRefineResources } from './panel/refine-resources.ts';
+export {
+  type FilaPanelBrand,
+  type FilaShellConfig,
+  type FilaShellOptions,
+  useFilaShellConfig,
+} from './panel/shell-config.ts';
+export {
+  FILA_SIDEBAR_COOKIE,
+  type FilaCookieReader,
+  FilaSidebarState,
+  type FilaSidebarStateProps,
+  readSidebarState,
+} from './panel/sidebar-state.tsx';
 export type {
   FilaHomeViewProps,
   FilaNotFoundViewProps,

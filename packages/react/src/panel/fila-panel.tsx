@@ -14,12 +14,25 @@ import type { QueryClient } from '@tanstack/react-query';
 import { type ComponentType, type ReactNode, Suspense, useMemo, useState } from 'react';
 import { createFilaDataProvider, type FilaDataProviderOptions } from '../data/data-provider.ts';
 import { createFilaQueryClient } from '../data/query-client.ts';
+import { defaultNavigationIcons, type FilaIconRegistry } from '../layout/icon-registry.tsx';
+import type { ShellLinkComponent } from '../layout/types.ts';
 import { createFilaUrls, normalizeBasePath } from '../routing/routes.ts';
 import { FilaPanelContext, type FilaPanelContextValue } from './context.ts';
 import { defaultViews } from './default-views.ts';
-import { type FilaLayoutProps, MinimalLayout } from './minimal-layout.tsx';
+import type { FilaLayoutProps } from './minimal-layout.tsx';
 import { sonnerNotificationProvider } from './notification-provider.ts';
+import { FilaPageHeaderStoreContext } from './page-header.ts';
+import { createPageHeaderStore } from './page-header-store.ts';
+import { PanelLayout } from './panel-layout.tsx';
+import { PanelLink } from './panel-link.tsx';
 import { toRefineResources } from './refine-resources.ts';
+import {
+  type FilaPanelBrand,
+  type FilaShellConfig,
+  FilaShellConfigContext,
+  type FilaShellOptions,
+} from './shell-config.ts';
+import { useFilaSidebarCookieState } from './sidebar-state-context.ts';
 import type { FilaResourceViewMap, FilaViews } from './views.ts';
 
 /**
@@ -42,8 +55,27 @@ interface FilaPanelBaseProps {
   basePath?: string;
   /** The page (`<FilaPage>`), passed by the Next layout. */
   children?: ReactNode;
-  /** Shell around every page. Default: `MinimalLayout` (WP1.4 provides the real one). */
+  /**
+   * Shell around every page. Default: `PanelLayout` (`AdminShell` with the resources' navigation,
+   * page breadcrumbs and the `authProvider`'s user). `MinimalLayout` is a bare alternative.
+   */
   layout?: ComponentType<FilaLayoutProps>;
+  /** Brand of the default layout (name, description, logo); it links to the panel home. */
+  brand?: FilaPanelBrand;
+  /** Icons for `navigation.icon` keys, merged over `defaultNavigationIcons` (yours win). */
+  icons?: FilaIconRegistry;
+  /**
+   * Link of the default layout (navigation, breadcrumbs, brand, user menu), e.g. Next's `Link`.
+   * Default: `PanelLink` (Refine's router link, which is Next's `Link` in a Next host).
+   */
+  linkComponent?: ShellLinkComponent;
+  /**
+   * Initial desktop sidebar state. Default: the cookie read on the server by `<FilaSidebarState>`
+   * around the panel, else open.
+   */
+  defaultSidebarOpen?: boolean;
+  /** Other options of the default layout: theme toggle, header actions, user menu, labels… */
+  shell?: FilaShellOptions;
   /** Views for every resource (`list`, `create`, `show`, `edit`) and the `home`/`notFound` pages. */
   views?: FilaViews;
   /** Views for one resource, by name; they win over `views`. */
@@ -97,7 +129,11 @@ export function FilaPanel(props: FilaPanelProps) {
     resources,
     basePath = '/admin',
     children,
-    layout: Layout = MinimalLayout,
+    layout: Layout = PanelLayout,
+    brand = 'Admin',
+    icons,
+    linkComponent = PanelLink,
+    shell,
     views,
     resourceViews,
     authProvider,
@@ -144,6 +180,23 @@ export function FilaPanel(props: FilaPanelProps) {
     };
   }, [basePath, resources, views, resourceViews]);
 
+  const cookieSidebarOpen = useFilaSidebarCookieState();
+  const defaultSidebarOpen = props.defaultSidebarOpen ?? cookieSidebarOpen;
+  const hasAuthProvider = authProvider !== undefined;
+  // Separate from the panel context: inline `brand`/`shell` objects only re-render the layout.
+  const shellConfig = useMemo<FilaShellConfig>(
+    () => ({
+      brand: typeof brand === 'string' ? { name: brand } : brand,
+      icons: icons ? { ...defaultNavigationIcons, ...icons } : defaultNavigationIcons,
+      linkComponent,
+      defaultSidebarOpen,
+      hasAuthProvider,
+      options: shell ?? {},
+    }),
+    [brand, icons, linkComponent, defaultSidebarOpen, hasAuthProvider, shell],
+  );
+  const [pageHeaderStore] = useState(createPageHeaderStore);
+
   const refineResources = useMemo(
     () => toRefineResources(panel.basePath, resources),
     [panel.basePath, resources],
@@ -159,20 +212,24 @@ export function FilaPanel(props: FilaPanelProps) {
 
   return (
     <FilaPanelContext.Provider value={panel}>
-      {/* Required with cacheComponents: Refine's router reads usePathname()/useSearchParams(). */}
-      <Suspense fallback={fallback}>
-        <Refine
-          dataProvider={dataProvider}
-          routerProvider={routerProvider}
-          notificationProvider={notificationProvider}
-          resources={refineResources}
-          options={refineOptions}
-          {...(authProvider ? { authProvider } : {})}
-          {...(accessControlProvider ? { accessControlProvider } : {})}
-        >
-          <Layout>{children}</Layout>
-        </Refine>
-      </Suspense>
+      <FilaShellConfigContext.Provider value={shellConfig}>
+        <FilaPageHeaderStoreContext.Provider value={pageHeaderStore}>
+          {/* Required with cacheComponents: Refine's router reads usePathname()/useSearchParams(). */}
+          <Suspense fallback={fallback}>
+            <Refine
+              dataProvider={dataProvider}
+              routerProvider={routerProvider}
+              notificationProvider={notificationProvider}
+              resources={refineResources}
+              options={refineOptions}
+              {...(authProvider ? { authProvider } : {})}
+              {...(accessControlProvider ? { accessControlProvider } : {})}
+            >
+              <Layout>{children}</Layout>
+            </Refine>
+          </Suspense>
+        </FilaPageHeaderStoreContext.Provider>
+      </FilaShellConfigContext.Provider>
     </FilaPanelContext.Provider>
   );
 }

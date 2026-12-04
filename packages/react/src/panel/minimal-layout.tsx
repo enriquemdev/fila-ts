@@ -11,8 +11,8 @@ export interface FilaLayoutProps {
 }
 
 /**
- * Bare default layout: a navigation list of the resources and the page. The real shell (sidebar,
- * topbar, breadcrumbs, user menu) is WP1.4's `layout`.
+ * Bare layout: a navigation list of the resources and the page. `FilaPanel`'s default is
+ * `PanelLayout` (sidebar, top bar, breadcrumbs, user menu); pass `layout={MinimalLayout}` for this.
  */
 export function MinimalLayout({ children }: FilaLayoutProps) {
   const { resources, urls } = useFilaPanel();

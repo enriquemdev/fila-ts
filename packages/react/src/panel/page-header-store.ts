@@ -1,0 +1,137 @@
+/**
+ * Page → shell channel (WP1.4 review I4): each page publishes its breadcrumbs, record title and
+ * header actions; the panel layout shows those of the visible page.
+ *
+ * Pages publish from layout effects and withdraw in their cleanup. Next keeps visited pages
+ * mounted but hidden (`cacheComponents`/Activity), and React tears down the effects of a hidden
+ * subtree (and re-runs them when it is shown again), so a hidden page has no entry here and can
+ * never overwrite the visible page's header, even if it re-renders. When several pages are
+ * registered, the most recently registered one wins.
+ */
+import type { ReactNode } from 'react';
+import type { BreadcrumbEntry } from '../layout/types.ts';
+import type { FilaRoute } from '../routing/routes.ts';
+
+/** What a page can set in the shell header (`useFilaPageHeader`). Every field is optional. */
+export interface FilaPageHeader {
+  /**
+   * The record's display title (show/edit pages), e.g. `record[resource.recordTitle]`. It replaces
+   * the id in the default breadcrumbs: "Customers / Ada Lovelace / Edit".
+   */
+  readonly recordTitle?: string;
+  /** Replaces the default breadcrumbs entirely (the last entry is the current page). */
+  readonly breadcrumbs?: readonly BreadcrumbEntry[];
+  /**
+   * Shown in the top bar, before the theme toggle and user menu. It renders in the layout, outside
+   * the page's React subtree: pass closures, not components that read the page's context.
+   */
+  readonly actions?: ReactNode;
+}
+
+/** The header of the visible page: its route (when it is a `FilaView`) and what it published. */
+export interface FilaPageHeaderState {
+  readonly route: FilaRoute | undefined;
+  readonly header: FilaPageHeader;
+}
+
+interface Publication {
+  readonly page: string;
+  readonly header: FilaPageHeader;
+}
+
+export interface FilaPageHeaderStore {
+  /** Registers a visible page (`route` is `undefined` for a page that is not a `FilaView`). */
+  mountPage(page: string, route: FilaRoute | undefined): void;
+  unmountPage(page: string): void;
+  /** Sets what one publisher (`key`) of `page` publishes. Several publishers merge, in order. */
+  publish(key: string, page: string, header: FilaPageHeader): void;
+  withdraw(key: string): void;
+  subscribe(listener: () => void): () => void;
+  /** `null` while no page is registered (server render, first client render). */
+  getSnapshot(): FilaPageHeaderState | null;
+}
+
+function sameBreadcrumbs(
+  a: readonly BreadcrumbEntry[] | undefined,
+  b: readonly BreadcrumbEntry[] | undefined,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  return a.every((entry, i) => Object.is(entry.label, b[i]?.label) && entry.href === b[i]?.href);
+}
+
+function sameHeader(a: FilaPageHeader, b: FilaPageHeader): boolean {
+  return (
+    a.recordTitle === b.recordTitle &&
+    Object.is(a.actions, b.actions) &&
+    sameBreadcrumbs(a.breadcrumbs, b.breadcrumbs)
+  );
+}
+
+/** Merges publications in order; an `undefined` field never overrides a defined one. */
+function mergeHeaders(headers: readonly FilaPageHeader[]): FilaPageHeader {
+  const merged: { -readonly [K in keyof FilaPageHeader]: FilaPageHeader[K] } = {};
+  for (const header of headers) {
+    if (header.recordTitle !== undefined) merged.recordTitle = header.recordTitle;
+    if (header.breadcrumbs !== undefined) merged.breadcrumbs = header.breadcrumbs;
+    if (header.actions !== undefined) merged.actions = header.actions;
+  }
+  return merged;
+}
+
+export function createPageHeaderStore(): FilaPageHeaderStore {
+  // Insertion order = registration order; the last page is the visible one.
+  const pages = new Map<string, FilaRoute | undefined>();
+  const publications = new Map<string, Publication>();
+  const listeners = new Set<() => void>();
+  let snapshot: FilaPageHeaderState | null = null;
+
+  function compute(): FilaPageHeaderState | null {
+    const page = [...pages.keys()].at(-1);
+    if (page === undefined) return null;
+    const headers = [...publications.values()]
+      .filter((publication) => publication.page === page)
+      .map((publication) => publication.header);
+    return { route: pages.get(page), header: mergeHeaders(headers) };
+  }
+
+  function update(): void {
+    const next = compute();
+    const unchanged =
+      next === snapshot ||
+      (next !== null &&
+        snapshot !== null &&
+        next.route === snapshot.route &&
+        sameHeader(next.header, snapshot.header));
+    if (unchanged) return;
+    snapshot = next;
+    for (const listener of listeners) listener();
+  }
+
+  return {
+    mountPage(page, route) {
+      pages.delete(page); // re-registering moves the page to the end (it is the visible one)
+      pages.set(page, route);
+      update();
+    },
+    unmountPage(page) {
+      if (pages.delete(page)) update();
+    },
+    publish(key, page, header) {
+      const previous = publications.get(key);
+      if (previous && previous.page === page && sameHeader(previous.header, header)) return;
+      publications.set(key, { page, header });
+      update();
+    },
+    withdraw(key) {
+      if (publications.delete(key)) update();
+    },
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    getSnapshot: () => snapshot,
+  };
+}
