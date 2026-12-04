@@ -1,6 +1,7 @@
 /**
- * Page → shell channel (WP1.4 review I4): each page publishes its breadcrumbs, record title and
- * header actions; the panel layout shows those of the visible page.
+ * Page → shell channel (WP1.4 review I4): each page publishes its breadcrumbs and record title; the
+ * panel layout shows those of the visible page, and registers the header DOM slot where
+ * `<FilaPageHeaderActions>` portals page actions inside the page's own React subtree.
  *
  * Pages publish from layout effects and withdraw in their cleanup. Next keeps visited pages
  * mounted but hidden (`cacheComponents`/Activity), and React tears down the effects of a hidden
@@ -8,7 +9,6 @@
  * never overwrite the visible page's header, even if it re-renders. When several pages are
  * registered, the most recently registered one wins.
  */
-import type { ReactNode } from 'react';
 import type { BreadcrumbEntry } from '../layout/types.ts';
 import type { FilaRoute } from '../routing/routes.ts';
 
@@ -21,11 +21,6 @@ export interface FilaPageHeader {
   readonly recordTitle?: string;
   /** Replaces the default breadcrumbs entirely (the last entry is the current page). */
   readonly breadcrumbs?: readonly BreadcrumbEntry[];
-  /**
-   * Shown in the top bar, before the theme toggle and user menu. It renders in the layout, outside
-   * the page's React subtree: pass closures, not components that read the page's context.
-   */
-  readonly actions?: ReactNode;
 }
 
 /** The header of the visible page: its route (when it is a `FilaView`) and what it published. */
@@ -49,6 +44,12 @@ export interface FilaPageHeaderStore {
   subscribe(listener: () => void): () => void;
   /** `null` while no page is registered (server render, first client render). */
   getSnapshot(): FilaPageHeaderState | null;
+  /** Registers the header DOM slot for `<FilaPageHeaderActions>` portals. */
+  setActionsSlot(element: HTMLElement | null): void;
+  /** Clears the actions slot if `element` is still the registered slot. */
+  clearActionsSlot(element: HTMLElement): void;
+  subscribeSlot(listener: () => void): () => void;
+  getActionsSlot(): HTMLElement | null;
 }
 
 function sameBreadcrumbs(
@@ -61,11 +62,7 @@ function sameBreadcrumbs(
 }
 
 function sameHeader(a: FilaPageHeader, b: FilaPageHeader): boolean {
-  return (
-    a.recordTitle === b.recordTitle &&
-    Object.is(a.actions, b.actions) &&
-    sameBreadcrumbs(a.breadcrumbs, b.breadcrumbs)
-  );
+  return a.recordTitle === b.recordTitle && sameBreadcrumbs(a.breadcrumbs, b.breadcrumbs);
 }
 
 /** Merges publications in order; an `undefined` field never overrides a defined one. */
@@ -74,7 +71,6 @@ function mergeHeaders(headers: readonly FilaPageHeader[]): FilaPageHeader {
   for (const header of headers) {
     if (header.recordTitle !== undefined) merged.recordTitle = header.recordTitle;
     if (header.breadcrumbs !== undefined) merged.breadcrumbs = header.breadcrumbs;
-    if (header.actions !== undefined) merged.actions = header.actions;
   }
   return merged;
 }
@@ -90,7 +86,9 @@ export function createPageHeaderStore(): FilaPageHeaderStore {
   const pages = new Map<string, PageEntry>();
   const publications = new Map<string, Publication>();
   const listeners = new Set<() => void>();
+  const slotListeners = new Set<() => void>();
   let snapshot: FilaPageHeaderState | null = null;
+  let actionsSlot: HTMLElement | null = null;
 
   function compute(): FilaPageHeaderState | null {
     const page = [...pages.keys()].at(-1);
@@ -112,6 +110,10 @@ export function createPageHeaderStore(): FilaPageHeaderStore {
     if (unchanged) return;
     snapshot = next;
     for (const listener of listeners) listener();
+  }
+
+  function notifySlot(): void {
+    for (const listener of slotListeners) listener();
   }
 
   return {
@@ -150,5 +152,22 @@ export function createPageHeaderStore(): FilaPageHeaderStore {
       };
     },
     getSnapshot: () => snapshot,
+    setActionsSlot(element) {
+      if (actionsSlot === element) return;
+      actionsSlot = element;
+      notifySlot();
+    },
+    clearActionsSlot(element) {
+      if (actionsSlot !== element) return;
+      actionsSlot = null;
+      notifySlot();
+    },
+    subscribeSlot(listener) {
+      slotListeners.add(listener);
+      return () => {
+        slotListeners.delete(listener);
+      };
+    },
+    getActionsSlot: () => actionsSlot,
   };
 }

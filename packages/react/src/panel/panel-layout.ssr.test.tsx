@@ -5,7 +5,7 @@ import type { ComponentProps, ReactNode, Ref } from 'react';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import { FilaPanel, FilaView, useFilaPageHeader } from '../index.ts';
+import { FilaPageHeaderActions, FilaPanel, FilaView, useFilaPageHeader } from '../index.ts';
 
 // Node environment: what the server sends before any layout effect runs (no page registered yet).
 const router = vi.hoisted(() => ({ pathname: '/admin' }));
@@ -39,7 +39,14 @@ const dataProvider = {
 
 function Settings() {
   useFilaPageHeader({ breadcrumbs: [{ label: 'Settings' }] });
-  return <h1>Settings</h1>;
+  return (
+    <>
+      <FilaPageHeaderActions>
+        <button type="button">Save settings</button>
+      </FilaPageHeaderActions>
+      <h1>Settings</h1>
+    </>
+  );
 }
 
 function serverHtml(pathname: string, page: ReactNode, basePath = '/admin') {

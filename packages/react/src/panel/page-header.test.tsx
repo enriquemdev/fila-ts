@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { defineResource } from '@fila-ts/core';
-import { act, render, screen } from '@testing-library/react';
-import { Activity } from 'react';
-import { describe, expect, it } from 'vitest';
+import { act, render, screen, within } from '@testing-library/react';
+import { Activity, Component, createContext, type ReactNode, StrictMode, useContext } from 'react';
+import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import type { FilaRoute } from '../routing/routes.ts';
 import {
@@ -10,6 +10,7 @@ import {
   useFilaPageHeader,
   useFilaPageHeaderState,
 } from './page-header.ts';
+import { FilaPageHeaderActions, FilaPageHeaderActionsSlot } from './page-header-actions.tsx';
 import { createPageHeaderStore, type FilaPageHeaderStore } from './page-header-store.ts';
 import { FilaPageScope } from './page-scope.tsx';
 
@@ -27,24 +28,32 @@ const editGrace: FilaRoute = { page: 'edit', resource: customers, id: 2 };
 /** What the panel layout would show. */
 function Header() {
   const state = useFilaPageHeaderState();
-  if (!state) return <output>none</output>;
-  const route = state.route ? `${state.route.page}` : 'custom';
-  const crumbs = state.header.breadcrumbs?.map((b) => String(b.label)).join('/') ?? '';
+  const route = state?.route ? `${state.route.page}` : 'custom';
+  const crumbs = state?.header.breadcrumbs?.map((b) => String(b.label)).join('/') ?? '';
   return (
-    <output>
-      {route}:{state.header.recordTitle ?? '-'}
-      {crumbs ? `[${crumbs}]` : ''}
-      {state.header.actions}
-    </output>
+    <header>
+      <output>
+        {state
+          ? `${route}:${state.header.recordTitle ?? '-'}${crumbs ? `[${crumbs}]` : ''}`
+          : 'none'}
+      </output>
+      <FilaPageHeaderActionsSlot />
+    </header>
   );
 }
 
 function View({ title, action }: { title: string; action?: string }) {
-  useFilaPageHeader({
-    recordTitle: title,
-    ...(action ? { actions: <button type="button">{action}</button> } : {}),
-  });
-  return <p>{title}</p>;
+  useFilaPageHeader({ recordTitle: title });
+  return (
+    <>
+      {action ? (
+        <FilaPageHeaderActions>
+          <button type="button">{action}</button>
+        </FilaPageHeaderActions>
+      ) : null}
+      <p>{title}</p>
+    </>
+  );
 }
 
 interface Pages {
@@ -102,19 +111,47 @@ function ReportsPage({ showToolbar = true }: { showToolbar?: boolean }) {
   return showToolbar ? <ReportsToolbar /> : null;
 }
 
+const FormMockContext = createContext('none');
+
+function ContextAction() {
+  const value = useContext(FormMockContext);
+  return <button type="button">Save {value}</button>;
+}
+
+function CrashingAction(): ReactNode {
+  throw new Error('action boom');
+}
+
+class PageErrorBoundary extends Component<{ children: ReactNode }, { caught: string | null }> {
+  override state: { caught: string | null } = { caught: null };
+
+  static getDerivedStateFromError(error: Error) {
+    return { caught: error.message };
+  }
+
+  override render() {
+    if (this.state.caught) return <p role="alert">{this.state.caught}</p>;
+    return this.props.children;
+  }
+}
+
 describe('useFilaPageHeader', () => {
   it('shows the visible page only; a hidden page never overwrites it', () => {
     const store = createPageHeaderStore();
     const view = render(<Panel store={store} a="visible" b="hidden" />);
-    expect(header()).toBe('show:AdaEdit Ada');
+    const banner = screen.getByRole('banner');
+    expect(header()).toBe('show:Ada');
+    expect(within(banner).getByRole('button', { name: 'Edit Ada' })).toBeTruthy();
 
-    // Navigate A → B: A is hidden (its header is withdrawn), B is shown.
+    // Navigate A → B: A is hidden (its header is withdrawn and portaled action is hidden), B is shown.
     view.rerender(<Panel store={store} a="hidden" b="visible" />);
     expect(header()).toBe('edit:Grace');
+    expect(within(banner).queryByRole('button', { name: 'Edit Ada' })).toBeNull();
 
     // The hidden page re-renders with new data (e.g. a refetch): nothing changes.
     view.rerender(<Panel store={store} a="hidden" b="visible" titleA="Ada (changed)" />);
     expect(header()).toBe('edit:Grace');
+    expect(within(banner).queryByRole('button', { name: 'Edit Ada' })).toBeNull();
 
     // The visible page updates its title.
     view.rerender(<Panel store={store} a="hidden" b="visible" titleB="Grace Hopper" />);
@@ -122,7 +159,8 @@ describe('useFilaPageHeader', () => {
 
     // Back: A is shown again with what it has now; B is hidden.
     view.rerender(<Panel store={store} a="visible" b="hidden" titleA="Ada (changed)" />);
-    expect(header()).toBe('show:Ada (changed)Edit Ada');
+    expect(header()).toBe('show:Ada (changed)');
+    expect(within(banner).getByRole('button', { name: 'Edit Ada' })).toBeTruthy();
   });
 
   it('withdraws everything on unmount', () => {
@@ -155,7 +193,10 @@ describe('useFilaPageHeader', () => {
     act(() => {
       view.rerender(<Panel store={store} a="visible" b="hidden" titleA="Lovelace" />);
     });
-    expect(header()).toBe('show:LovelaceEdit Ada');
+    expect(header()).toBe('show:Lovelace');
+    expect(
+      within(screen.getByRole('banner')).getByRole('button', { name: 'Edit Ada' }),
+    ).toBeTruthy();
   });
 
   it('merges multiple unscoped useFilaPageHeader calls on a custom page and withdraws under Activity', () => {
@@ -229,5 +270,82 @@ describe('useFilaPageHeader', () => {
     expect(header()).toBe('custom:Settings');
     view.unmount();
     expect(store.getSnapshot()).toBeNull();
+  });
+});
+
+describe('FilaPageHeaderActions (portal)', () => {
+  it('preserves page-local React context and composes multiple action blocks', () => {
+    const store = createPageHeaderStore();
+    render(
+      <FilaPageHeaderStoreContext.Provider value={store}>
+        <Header />
+        <FormMockContext.Provider value="order-42">
+          <FilaPageHeaderActions>
+            <ContextAction />
+          </FilaPageHeaderActions>
+          <FilaPageHeaderActions>
+            <button type="button">Duplicate</button>
+          </FilaPageHeaderActions>
+        </FormMockContext.Provider>
+      </FilaPageHeaderStoreContext.Provider>,
+    );
+    const banner = screen.getByRole('banner');
+    expect(within(banner).getByRole('button', { name: 'Save order-42' })).toBeTruthy();
+    expect(within(banner).getByRole('button', { name: 'Duplicate' })).toBeTruthy();
+  });
+
+  it('isolates errors inside the page ErrorBoundary without crashing the shell header', () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const store = createPageHeaderStore();
+      render(
+        <FilaPageHeaderStoreContext.Provider value={store}>
+          <Header />
+          <PageErrorBoundary>
+            <FilaPageHeaderActions>
+              <CrashingAction />
+            </FilaPageHeaderActions>
+          </PageErrorBoundary>
+        </FilaPageHeaderStoreContext.Provider>,
+      );
+      expect(screen.getByRole('banner')).toBeTruthy();
+      expect(screen.getByRole('alert').textContent).toBe('action boom');
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+
+  it('hides portaled actions under Activity and restores them under StrictMode', () => {
+    const store = createPageHeaderStore();
+    const view = render(
+      <StrictMode>
+        <Panel store={store} a="visible" b="hidden" />
+      </StrictMode>,
+    );
+    const banner = screen.getByRole('banner');
+    expect(within(banner).getByRole('button', { name: 'Edit Ada' })).toBeTruthy();
+
+    view.rerender(
+      <StrictMode>
+        <Panel store={store} a="hidden" b="visible" />
+      </StrictMode>,
+    );
+    expect(within(banner).queryByRole('button', { name: 'Edit Ada' })).toBeNull();
+
+    view.rerender(
+      <StrictMode>
+        <Panel store={store} a="visible" b="hidden" />
+      </StrictMode>,
+    );
+    expect(within(banner).getByRole('button', { name: 'Edit Ada' })).toBeTruthy();
+  });
+
+  it('is a no-op outside FilaPanel or when no slot is mounted', () => {
+    const { container } = render(
+      <FilaPageHeaderActions>
+        <button type="button">Orphan</button>
+      </FilaPageHeaderActions>,
+    );
+    expect(container.innerHTML).toBe('');
   });
 });

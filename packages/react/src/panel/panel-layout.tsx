@@ -10,6 +10,7 @@ import { useFilaPanel } from './context.ts';
 import { defaultIdentityToUser } from './identity.ts';
 import type { FilaLayoutProps } from './minimal-layout.tsx';
 import { useFilaPageHeaderState } from './page-header.ts';
+import { FilaPageHeaderActionsSlot } from './page-header-actions.tsx';
 import { routeFromPathname } from './route-from-pathname.ts';
 import { useFilaShellConfig } from './shell-config.ts';
 
@@ -69,14 +70,12 @@ export function PanelLayout({ children }: FilaLayoutProps) {
 
   const toUser = options.identityToUser ?? defaultIdentityToUser;
   const user = config.hasAuthProvider && identity ? toUser(identity) : undefined;
-  const pageActions = page?.header.actions;
-  const headerActions =
-    pageActions || options.headerActions ? (
-      <>
-        {pageActions}
-        {options.headerActions}
-      </>
-    ) : undefined;
+  const headerActions = (
+    <>
+      <FilaPageHeaderActionsSlot />
+      {options.headerActions}
+    </>
+  );
 
   return (
     <AdminShell

@@ -37,10 +37,10 @@ describe('page header store', () => {
     store.mountPage('a', list);
     store.publish('view-a', 'a', { recordTitle: 'Hidden' });
     store.mountPage('b', edit);
-    store.publish('toolbar-b', 'b', { actions: 'save' });
+    store.publish('toolbar-b', 'b', { breadcrumbs: [{ label: 'Custom' }] });
     expect(store.getSnapshot()).toEqual({
       route: edit,
-      header: { recordTitle: 'Ada', actions: 'save' },
+      header: { recordTitle: 'Ada', breadcrumbs: [{ label: 'Custom' }] },
     });
     store.publish('toolbar-b', 'b', { recordTitle: 'Override' });
     expect(store.getSnapshot()?.header).toEqual({ recordTitle: 'Override' });
@@ -85,6 +85,32 @@ describe('page header store', () => {
     store.withdraw('h1');
     store.unmountPage('$unscoped');
     expect(store.getSnapshot()).toBeNull();
+  });
+
+  it('tracks the actions slot independently from header listeners', () => {
+    const store = createPageHeaderStore();
+    const headerListener = vi.fn();
+    const slotListener = vi.fn();
+    store.subscribe(headerListener);
+    store.subscribeSlot(slotListener);
+
+    const slotA = {} as HTMLElement;
+    const slotB = {} as HTMLElement;
+    expect(store.getActionsSlot()).toBeNull();
+    store.setActionsSlot(slotA);
+    expect(store.getActionsSlot()).toBe(slotA);
+    expect(slotListener).toHaveBeenCalledTimes(1);
+    expect(headerListener).not.toHaveBeenCalled();
+
+    // Setting the same slot is a no-op; clearing a stale slot does not wipe a newer slot.
+    store.setActionsSlot(slotA);
+    expect(slotListener).toHaveBeenCalledTimes(1);
+    store.setActionsSlot(slotB);
+    expect(store.getActionsSlot()).toBe(slotB);
+    store.clearActionsSlot(slotA);
+    expect(store.getActionsSlot()).toBe(slotB);
+    store.clearActionsSlot(slotB);
+    expect(store.getActionsSlot()).toBeNull();
   });
 });
 

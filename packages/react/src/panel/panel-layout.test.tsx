@@ -8,12 +8,13 @@ import type { ComponentProps, ReactNode, Ref } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import {
+  FilaPageHeaderActions,
   FilaPanel,
   type FilaPanelProps,
   type FilaRecordViewProps,
   FilaView,
   MinimalLayout,
-  useFilaPageHeader,
+  useFilaRoute,
 } from '../index.ts';
 import { FilaSidebarState, readSidebarState } from './sidebar-state.tsx';
 import { FilaSidebarStateProvider } from './sidebar-state-provider.tsx';
@@ -98,10 +99,27 @@ function renderPanel(
   );
 }
 
-/** An edit view that puts an action in the top bar. */
-function EditWithAction({ id }: FilaRecordViewProps) {
-  useFilaPageHeader({ actions: <button type="button">Archive {String(id)}</button> });
-  return <h1>Edit</h1>;
+/** An action component that reads the page's route context (`useFilaRoute`). */
+function RouteAwareArchiveAction() {
+  const route = useFilaRoute();
+  if (route.page !== 'edit') return null;
+  return (
+    <button type="button">
+      Archive {route.resource.name} {String(route.id)}
+    </button>
+  );
+}
+
+/** An edit view that puts a route-aware action in the top bar via portal. */
+function EditWithAction(_props: FilaRecordViewProps) {
+  return (
+    <>
+      <FilaPageHeaderActions>
+        <RouteAwareArchiveAction />
+      </FilaPageHeaderActions>
+      <h1>Edit</h1>
+    </>
+  );
 }
 
 const nav = () => screen.getByRole('navigation', { name: 'Main navigation' });
@@ -190,13 +208,13 @@ describe('PanelLayout (FilaPanel default layout)', () => {
     expect(screen.getByRole('link', { name: /Acme/ }).textContent).toContain('Back office');
   });
 
-  it('shows header actions published by the page', async () => {
+  it('portals header actions from the page subtree with useFilaRoute() intact', async () => {
     renderPanel(['customers', '7', 'edit'], {
       resourceViews: { customers: { edit: EditWithAction } },
       shell: { headerActions: <span>Global</span> },
     });
     const header = screen.getByRole('banner');
-    expect(within(header).getByRole('button', { name: 'Archive 7' })).toBeTruthy();
+    expect(within(header).getByRole('button', { name: 'Archive customers 7' })).toBeTruthy();
     expect(within(header).getByText('Global')).toBeTruthy();
   });
 
