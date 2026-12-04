@@ -87,6 +87,20 @@ describe('AdminShell', () => {
 
     await user.click(screen.getAllByRole('button', { name: 'Toggle sidebar' })[0] as HTMLElement);
     expect(onSidebarOpenChange).toHaveBeenCalledWith(false);
+    // A listener alone does not make it controlled: the sidebar really collapses (review B1).
+    expect(sidebar?.getAttribute('data-state')).toBe('collapsed');
+    await user.click(screen.getAllByRole('button', { name: 'Toggle sidebar' })[0] as HTMLElement);
+    expect(sidebar?.getAttribute('data-state')).toBe('expanded');
+  });
+
+  it('stays where the host puts it when controlled with sidebarOpen', async () => {
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    const onSidebarOpenChange = vi.fn();
+    const { container } = renderShell({ sidebarOpen: true, onSidebarOpenChange });
+    const sidebar = container.querySelector('[data-slot="sidebar"][data-state]');
+    await user.click(screen.getAllByRole('button', { name: 'Toggle sidebar' })[0] as HTMLElement);
+    expect(onSidebarOpenChange).toHaveBeenCalledWith(false);
+    expect(sidebar?.getAttribute('data-state')).toBe('expanded');
   });
 
   it('keeps every group open when collapsed to icons (labels are hidden)', async () => {

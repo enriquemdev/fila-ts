@@ -49,17 +49,16 @@ function SidebarProvider({
   const setOpen = React.useCallback(
     (value: boolean | ((value: boolean) => boolean)) => {
       const openState = typeof value === 'function' ? value(open) : value;
-      if (setOpenProp) {
-        setOpenProp(openState);
-      } else {
-        _setOpen(openState);
-      }
+      // fila-ts: controlled only when `open` is given; `onOpenChange` alone is a listener
+      // (upstream treated it as controlled, so the sidebar never collapsed — WP1.4 review B1).
+      if (openProp === undefined) _setOpen(openState);
+      setOpenProp?.(openState);
 
       // This sets the cookie to keep the sidebar state.
       // biome-ignore lint/suspicious/noDocumentCookie: the cookie lets the host read the sidebar state on the server.
       document.cookie = `${SIDEBAR_COOKIE_NAME}=${openState}; path=/; max-age=${SIDEBAR_COOKIE_MAX_AGE}`;
     },
-    [setOpenProp, open],
+    [setOpenProp, openProp, open],
   );
 
   // Helper to toggle the sidebar.

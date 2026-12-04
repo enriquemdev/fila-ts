@@ -193,6 +193,18 @@ Primitivos, shell y tema en `@fila-ts/react`; demo en `/ui-kit`. Verificado con 
   - `label-content-name-mismatch` en los días del calendar (aria-label de react-day-picker) y en el avatar del user menu (iniciales visibles frente al nombre en el aria-label).
 - **e2e y BD de la lane**: `pnpm e2e` con `TEST_DATABASE_URL=…/fila_test_wp14` **no arranca tal cual**, porque los guards de `apps/example-api/test/{health,customers}.e2e-spec.ts` y `playwright-seed.ts` exigen exactamente `/fila_test`. Se verificó ampliando el regex **temporalmente y en local** a `fila_test(_wp14)?` (32/32 de API y 11/11 de Playwright), y se revirtió sin commitear. Propuesta para el orquestador: aceptar `fila_test(_\w+)?` en esos guards.
 - **No añadido**: un spec de Playwright para `/ui-kit` en `apps/example-web/e2e`, porque esa ruta queda fuera de la lane. La comprobación fue un script ad hoc. Propuesta: añadir `e2e/ui-kit.spec.ts` con consola limpia, cambio de tema, sheet móvil y tokens.
+- **Revisión WP1.4** (`docs/reviews/wp1.4.md`, en `review/wp1.4`). Arreglado antes del merge:
+  - **B1**: `SidebarProvider` solo es controlado si recibe `open`. Con `onOpenChange` sin `sidebarOpen` el sidebar no colapsaba (el código de shadcn lo trataba como controlado). Lleva un comentario `// fila-ts:` y dos tests que miran `data-state`.
+  - **I2**: `cn-font-heading` → `font-heading` en Dialog, Sheet, Card, AlertDialog y Empty, para que el `--font-heading` del host llegue a los títulos.
+  - **I5**: al hacer merge con WP1.3, `@base-ui/react` queda como peer y el README y los exports de `index.ts` se combinan.
+- **Pendiente de la revisión, asignado**:
+  - **I1 → WP1.3b (panel + shell)**: leer la cookie `fila_sidebar_state` en el servidor (compatible con `cacheComponents`) y pasarla como `defaultSidebarOpen`; documentarlo.
+  - **I3 → WP1.3b**: generar la navegación desde los resources y un registro de iconos para la clave `navigation.icon` de core.
+  - **I4 → WP1.3b**: que las páginas puedan fijar breadcrumbs y acciones del header (p. ej. el label del record), con un contexto que el layout del panel pueda leer.
+  - **I6 → WP1.5/WP1.6**: `DatePicker`/`DateRangePicker` deben trabajar en días UTC (como core), no en medianoche local; formatear igual en servidor y cliente.
+  - **I7**: guardar la salida del registry de shadcn como base para futuras actualizaciones y marcar con `// fila-ts:` cada cambio.
+  - **I8 → WP1.5/WP1.6**: tests del sheet móvil, `Ctrl/⌘+B`, la cookie, el dropdown en modo iconos, el `dist/` y la hidratación del shell completo.
+  - Nits N1–N12: ver la revisión.
 
 ### WP0.1 · Scaffold del monorepo (subtarea Opus en worktree, tras S1–S3; la revisa el orquestador)
 - Raíz: pnpm workspace, Turborepo, `tsconfig.base.json` (TS 6, strict), Biome, vitest workspace, `packageManager`/`engines`, scripts `dev/build/typecheck/lint/test/e2e`.
