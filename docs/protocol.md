@@ -428,8 +428,12 @@ páginas de Filament). Se ejecutan dentro de la transacción de la escritura, de
 
 ### 11.4 Opciones del módulo
 
-- `FilaModuleOptions` (puede venir de una factory, `forRootAsync`): `prisma` (`PrismaClientLike`) y
-  `getUser`.
+- `FilaModuleOptions` (puede venir de una factory, `forRootAsync`): `prisma` (`PrismaClientLike`),
+  `getUser` y `transaction?` (`{ maxWait?, timeout? }` de las transacciones de escritura; WP1.2).
 - `FilaModuleExtras` (estáticas, también en `forRootAsync`): `resources` (cada uno una vez, suelto o envuelto
-  en `defineResourceServer`), `metadata` (salida del generador de Prisma), `path`, `isGlobal`. Las
-  whitelists se derivan al definir el módulo, así que un resource inconsistente impide arrancar.
+  en `defineResourceServer`), `metadata` (salida del generador de Prisma), `path` (por defecto `'admin'`;
+  `''` monta en la raíz del prefijo global), `isGlobal`. Las whitelists se derivan al definir el módulo, así
+  que un resource inconsistente impide arrancar: todos los problemas salen juntos en un
+  `ResourceDefinitionError`.
+- `defineResourceServer(resource, { controller: false })` registra el resource sin generar sus rutas; sigue
+  siendo destino de `belongsTo` (su `scope` filtra `options/:relation` y las claves foráneas) (WP1.2).
