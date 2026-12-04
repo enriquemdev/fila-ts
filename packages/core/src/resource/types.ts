@@ -55,6 +55,19 @@ export interface BelongsToRelation<
 }
 
 export type RelationMap = Readonly<Record<string, BelongsToRelation>>;
+
+/**
+ * The target type of a `belongsTo` declared with its record schema (cyclic relations, see
+ * `belongsTo`): only the schema is known, which is all that paths and `InferRecord` need.
+ */
+export type SchemaTarget<S extends ObjectSchema> = Resource<
+  string,
+  S,
+  ObjectSchema,
+  RelationMap,
+  IdCodec,
+  ObjectSchema
+>;
 export type EmptyRelations = Readonly<Record<never, never>>;
 
 /** Target resource of a relation. */

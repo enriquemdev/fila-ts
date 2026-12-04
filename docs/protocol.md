@@ -29,7 +29,7 @@
 | `PATCH` | `/:resource/:id` | update (parcial) | 200 `Record` |
 | `DELETE` | `/:resource/:id` | — | 200 `Record` (el borrado; Refine espera `{ data }` en `deleteOne`) |
 | `POST` | `/:resource/bulk/delete` | `{ ids }` | 200 `{ count }` (§10.3) |
-| `GET` | `/:resource/options/:relation` | — (`?search=` o `?ids=`) | 200 `{ data: { value, label }[] }` (§10.4) |
+| `GET` | `/:resource/options/:relation` | — (`?search=` o `?ids=1&ids=2`) | 200 `{ data: { value, label }[] }` (§10.4) |
 
 Fuera de Fase 1: `POST /:resource/bulk/:action`, `POST /:resource/:id/actions/:action`, `GET /_search`,
 `GET /_me` (PLAN §4).
@@ -39,8 +39,9 @@ Fuera de Fase 1: `POST /:resource/bulk/:action`, `POST /:resource/:id/actions/:a
 - más, por cada relación `belongsTo`, la clave de la relación con un objeto que contiene
   `whitelist.relations.get(name).select` (siempre `id` + `titleAttribute` + los atributos que muestran las
   columnas), o `null` si no hay registro relacionado: `{ …, customerId: 3, customer: { id: 3, name: 'Ada' } }`;
-- serialización: `DateTime` → ISO 8601 UTC (`toISOString()`), `Decimal` → string (`"49.9"`, sin escala),
-  `BigInt` → string.
+- serialización: `DateTime` → ISO 8601 UTC (`toISOString()`); `DateTime @db.Date` → `YYYY-MM-DD` (lo que
+  valida un `z.iso.date()` del schema; decisión de la revisión WP1.1); `Decimal` → string (`"49.9"`, sin
+  escala); `BigInt` → string.
 
 **Escrituras**:
 - `POST` valida con `resource.input`; `PATCH` con `resource.update` (por defecto `deriveUpdateSchema(input)`:
@@ -252,12 +253,12 @@ el cuerpo); el cliente las usa para acotar la UI y validar antes de enviar.
 | `MAX_SORTERS` | 3 | Claves de `sort` |
 | `MAX_FILTERS` | 50 | Nodos de `filters` |
 | `MAX_FILTER_DEPTH` | 3 | Anidamiento de `filters` |
-| `MAX_IN_VALUES` | 100 | Valores de `in`/`nin` |
+| `MAX_IN_VALUES` | 100 | Valores de `in`/`nin`, e `ids` de `options/:relation` |
 | `MAX_BULK_IDS` | `MAX_PER_PAGE` | `ids` de un bulk |
 | `MAX_STRING_LENGTH` | 255 | Valores string de filtros y `search` |
 | `MAX_SEARCH_TERMS` | 8 | Palabras de `search` |
 | `MAX_FILTERS_PARAM_LENGTH` | 10 000 | Caracteres del parámetro `filters` (antes de parsearlo) |
-| `MAX_OPTIONS` | 50 | Opciones por petición de `options/:relation` (y `ids` en ella) |
+| `MAX_OPTIONS` | 50 | Opciones por petición de `options/:relation?search=` (con `ids` el límite es `MAX_IN_VALUES`) |
 | `MAX_ID_LENGTH` | 255 | Ids `string` |
 | `INT32_MIN`/`INT32_MAX` | ±2³¹ | Ids `int` y números `int` |
 | `MIN_DATE`/`MAX_DATE` | `0001-01-01`/`9999-12-31` | Fechas y date-times |
@@ -359,11 +360,17 @@ orden de la respuesta no está garantizado; el cliente reordena por id.
 - `?search=texto`: hasta `MAX_OPTIONS` registros del resource destino cuyo `searchFields` coincida (misma
   semántica que §6), ordenados por `titleAttribute` asc y luego `id`. Sin `search`, los primeros
   `MAX_OPTIONS` en ese orden.
-- `?ids=1,2,3`: resuelve las etiquetas de los valores actuales (form de edición, filtro desde la URL).
-  Como mucho `MAX_OPTIONS` ids, cada uno válido para el codec destino (`parse`), si no → 400. Devuelve los
-  que existan dentro del scope. `search` e `ids` son excluyentes → 400 si llegan los dos.
-- Respuesta: `{ data: [{ value: id, label: String(titleAttribute) }] }`.
-- Aplica el `scope` del resource **destino** (§11.2). Parámetros desconocidos o repetidos → 400.
+- `?ids=1&ids=2&ids=3` (un parámetro `ids` **por id**, WP1.2): resuelve las etiquetas de los valores
+  actuales (form de edición, filtro desde la URL). Un id puede contener `,` (`stringId()`), así que la coma
+  nunca separa. Como mucho `MAX_IN_VALUES` ids (lo que admite un filtro select múltiple), cada uno con la
+  forma canónica del codec destino (`parse`, como un segmento de ruta), si no → 400 en `ids.<n>`; los
+  repetidos se quitan. Devuelve los que existan dentro del scope (sin límite `MAX_OPTIONS`). `search` e
+  `ids` son excluyentes → 400 si llegan los dos.
+- `parseOptionsQuery(params, codec, { splitTerms })` y `serializeOptionsQuery({ search?, ids? })` de core
+  son la única implementación de este query string en los dos extremos.
+- Respuesta: `{ data: [{ value: id, label }] }` con `label = String(titleAttribute)`; un título `null` o
+  vacío se etiqueta `#<id>` (revisión WP1.0 N8).
+- Aplica el `scope` del resource **destino** (§11.2). Parámetros desconocidos, o `search` repetido → 400.
 
 ## 11. Servidor
 
