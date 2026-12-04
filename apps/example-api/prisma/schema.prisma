@@ -9,6 +9,13 @@ generator client {
   importFileExtension = "js"
 }
 
+// fila-ts metadata (models, fields, enums, relations, constraint names) for `FilaModule`.
+// Bin of @fila-ts/nest; writes src/generated/fila/metadata.ts (git-ignored).
+generator fila {
+  provider = "fila-prisma-generator"
+  output   = "../src/generated/fila"
+}
+
 datasource db {
   provider = "postgresql"
 }

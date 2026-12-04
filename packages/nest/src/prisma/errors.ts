@@ -1,0 +1,144 @@
+/**
+ * Prisma errors → `FilaErrorBody` (docs/protocol.md §9). Duck-typed on `name`/`code`/`meta`, so it
+ * works with any copy of the host's Prisma client and never imports it. Prisma's own messages are
+ * never forwarded: they can contain the query, the schema or excerpts of server source (S1 §5).
+ */
+import {
+  addFieldError,
+  type FieldErrors,
+  type FilaErrorBody,
+  FORM_ERROR_KEY,
+  filaError,
+  getFieldMeta,
+  getModelMeta,
+  type ModelMetadata,
+  notFoundError,
+} from '@fila-ts/core';
+
+export const UNIQUE_MESSAGE = 'Has already been taken';
+
+const PRISMA_ERROR_NAMES = new Set([
+  'PrismaClientKnownRequestError',
+  'PrismaClientUnknownRequestError',
+  'PrismaClientValidationError',
+  'PrismaClientInitializationError',
+  'PrismaClientRustPanicError',
+]);
+
+interface PrismaErrorLike {
+  readonly name: string;
+  readonly code?: unknown;
+  readonly meta?: unknown;
+}
+
+/** Whether `error` is one of Prisma's client errors (any copy of the client). */
+export function isPrismaError(error: unknown): error is PrismaErrorLike {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    typeof (error as { name?: unknown }).name === 'string' &&
+    PRISMA_ERROR_NAMES.has((error as { name: string }).name)
+  );
+}
+
+/**
+ * Maps a Prisma error to the protocol's error body; `undefined` when `error` is not a Prisma error
+ * (the caller decides, normally a 500).
+ *
+ * - P2002 (unique) → 422 `unique` with `Has already been taken` under each field of the violated
+ *   constraint, found through `metadata.constraints` (Prisma 7 with driver adapters only reports
+ *   the constraint name). Unknown constraint → under `_form`.
+ * - P2025 (record not found, e.g. update/delete of a missing id) → 404 `not_found`.
+ * - P2003 (foreign key) → 409 `conflict`, generic message.
+ * - Anything else (validation errors included: they mean the server built a bad query) → 500
+ *   `internal`. Log the original error server-side; never send it.
+ */
+export function prismaErrorToFilaError(
+  error: unknown,
+  metadata: ModelMetadata,
+): FilaErrorBody | undefined {
+  if (!isPrismaError(error)) return undefined;
+  if (error.name !== 'PrismaClientKnownRequestError') {
+    return filaError('internal', 'Internal server error');
+  }
+  switch (error.code) {
+    case 'P2002': {
+      const fields = uniqueFields(error.meta, metadata);
+      const errors: FieldErrors = {};
+      for (const field of fields.length > 0 ? fields : [FORM_ERROR_KEY]) {
+        addFieldError(errors, field, UNIQUE_MESSAGE);
+      }
+      return filaError('unique', 'Validation failed', errors);
+    }
+    case 'P2025':
+      return notFoundError();
+    case 'P2003':
+      return filaError(
+        'conflict',
+        'The operation conflicts with related records (the record is in use or references a missing record)',
+      );
+    default:
+      return filaError('internal', 'Internal server error');
+  }
+}
+
+/** Prisma field names of the unique constraint a P2002 reports (empty when unknown). */
+export function uniqueFields(meta: unknown, metadata: ModelMetadata): readonly string[] {
+  const cause = read(read(meta, 'driverAdapterError'), 'cause');
+  const constraint = read(cause, 'constraint');
+  const index = read(constraint, 'index');
+  if (typeof index === 'string') {
+    const known = Object.hasOwn(metadata.constraints, index)
+      ? metadata.constraints[index]
+      : undefined;
+    if (known && known.kind !== 'foreignKey') return known.fields;
+  }
+  const modelName = read(meta, 'modelName');
+  // Some drivers report the columns instead of the index name.
+  const columns = read(constraint, 'fields');
+  if (isStringArray(columns) && typeof modelName === 'string') {
+    return columnsToFields(columns, modelName, metadata);
+  }
+  // Without driver adapters, `meta.target` holds the fields (or the constraint name).
+  const target = read(meta, 'target');
+  if (isStringArray(target) && typeof modelName === 'string') {
+    return columnsToFields(target, modelName, metadata);
+  }
+  if (typeof target === 'string' && Object.hasOwn(metadata.constraints, target)) {
+    const known = metadata.constraints[target];
+    if (known && known.kind !== 'foreignKey') return known.fields;
+  }
+  return [];
+}
+
+function columnsToFields(
+  columns: readonly string[],
+  modelName: string,
+  metadata: ModelMetadata,
+): readonly string[] {
+  const model = getModelMeta(metadata, modelName);
+  if (!model) return [];
+  const fields: string[] = [];
+  for (const column of columns) {
+    const name = column.replace(/^"|"$/g, '');
+    const field =
+      Object.values(model.fields).find(
+        (f) => f.kind !== 'object' && (f.dbName ?? f.name) === name,
+      ) ?? getFieldMeta(model, name);
+    if (!field) return [];
+    fields.push(field.name);
+  }
+  return fields;
+}
+
+function read(value: unknown, key: string): unknown {
+  return typeof value === 'object' && value !== null && Object.hasOwn(value, key)
+    ? (value as Record<string, unknown>)[key]
+    : undefined;
+}
+
+function isStringArray(value: unknown): value is readonly string[] {
+  return (
+    Array.isArray(value) && value.length > 0 && value.every((item) => typeof item === 'string')
+  );
+}

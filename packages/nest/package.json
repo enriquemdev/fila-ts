@@ -5,6 +5,9 @@
   "license": "MIT",
   "type": "module",
   "sideEffects": false,
+  "bin": {
+    "fila-prisma-generator": "./bin/fila-prisma-generator.js"
+  },
   "exports": {
     ".": {
       "@fila-ts/source": "./src/index.ts",
@@ -23,19 +26,26 @@
     }
   },
   "files": [
+    "bin",
     "dist",
     "src",
-    "!src/**/*.test.*"
+    "!src/**/*.test.*",
+    "!src/**/*.e2e-spec.*",
+    "!src/**/test",
+    "!src/**/integration"
   ],
   "scripts": {
     "build": "tsdown",
     "dev": "tsdown --watch --no-clean",
     "typecheck": "tsc --noEmit",
     "lint": "biome check .",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:e2e": "vitest run --config src/query/integration/vitest.config.ts"
   },
   "dependencies": {
-    "@fila-ts/core": "workspace:*"
+    "@fila-ts/core": "workspace:*",
+    "@prisma/dmmf": "7.10.1",
+    "@prisma/generator-helper": "7.10.1"
   },
   "peerDependencies": {
     "@nestjs/common": "^12.0.0",
@@ -45,10 +55,16 @@
     "zod": "^4.6.0"
   },
   "devDependencies": {
+    "@fila-ts/example-resources": "workspace:*",
     "@nestjs/common": "12.6.3",
     "@nestjs/core": "12.6.3",
     "@nestjs/testing": "12.6.3",
+    "@prisma/adapter-pg": "7.10.1",
+    "@prisma/client": "7.10.1",
     "@types/node": "24.19.4",
+    "@types/pg": "8.23.1",
+    "pg": "8.23.1",
+    "prisma": "7.10.1",
     "reflect-metadata": "0.2.2",
     "rxjs": "7.8.2",
     "tsdown": "0.23.8",

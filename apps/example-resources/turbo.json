@@ -3,6 +3,7 @@
   "extends": ["//"],
   "tasks": {
     "test": {
+      "dependsOn": ["@fila-ts/example-api#generate"],
       "inputs": ["$TURBO_DEFAULT$", "../example-api/prisma/schema.prisma"]
     }
   }
