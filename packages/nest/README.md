@@ -1,9 +1,226 @@
 # @fila-ts/nest
 
-NestJS side of fila-ts: generated CRUD endpoints with whitelisted querying (the module itself lands
-in WP1.2). This package also holds everything that talks Prisma, so a Prisma upgrade stays local:
+NestJS side of fila-ts: `FilaModule` generates the CRUD endpoints of the admin protocol, with
+whitelisted querying, validation, scopes and hooks (WP1.2). This package also holds everything that talks Prisma, so a Prisma upgrade stays local:
 the **metadata generator**, the **query compiler**, the **error mapping** and the **record
 serializer** (WP1.1). Normative behaviour: [`docs/protocol.md`](../../docs/protocol.md).
+
+## FilaModule
+
+One import mounts the admin API of every resource: a generated controller per resource, validation,
+the protocol's error bodies, `scope` and hooks (docs/protocol.md §2, §9–§11).
+
+### Setup
+
+```ts
+// fila.config.ts
+import { customers, orders, products } from '@my-app/resources'; // shared with the Next app
+import { defineResourceServer, type FilaModuleForRootAsyncOptions } from '@fila-ts/nest';
+import { filaMetadata } from '../generated/fila/metadata.js'; // fila-prisma-generator
+import type { Prisma } from '../generated/prisma/client.js';
+import { PrismaService } from '../prisma/prisma.service.js';
+
+declare module '@fila-ts/nest' {
+  interface FilaRegister {
+    user: AppUser;                  // type of getUser, scope and hook contexts
+    tx: Prisma.TransactionClient;   // type of `tx` in hooks
+  }
+}
+
+export const filaOptions: FilaModuleForRootAsyncOptions = {
+  resources: [
+    defineResourceServer(customers, { controller: false }), // see "Resources" below
+    products,
+    defineResourceServer<typeof orders, AppUser, Prisma.OrderWhereInput>(orders, {
+      scope: ({ user }) => (user.isAdmin ? undefined : { customer: { ownerId: user.id } }),
+    }),
+  ],
+  metadata: filaMetadata,
+  path: 'admin',
+  isGlobal: true,
+  inject: [PrismaService],
+  useFactory: (prisma: PrismaService) => ({
+    prisma,
+    getUser: (ctx) => ctx.switchToHttp().getRequest().user ?? null,
+  }),
+};
+
+// app.module.ts
+@Module({
+  imports: [PrismaModule, FilaModule.forRootAsync(filaOptions)],
+  providers: [
+    // Optional: also answer unknown routes, malformed JSON and too-large bodies under the admin
+    // prefix with the protocol body (other routes keep Nest's default handling).
+    { provide: APP_FILTER, useExisting: FilaExceptionFilter },
+  ],
+})
+export class AppModule {}
+```
+
+With `app.setGlobalPrefix('api')`, the resources live at `/api/admin/<resource>`.
+
+### Options
+
+`FilaModule.forRoot(options)` or `FilaModule.forRootAsync({ ...static, inject, useFactory })`.
+
+| Option | Kind | Default | |
+|---|---|---|---|
+| `prisma` | runtime | — (required) | A `PrismaClient` (or `$extends`-ed one). Delegates are looked up by model (`Order` → `prisma.order`) and checked when the module starts |
+| `getUser(ctx)` | runtime | — (required) | Resolves the user; see below |
+| `transaction` | runtime | Prisma's | `{ maxWait?, timeout? }` (ms) of the write transactions |
+| `resources` | static | — (required, ≥ 1) | Each resource once, bare or wrapped by `defineResourceServer` |
+| `metadata` | static | — (required) | `filaMetadata` from the generator; cross-checked with every resource |
+| `path` | static | `'admin'` | Prefix under the global prefix; `''` mounts at its root |
+| `isGlobal` | static | `false` | Nest global module |
+
+Runtime options may come from `useFactory`. The static ones are always given directly (also in
+`forRootAsync`), because the controllers and whitelists are built from them when the module is
+defined.
+
+**Startup validation.** `forRoot`/`forRootAsync` collect every problem and throw them together as
+one `ResourceDefinitionError` (from core): a missing or malformed `metadata`, an empty `resources`,
+a bad `path`, a resource registered twice, a non-function `scope`/hook, a non-boolean `controller`,
+every whitelist ↔ metadata mismatch (unknown fields, a filtered `String @db.Uuid`, a select that
+is not a column…), and every `belongsTo` whose target is not registered (or is a different object
+than the one the relation points to). When the module initializes, it also checks that `prisma`
+has `$transaction` and a delegate per model, and that `getUser` is a function. A bad resource never
+reaches runtime as a 500.
+
+### Resources
+
+- A bare resource (from the shared package) gets a controller with no scope and no hooks.
+- `defineResourceServer(resource, { scope?, hooks?, controller? })` adds the server-only half. It
+  lives in the API, never in the shared package.
+- `controller: false` registers the resource **without** generating its routes. It still counts as
+  a `belongsTo` target, so its `scope` filters `options/:relation` and the foreign keys other
+  resources write. Use it for a resource that keeps a hand-written controller (the example app's
+  `customers`, until WP1.7). Every `belongsTo` target must be registered, with or without a
+  controller.
+- `FilaService` (injectable) exposes `version`, `path`, `metadata` and `resources`
+  (`{ name, controller }[]`). Each generated controller is named `<Pascal>FilaController` and
+  carries the resource name under the metadata key `FILA_RESOURCE`.
+
+### `getUser` and `scope`
+
+`FilaGuard` runs first on every generated endpoint:
+
+1. `getUser(ctx)`; if it returns `null` or `undefined` → **401** `unauthorized`, before parsing the
+   query or touching the database. If it **throws**, the error propagates unchanged: an
+   `HttpException` keeps its status, anything else is a generic 500. Throw an
+   `UnauthorizedException` yourself if you want a 401 there.
+2. A `POST`/`PUT`/`PATCH` whose `Content-Type` is not `application/json` → **415**.
+
+There is no "public" mode: a demo writes `getUser: () => ({ id: 'demo' })`.
+
+`scope({ user, resource, operation, execution })` returns a Prisma `where` (or `undefined` for no
+restriction). It is checked with `assertWhere` (fails closed on `undefined` values, Promises, class
+instances…) and ANDed with everything:
+
+| Operation | Effect of the scope |
+|---|---|
+| `list` (and `count`, getMany) | Only rows inside it; `total` counts the same rows |
+| `get`, `update`, `delete` | A record outside it is 404 (`update`/`delete` use `uniqueWhere`) |
+| `bulkDelete` | Ids outside it are not deleted nor counted |
+| `create`, `update` | The written record is read back in the transaction; outside the scope → rollback and **403** `forbidden` |
+| `options/:relation`, foreign keys in a body | The **target** resource's scope: an id outside it → 422 on the foreign key field |
+
+Reads through a relation (embedded `customer`, `customer.name` filters/sort/search) apply only the
+parent's scope (protocol §11.2).
+
+### Hooks and the transaction
+
+```ts
+defineResourceServer(orders, {
+  hooks: {
+    beforeCreate: (data, { user }) => ({ ...data, createdById: user.id }),
+    beforeUpdate: (data, { record }) => data,             // record: the current one, serialized
+    afterSave: async (record, { tx }) => { await tx.auditLog.create({ data: { … } }); },
+    beforeDelete: (record) => { if (record.status === 'paid') throw new ConflictException('Paid'); },
+    afterDelete: (record, { tx }) => { … },
+  },
+});
+```
+
+- Each write (`create`, `update`, `delete`, `bulk/delete`) is **one interactive transaction**;
+  every hook runs inside it, after body validation, and gets `tx` (the transaction client) in its
+  context. Writes through `tx` commit or roll back with the record; the global client would escape
+  the transaction.
+- Throwing in any hook rolls everything back. An `HttpException` keeps its status (e.g. 409 to veto
+  a delete); anything else is a 500. So `afterSave`/`afterDelete` are not the place for emails or
+  queues.
+- `beforeCreate`/`beforeUpdate` must return the data to write (an object; otherwise 500) and may add
+  columns. Foreign keys are checked against the target's scope before the hook runs.
+- Order on create: FK check → `beforeCreate` → insert → read back inside the scope → `afterSave`.
+  Update: load the current record in the scope (404) → FK check → `beforeUpdate` → update → read
+  back → `afterSave`.
+- Bulk delete runs `beforeDelete`/`afterDelete` per record (loaded by id order); one veto → nothing
+  is deleted.
+- `list` runs `findMany` + `count` in one `RepeatableRead` transaction, so `total` matches `data`.
+
+### Endpoints
+
+Under `/{globalPrefix}/{path}/{resource}` (e.g. `/api/admin/orders`):
+
+| Method | Route | Body | Response |
+|---|---|---|---|
+| `GET` | `/` | — (`?page&perPage&sort&search&filters`, protocol §4) | 200 `{ data, total }` |
+| `GET` | `/:id` | — | 200 record |
+| `POST` | `/` | `resource.input` | 201 record |
+| `PATCH` | `/:id` | `resource.update` (partial) | 200 record |
+| `DELETE` | `/:id` | — | 200 the deleted record |
+| `POST` | `/bulk/delete` | `{ ids }` (1 … `MAX_BULK_IDS`, strict) | 200 `{ count }` |
+| `GET` | `/options/:relation` | — (see below) | 200 `{ data: { value, label }[] }` |
+
+Records contain exactly the keys of the resource's schema plus each `belongsTo` with its `select`
+(or `null`), serialized as in [Record serializer](#record-serializer). A malformed route id (per the
+resource's id codec) is a 404, like a missing one.
+
+**`options/:relation`** (`:relation` is the `belongsTo` name, e.g. `orders/options/customer`):
+
+- no parameters → the first `MAX_OPTIONS` (50) target records, by `titleAttribute` asc, then `id`;
+- `?search=ada lovelace` → same order and limit, every term matching some `searchFields` field of the
+  relation (protocol §6);
+- `?ids=3&ids=7` → the labels of those ids: **one `ids` parameter per id** (a comma never splits,
+  string ids may contain one), at most `MAX_IN_VALUES` (100), each in the target codec's canonical
+  form (`01` is rejected), duplicates removed; only the ones inside the target's scope are returned,
+  in no guaranteed order;
+- `search` with `ids`, a repeated `search`, an unknown parameter or a malformed id → 400
+  `invalid_query` (`errors` under `ids.<n>`, `search`, `ids` or the parameter name); an unknown
+  relation → 404;
+- `label` is `String(titleAttribute)`, or `#<id>` when the title is null or empty. Build the query
+  with core's `serializeOptionsQuery({ search?, ids? })`; the server parses it with
+  `parseOptionsQuery`.
+
+### Errors
+
+Every error of a generated endpoint (and, with the global filter, of any route under the admin
+prefix) has the protocol body `{ statusCode, message, errors?, code? }`:
+
+| Status | `code` | When | `errors` |
+|---|---|---|---|
+| 400 | `invalid_query` | Query string outside the protocol or the whitelist (unknown/repeated param, field, operator, `perPage` > 100…) | per parameter/path: `sort`, `filters.0.field`, `ids.1` |
+| 400 | `bad_request` | Malformed JSON (global filter only); a `FilaValidationPipe` on a query/param of a hand-written route | per parameter |
+| 401 | `unauthorized` | `getUser` returned nothing | — |
+| 403 | `forbidden` | The written record would leave the scope | — |
+| 404 | `not_found` | Missing, outside the scope, malformed id, unknown relation, unknown route | — |
+| 409 | `conflict` | P2003 (record in use: delete, bulk delete), P2034, or a hook's `ConflictException` | — |
+| 413 | `payload_too_large` | Body over the platform limit (global filter only) | — |
+| 415 | `unsupported_media_type` | Body that is not JSON | — |
+| 422 | `validation` | Body invalid per the zod schema; a `\u0000` anywhere; FK to a missing or out-of-scope record; P2000/P2007/P2011/P2020 | per field path (`items.0.quantity`), `_form` for the root (a body that is not an object) or for database data errors |
+| 422 | `unique` | P2002 | `Has already been taken` under each field of the constraint |
+| 500 | `internal` | Anything else: `QueryCompileError` (server bug), unknown Prisma errors, unexpected exceptions | — (generic message; the detail is only logged by `FilaExceptionFilter`) |
+
+```json
+{ "statusCode": 422, "message": "Validation failed", "code": "unique",
+  "errors": { "sku": ["Has already been taken"] } }
+```
+
+Malformed JSON and too-large bodies fail before any controller, so only a global
+`FilaExceptionFilter` (see Setup) turns them into protocol bodies.
+
+`toFilaErrorBody(exception, { metadata })` exposes the mapping. `FilaValidationPipe(schema)` is
+Nest 12's `StandardSchemaValidationPipe` with these bodies (body → 422, query/params → 400), usable
+in hand-written controllers.
 
 ## Prisma metadata generator
 
@@ -66,7 +283,9 @@ const [rows, total] = await prisma.$transaction([
 | `compileListQuery(query, whitelist, { metadata, scope? })` | One-off form of the above |
 | `compileSelect(whitelist)` | `select` of every record: schema keys + each `belongsTo` with its `select` (use it for get/create/update/delete too) |
 | `compileSearchWhere(terms, fields)` | Search semantics (§6) on a model's own string fields, for `options/:relation?search=` |
-| `andWhere(...parts)` | ANDs `where` fragments (skips `undefined`/`{}`, flattens `AND`) and checks each with `assertWhere`. For `findFirst`/`count`; **not** for `update`/`delete`, whose `where` must be a unique input (`{ id, AND: [scope] }`; WP1.1 review I1, helper due in WP1.2) |
+| `andWhere(...parts)` | ANDs `where` fragments (skips `undefined`/`{}`, flattens `AND`) and checks each with `assertWhere`. For `findFirst`/`count`; **not** for `update`/`delete`, whose `where` must be a unique input (use `uniqueWhere`) |
+| `uniqueWhere(scope, id)` | `{ id }`, or `{ id, AND: [scope] }` with a scope: the unique `where` of `update`/`delete`. A record outside the scope is P2025 → 404 |
+| `compileOptionsQuery(relation, parsed, scope?)` / `toOption(relation, row)` | `findMany` args of `options/:relation` (from core's `parseOptionsQuery`) and the `{ value, label }` of a row (`#<id>` when the title is null or empty) |
 | `assertWhere(where)` | Fails closed on a server-built `where`/scope that Prisma would silently widen: `undefined` values at any depth, a Promise, a class instance, functions. `list()` runs it on `scope`. |
 | `QueryCompileError` | An invariant `parseListQuery` guarantees was broken: a server bug → 500 |
 | Types | `CompiledListQuery`, `FindManyArgs`, `WhereInput`, `OrderByInput`, `SelectInput`, `ListQueryOptions` |
@@ -108,6 +327,8 @@ copy of the host's client; `undefined` for non-Prisma errors):
 | P2002 | 422 `unique`, `Has already been taken` under each field of the constraint (via `metadata.constraints`; `_form` if unknown) |
 | P2025 | 404 `not_found` |
 | P2003 | 409 `conflict`, generic message |
+| P2000, P2007, P2011, P2020 | 422 `validation` under `_form`, generic message (`DATA_ERROR_MESSAGES`) |
+| P2034 (serialization failure, deadlock) | 409 `conflict` (the client may retry) |
 | anything else (validation, unknown, init…) | 500 `internal`, generic message |
 
 Prisma messages are never forwarded (they can contain queries, schema or source excerpts): log the
