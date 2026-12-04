@@ -122,6 +122,8 @@ describe('deriveWhitelist · without metadata', () => {
     const ticketList = deriveWhitelist(tickets);
     expect(ticketList.fields.get('assignee.name')).toMatchObject({
       type: 'string',
+      // assigneeId is nullable: without an assignee the attribute reads as NULL.
+      nullable: true,
       relation: 'assignee',
       sortable: true,
       filterable: false,

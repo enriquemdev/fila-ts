@@ -120,7 +120,24 @@ export function deriveWhitelist(
       }
       return undefined;
     }
-    return describeTargetField(target, attribute, metadata, `${where} (${path})`, issues);
+    const described = describeTargetField(
+      target,
+      attribute,
+      metadata,
+      `${where} (${path})`,
+      issues,
+    );
+    // Without a related record the attribute reads as NULL, so an optional relation makes every
+    // path through it nullable (docs/protocol.md §5.4).
+    return described && { ...described, nullable: described.nullable || isOptional(relationName) };
+  };
+
+  const isOptional = (relationName: string): boolean => {
+    const foreignKey = resource.relations[relationName]?.foreignKey;
+    if (foreignKey === undefined || !Object.hasOwn(resource.schema.shape, foreignKey)) return false;
+    const fieldMeta = model ? getFieldMeta(model, foreignKey) : undefined;
+    if (fieldMeta) return !fieldMeta.isRequired;
+    return describeZodField(resource.schema.shape[foreignKey] as z.core.$ZodType).nullable;
   };
 
   // ── whitelist entries ──
