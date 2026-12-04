@@ -118,8 +118,9 @@ A Refine `DataProvider` for the admin protocol ([docs/protocol.md](../../docs/pr
 | `custom` | Any method on a URL **relative to `apiUrl`** (or absolute inside it; anything else is refused, as the headers may carry credentials). `query` values are stringified, arrays joined with `,`; `sorters`/`filters` use the protocol format. |
 
 Options: `apiUrl`, `resources` (bounds search per resource, enables `validateQueries`), `fetch`,
-`headers` (object or `() => HeadersInit | Promise<HeadersInit>`, e.g. a fresh token; per-call
-`meta.headers` win), `credentials` (`'include'` for cookie auth on another origin), and
+`headers` (object or `() => HeadersInit | Promise<HeadersInit>`, e.g. a fresh token; `meta.headers` is
+ignored on purpose, because Refine fills `meta` from the page's query string and a crafted link could
+otherwise set `Authorization`), `credentials` (`'include'` for cookie auth on another origin), and
 `validateQueries` (dev aid: `console.warn` what the server would reject, using the client whitelist).
 React Query's abort signal is passed to `fetch`.
 

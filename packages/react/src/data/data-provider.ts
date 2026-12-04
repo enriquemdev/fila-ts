@@ -47,7 +47,10 @@ export interface FilaDataProviderOptions {
   resources?: readonly AnyResource[];
   /** `fetch` implementation (tests, SSR, instrumentation). Default: the global `fetch`. */
   fetch?: typeof fetch;
-  /** Extra headers for every request (auth of the host). Per-call `meta.headers` win over these. */
+  /**
+   * Extra headers for every request (auth of the host). `meta.headers` is deliberately ignored:
+   * Refine builds `meta` from the page's query string, so a crafted link could set them.
+   */
   headers?: FilaHeaders;
   /**
    * `fetch` credentials mode. Use `'include'` when the API is on another origin and authenticates
@@ -68,6 +71,8 @@ export interface FilaDataProviderOptions {
 export const GET_MANY_MAX_ENCODED_FILTER_LENGTH = 4096;
 
 const ABSOLUTE_URL = /^[a-z][a-z\d+.-]*:|^\/\//i;
+/** Stand-in origin to resolve a relative `apiUrl` (same-origin API) for the `custom` URL check. */
+const RELATIVE_ORIGIN = 'http://same-origin.invalid';
 
 type Method = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE' | 'HEAD' | 'OPTIONS';
 
@@ -110,7 +115,7 @@ export function createFilaDataProvider(options: FilaDataProviderOptions): FilaDa
     const headers = new Headers({ accept: 'application/json' });
     if (init.body !== undefined) headers.set('content-type', 'application/json');
     const extra = typeof options.headers === 'function' ? await options.headers() : options.headers;
-    for (const source of [extra, metaHeaders(init.meta), init.headers]) {
+    for (const source of [extra, init.headers]) {
       if (source) {
         new Headers(source).forEach((value, key) => {
           headers.set(key, value);
@@ -350,10 +355,6 @@ function abortSignalOf(meta: MetaQuery | undefined): AbortSignal | undefined {
   return candidates.find((value): value is AbortSignal => value instanceof AbortSignal);
 }
 
-function metaHeaders(meta: MetaQuery | undefined): HeadersInit | undefined {
-  return toHeadersInit(meta?.headers);
-}
-
 function toHeadersInit(value: unknown): HeadersInit | undefined {
   if (value instanceof Headers || Array.isArray(value)) return value as HeadersInit;
   if (!isRecordObject(value)) return undefined;
@@ -367,14 +368,25 @@ function toHeadersInit(value: unknown): HeadersInit | undefined {
 /**
  * `custom` URLs are relative to `apiUrl` (`customers/options/customer`, a leading `/` is ignored),
  * or absolute but inside it. Anything else is refused: the provider's headers may carry credentials.
+ * The check runs on the resolved URL (same origin, path under `apiUrl`'s path after `.`/`..`
+ * normalisation), so `//host`, `../` and `%2e%2e` cannot leave the API, whatever `apiUrl` is.
  */
 export function resolveCustomUrl(base: string, url: string): string {
-  if (ABSOLUTE_URL.test(url)) {
-    if (url === base || url.startsWith(`${base}/`) || url.startsWith(`${base}?`)) return url;
-    throw clientError('invalid_request', `custom() URL "${url}" is outside the API URL`);
-  }
+  const outside = () =>
+    clientError('invalid_request', `custom() URL "${url}" is outside the API URL`);
+  if (url.includes('\\')) throw outside();
   const path = url.replace(/^\/+/, '');
-  return path ? `${base}/${path}` : base;
+  const candidate = ABSOLUTE_URL.test(url) ? url : path ? `${base}/${path}` : base;
+
+  const baseIsAbsolute = ABSOLUTE_URL.test(base);
+  const root = new URL(base || '/', RELATIVE_ORIGIN);
+  const target = new URL(candidate || '/', RELATIVE_ORIGIN);
+  const basePath = root.pathname.replace(/\/+$/, '');
+  const inside =
+    target.origin === root.origin &&
+    (basePath === '' || target.pathname === basePath || target.pathname.startsWith(`${basePath}/`));
+  if (!inside) throw outside();
+  return baseIsAbsolute ? target.href : `${target.pathname}${target.search}${target.hash}`;
 }
 
 /**

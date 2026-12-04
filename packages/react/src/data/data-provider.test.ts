@@ -397,8 +397,31 @@ describe('custom and relation options', () => {
       '//evil.test/x',
       `${API}-other/orders`,
       'javascript:alert(1)',
+      '../../x',
+      'orders/../../x',
+      '%2e%2e/%2e%2e/x',
+      `${API}/../x`,
+      'orders\\..\\..\\x',
     ]) {
       expect(() => resolveCustomUrl(API, outside)).toThrow(
+        expect.objectContaining({ code: 'invalid_request' }),
+      );
+    }
+    // Inside the API after normalisation is fine.
+    expect(resolveCustomUrl(API, 'orders/../customers')).toBe(`${API}/customers`);
+  });
+
+  it('keeps custom() inside a same-origin apiUrl, including the origin root (review I1)', () => {
+    expect(resolveCustomUrl('/api', 'orders/x?y=1')).toBe('/api/orders/x?y=1');
+    expect(resolveCustomUrl('', 'orders/x')).toBe('/orders/x');
+    expect(resolveCustomUrl('', '/orders/x')).toBe('/orders/x');
+    for (const [base, outside] of [
+      ['', '//evil.example/x'],
+      ['', 'https://evil.example/x'],
+      ['/api', '//evil.example/api/x'],
+      ['/api', '../x'],
+    ] as const) {
+      expect(() => resolveCustomUrl(base, outside)).toThrow(
         expect.objectContaining({ code: 'invalid_request' }),
       );
     }
@@ -569,19 +592,30 @@ describe('headers, credentials and cancellation', () => {
     expect(fake.calls[0]?.credentials).toBe('include');
   });
 
-  it('computes headers per request and lets meta.headers override them', async () => {
+  it('computes headers per request and ignores meta.headers (Refine fills meta from the URL)', async () => {
     let token = 0;
     const fake = mockFetch(emptyList());
     const dp = provider(fake, {
       headers: async () => ({ authorization: `Bearer ${++token}`, 'x-tenant': 'a' }),
     });
     await dp.getList({ resource: 'customers' });
-    await dp.getList({ resource: 'customers', meta: { headers: { 'x-tenant': 'b' } } });
+    // What Refine passes for `/panel/customers?headers[authorization]=Bearer%20attacker` (WP1.3 review B1).
+    const fromUrl = {
+      headers: { authorization: 'Bearer attacker', 'x-tenant': 'b', accept: 'text/csv' },
+    };
+    await dp.getList({ resource: 'customers', meta: fromUrl });
+    await dp.create({ resource: 'customers', variables: { name: 'x' }, meta: fromUrl });
     expect(fake.calls.map((call) => call.headers.get('authorization'))).toEqual([
       'Bearer 1',
       'Bearer 2',
+      'Bearer 3',
     ]);
-    expect(fake.calls.map((call) => call.headers.get('x-tenant'))).toEqual(['a', 'b']);
+    expect(fake.calls.map((call) => call.headers.get('x-tenant'))).toEqual(['a', 'a', 'a']);
+    expect(fake.calls.map((call) => call.headers.get('accept'))).toEqual([
+      'application/json',
+      'application/json',
+      'application/json',
+    ]);
     expect(fake.calls[0]?.credentials).toBeUndefined();
   });
 
