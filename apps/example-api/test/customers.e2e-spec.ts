@@ -52,7 +52,7 @@ describe('admin customers (fila_test)', () => {
   });
 
   beforeEach(async () => {
-    expect(process.env.DATABASE_URL).toMatch(/\/fila_test(\?|$)/);
+    expect(process.env.DATABASE_URL).toMatch(/\/fila_test(_[a-z0-9]+)?(\?|$)/);
     await prisma.$executeRawUnsafe(
       'TRUNCATE TABLE "OrderItem", "Order", "Customer" RESTART IDENTITY CASCADE',
     );

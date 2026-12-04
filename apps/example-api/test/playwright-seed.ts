@@ -7,9 +7,9 @@ import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '../src/generated/prisma/client.js';
 
 const connectionString = process.env.DATABASE_URL;
-if (!connectionString || !/\/fila_test(\?|$)/.test(connectionString)) {
+if (!connectionString || !/\/fila_test(_[a-z0-9]+)?(\?|$)/.test(connectionString)) {
   throw new Error(
-    `Refusing to seed: DATABASE_URL must point to fila_test (got ${connectionString})`,
+    `Refusing to seed: DATABASE_URL must point to fila_test or a lane copy fila_test_<suffix> (got ${connectionString})`,
   );
 }
 
