@@ -233,6 +233,7 @@ prop (not `asChild`): `<DialogTrigger render={<Button variant="outline" />}>Edit
 | combobox | `Combobox`, `ComboboxInput` (`showTrigger`, `showClear`), `ComboboxContent`, `ComboboxList`, `ComboboxItem`, `ComboboxEmpty`, `ComboboxGroup`, `ComboboxLabel`, `ComboboxCollection`, `ComboboxSeparator`, `ComboboxTrigger`, `ComboboxValue`, `ComboboxChips`, `ComboboxChip`, `ComboboxChipsInput`, `useComboboxAnchor` |
 | checkbox, switch, radio-group | `Checkbox`, `Switch`, `RadioGroup`, `RadioGroupItem` |
 | calendar, date-picker | `Calendar`, `CalendarDayButton`, `DatePicker`, `DateRangePicker` (+ `DatePickerProps`, `DateRangePickerProps`) |
+| date-only | `DateOnly`, `DateOnlyRange`, `isDateOnly`, `fromDateOnly`, `toDateOnly`, `dateOnlyToUtc`, `createDateOnlyFormatter`, `DEFAULT_DATE_LOCALE` (server-safe) |
 | dialog, alert-dialog, sheet | `Dialog*`, `AlertDialog*` (incl. `AlertDialogAction`/`Cancel`/`Media`), `Sheet*` |
 | dropdown-menu, popover, tooltip | `DropdownMenu*` (items, checkbox/radio items, sub-menus, shortcut), `Popover*`, `Tooltip`, `TooltipTrigger`, `TooltipContent`, `TooltipProvider` |
 | table, pagination | `Table`, `TableHeader`, `TableBody`, `TableFooter`, `TableRow`, `TableHead`, `TableCell`, `TableCaption`; `Pagination*` |
@@ -240,10 +241,37 @@ prop (not `asChild`): `<DialogTrigger render={<Button variant="outline" />}>Edit
 | sidebar | `SidebarProvider`, `Sidebar`, `SidebarInset` (takes `render`), `SidebarTrigger`, `SidebarRail`, `SidebarHeader`/`Content`/`Footer`, `SidebarGroup*`, `SidebarMenu*`, `SidebarInput`, `SidebarSeparator`, `sidebarMenuButtonVariants`, `useSidebar`, `SidebarContextProps` |
 | toaster | `FilaToaster`, `FilaToasterProps` |
 
-`DatePicker` / `DateRangePicker` are controlled (`value`, `null` = empty) or uncontrolled
-(`defaultValue`), report `onValueChange(Date | undefined)` / `onValueChange(DateRange | undefined)`,
-and take `id`/`aria-*` for their trigger, `locale` (date-fns), `formatDate` and `calendarProps`.
-The default label uses `Intl.DateTimeFormat`, so it formats in the runtime's timezone.
+#### Dates: `YYYY-MM-DD`, whole UTC days
+
+`DatePicker` / `DateRangePicker` work with **date-only strings** (`DateOnly`, `YYYY-MM-DD`), the same
+model as core's `protocolDate()` and the `date` field / `dateRange` filter: a calendar day with no
+time and no timezone. The day the user clicks is the string reported, saved and shown, east or west
+of UTC; never send a `Date` from the calendar (`toISOString()` shifts local midnight to the previous
+day east of UTC).
+
+```tsx
+const [due, setDue] = useState<DateOnly | null>('2026-12-04');
+<DatePicker id="due" value={due} onValueChange={setDue} minDate="2026-01-01" />;
+
+const [range, setRange] = useState<DateOnlyRange | null>(null); // { from, to? }
+<DateRangePicker value={range} onValueChange={setRange} />;
+```
+
+- **Value**: controlled (`value`, `null` = empty) or uncontrolled (`defaultValue`).
+  `onValueChange(DateOnly | null)` / `onValueChange(DateOnlyRange | null)`; a range is `{ from }` after
+  the first click and `{ from, to }` after the second. Invalid or out-of-range strings show as empty.
+- **Bounds**: `minDate` / `maxDate` (`YYYY-MM-DD`) default to, and are clamped to, core's
+  `MIN_DATE` / `MAX_DATE`; days outside are disabled. Explicit bounds also limit month navigation.
+- **Label**: formatted from the string with `Intl.DateTimeFormat(locale, { dateStyle: 'medium',
+  timeZone: 'UTC' })`, memoized. `locale` (date-fns) defaults to `en-US`, never the runtime's, so the
+  server and the browser render the same text (no hydration mismatch). Override with `formatDate`.
+- **Forms**: `ref` and `onBlur` go to the trigger (react-hook-form's `field.ref` / `field.onBlur`), as
+  do `id`/`aria-*`; `DatePicker`'s `name` adds a hidden input with the value. `calendarProps` reach
+  the `Calendar` (its `disabled` is merged with the bounds).
+- **Helpers** (server-safe): `isDateOnly(v)` (what `protocolDate()` accepts), `fromDateOnly(s)` →
+  local-midnight `Date` for calendar widgets, `toDateOnly(date)` → `YYYY-MM-DD` from local
+  components, `dateOnlyToUtc(s)` → the UTC-midnight instant, `createDateOnlyFormatter(locale?,
+  options?)`.
 
 Differences from a plain `shadcn add`: `cva` variants and the sidebar context/hook live in their own
 modules (Fast Refresh); calendar slot components are hoisted (no remount per render) and the day

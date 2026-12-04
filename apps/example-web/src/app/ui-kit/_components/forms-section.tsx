@@ -8,6 +8,8 @@ import {
   ComboboxInput,
   ComboboxItem,
   ComboboxList,
+  type DateOnly,
+  type DateOnlyRange,
   DatePicker,
   DateRangePicker,
   Field,
@@ -34,6 +36,7 @@ import {
   Textarea,
 } from '@fila-ts/react';
 import { MailIcon, SearchIcon } from 'lucide-react';
+import { useState } from 'react';
 import { Section } from './section';
 
 const statuses = [
@@ -57,8 +60,47 @@ const customers: Customer[] = [
   { id: 'c5', name: 'Edsger Dijkstra', email: 'edsger@example.com' },
 ];
 
-// Fixed dates: deterministic on server and client (no hydration mismatch, no `new Date()`).
-const orderDate = new Date(2026, 11, 4, 12);
+// Date-only values (`YYYY-MM-DD`, whole UTC days): the same day on the server, in the browser and
+// in the API, whatever the timezones.
+function DateFields() {
+  const [orderDate, setOrderDate] = useState<DateOnly | null>('2026-12-04');
+  const [created, setCreated] = useState<DateOnlyRange | null>({
+    from: '2026-12-01',
+    to: '2026-12-15',
+  });
+  return (
+    <div className="grid gap-4 sm:grid-cols-2">
+      <Field>
+        <FieldLabel htmlFor="kit-date">Order date</FieldLabel>
+        <DatePicker
+          id="kit-date"
+          name="orderDate"
+          value={orderDate}
+          onValueChange={setOrderDate}
+          aria-describedby="kit-date-value"
+        />
+        <FieldDescription id="kit-date-value">
+          Value: <code data-testid="kit-date-value">{orderDate ?? 'null'}</code>
+        </FieldDescription>
+      </Field>
+      <Field>
+        <FieldLabel htmlFor="kit-range">Created between</FieldLabel>
+        <DateRangePicker
+          id="kit-range"
+          value={created}
+          onValueChange={setCreated}
+          aria-describedby="kit-range-value"
+        />
+        <FieldDescription id="kit-range-value">
+          Value:{' '}
+          <code data-testid="kit-range-value">
+            {created ? `${created.from} → ${created.to ?? '…'}` : 'null'}
+          </code>
+        </FieldDescription>
+      </Field>
+    </div>
+  );
+}
 
 export function FormsSection() {
   return (
@@ -147,16 +189,7 @@ export function FormsSection() {
               </ComboboxContent>
             </Combobox>
           </Field>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Field>
-              <FieldLabel htmlFor="kit-date">Order date</FieldLabel>
-              <DatePicker id="kit-date" defaultValue={orderDate} />
-            </Field>
-            <Field>
-              <FieldLabel htmlFor="kit-range">Created between</FieldLabel>
-              <DateRangePicker id="kit-range" />
-            </Field>
-          </div>
+          <DateFields />
           <FieldSet>
             <FieldLegend variant="label">Shipping</FieldLegend>
             <RadioGroup defaultValue="standard">

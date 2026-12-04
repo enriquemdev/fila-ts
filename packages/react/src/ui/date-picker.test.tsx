@@ -1,90 +1,237 @@
 // @vitest-environment jsdom
-import { render, screen } from '@testing-library/react';
+import { MAX_DATE, MIN_DATE } from '@fila-ts/core';
+import { act, render, screen } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
-import { useState } from 'react';
-import { describe, expect, it, vi } from 'vitest';
-import { DatePicker, DateRangePicker } from '../index.ts';
+import { createRef, useState } from 'react';
+import { hydrateRoot } from 'react-dom/client';
+import { renderToString } from 'react-dom/server';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { type DateOnly, type DateOnlyRange, DatePicker, DateRangePicker } from '../index.ts';
 
-const format = (date: Date) => date.toISOString().slice(0, 10);
-// Noon, so the ISO date is the same day in any test timezone.
-const day = (d: number) => new Date(2026, 11, d, 12);
+// One timezone west of UTC and one east of it: a local-midnight `Date` serialized with
+// `toISOString()` lands on the previous day in Tokyo, and `new Date('YYYY-MM-DD')` shows the
+// previous day in Managua. Node applies `process.env.TZ` changes at runtime.
+const TIMEZONES = [
+  ['America/Managua', 360],
+  ['Asia/Tokyo', -540],
+] as const;
 
-function Controlled() {
-  const [value, setValue] = useState<Date | undefined>(day(1));
+/** Runs the enclosing suite in `timeZone` and restores the previous TZ afterwards. */
+function inTimeZone(timeZone: string) {
+  let previous: string | undefined;
+  beforeAll(() => {
+    previous = process.env.TZ;
+    process.env.TZ = timeZone;
+  });
+  afterAll(() => {
+    if (previous === undefined) delete process.env.TZ;
+    else process.env.TZ = previous;
+  });
+}
+
+function Controlled({ initial }: { initial: DateOnly | null }) {
+  const [value, setValue] = useState<DateOnly | null>(initial);
   return (
     <>
-      <DatePicker
-        aria-label="When"
-        value={value ?? null}
-        onValueChange={setValue}
-        formatDate={format}
-      />
-      <output data-testid="value">{value ? format(value) : 'none'}</output>
+      <DatePicker aria-label="When" value={value} onValueChange={setValue} />
+      <output data-testid="value">{value ?? 'none'}</output>
     </>
   );
 }
 
-describe('DatePicker', () => {
-  it('opens a calendar, selects a day, reports it and closes', async () => {
-    const user = userEvent.setup({ pointerEventsCheck: 0 });
-    const onValueChange = vi.fn();
-    render(
-      <DatePicker
-        aria-label="Due date"
-        defaultValue={day(4)}
-        formatDate={format}
-        onValueChange={onValueChange}
-      />,
-    );
-    const trigger = screen.getByRole('button', { name: 'Due date' });
-    expect(trigger.textContent).toContain('2026-12-04');
+describe.each(TIMEZONES)('date pickers in %s', (timeZone, offset) => {
+  inTimeZone(timeZone);
 
-    await user.click(trigger);
-    const grid = await screen.findByRole('grid');
-    expect(grid).toBeTruthy();
-    await user.click(screen.getByRole('button', { name: /December 10th, 2026/ }));
-
-    expect(onValueChange).toHaveBeenCalledOnce();
-    expect(format(onValueChange.mock.calls[0]?.[0] as Date)).toBe('2026-12-10');
-    expect(trigger.textContent).toContain('2026-12-10');
-    expect(screen.queryByRole('grid')).toBeNull();
+  it('really runs in that timezone', () => {
+    expect(new Date(2026, 11, 4).getTimezoneOffset()).toBe(offset);
   });
 
-  it('shows the placeholder when controlled with null', () => {
-    render(<DatePicker aria-label="Due date" value={null} placeholder="No date" />);
-    const trigger = screen.getByRole('button', { name: 'Due date' });
-    expect(trigger.textContent).toContain('No date');
-    expect(trigger.hasAttribute('data-empty')).toBe(true);
+  describe('DatePicker', () => {
+    it('shows the value’s day, opens on it, and reports the picked day as YYYY-MM-DD', async () => {
+      const user = userEvent.setup({ pointerEventsCheck: 0 });
+      const onValueChange = vi.fn();
+      render(
+        <DatePicker
+          aria-label="Due date"
+          defaultValue="2026-12-04"
+          onValueChange={onValueChange}
+        />,
+      );
+      const trigger = screen.getByRole('button', { name: 'Due date' });
+      expect(trigger.textContent).toBe('Dec 4, 2026');
+
+      await user.click(trigger);
+      const selected = await screen.findByRole('button', { name: /December 4th, 2026/ });
+      expect(selected.closest('[aria-selected="true"]')).not.toBeNull();
+      await user.click(screen.getByRole('button', { name: /December 10th, 2026/ }));
+
+      expect(onValueChange).toHaveBeenCalledExactlyOnceWith('2026-12-10');
+      expect(trigger.textContent).toBe('Dec 10, 2026');
+      expect(screen.queryByRole('grid')).toBeNull();
+    });
+
+    it('works controlled, and clicking the selected day clears it to null', async () => {
+      const user = userEvent.setup({ pointerEventsCheck: 0 });
+      render(<Controlled initial="2026-12-01" />);
+      await user.click(screen.getByRole('button', { name: 'When' }));
+      await user.click(await screen.findByRole('button', { name: /December 2nd, 2026/ }));
+      expect(screen.getByTestId('value').textContent).toBe('2026-12-02');
+
+      await user.click(screen.getByRole('button', { name: 'When' }));
+      await user.click(await screen.findByRole('button', { name: /December 2nd, 2026/ }));
+      expect(screen.getByTestId('value').textContent).toBe('none');
+      expect(screen.getByRole('button', { name: 'When' }).textContent).toBe('Pick a date');
+    });
+
+    it('shows the placeholder for null and for invalid or out-of-range strings', () => {
+      render(
+        <>
+          <DatePicker aria-label="a" value={null} placeholder="No date" />
+          <DatePicker aria-label="b" value="2026-02-30" placeholder="No date" />
+          <DatePicker aria-label="c" value="2026-12-04T00:00:00Z" placeholder="No date" />
+          <DatePicker aria-label="d" value="0000-12-31" placeholder="No date" />
+        </>,
+      );
+      for (const name of ['a', 'b', 'c', 'd']) {
+        const trigger = screen.getByRole('button', { name });
+        expect(trigger.textContent).toBe('No date');
+        expect(trigger.hasAttribute('data-empty')).toBe(true);
+      }
+    });
+
+    it('labels the protocol bounds MIN_DATE and MAX_DATE on their own day', () => {
+      render(
+        <>
+          <DatePicker aria-label="min" value={MIN_DATE} />
+          <DatePicker aria-label="max" value={MAX_DATE} />
+        </>,
+      );
+      expect(screen.getByRole('button', { name: 'min' }).textContent).toBe('Jan 1, 1');
+      expect(screen.getByRole('button', { name: 'max' }).textContent).toBe('Dec 31, 9999');
+    });
+
+    it('disables the days outside minDate/maxDate', async () => {
+      const user = userEvent.setup({ pointerEventsCheck: 0 });
+      const onValueChange = vi.fn();
+      render(
+        <DatePicker
+          aria-label="Ship on"
+          defaultValue="2026-12-10"
+          minDate="2026-12-03"
+          maxDate="2026-12-20"
+          onValueChange={onValueChange}
+        />,
+      );
+      await user.click(screen.getByRole('button', { name: 'Ship on' }));
+      const day = (n: string) =>
+        screen.getByRole('button', { name: new RegExp(`December ${n}, 2026`) });
+      await screen.findByRole('grid');
+      expect(day('2nd').hasAttribute('disabled')).toBe(true);
+      expect(day('3rd').hasAttribute('disabled')).toBe(false);
+      expect(day('20th').hasAttribute('disabled')).toBe(false);
+      expect(day('21st').hasAttribute('disabled')).toBe(true);
+      await user.click(day('2nd'));
+      expect(onValueChange).not.toHaveBeenCalled();
+    });
+
+    it('forwards ref and onBlur to the trigger and posts the value through `name`', async () => {
+      const user = userEvent.setup({ pointerEventsCheck: 0 });
+      const ref = createRef<HTMLButtonElement>();
+      const onBlur = vi.fn();
+      const { container } = render(
+        <form>
+          <DatePicker
+            aria-label="Due"
+            name="due"
+            defaultValue="2026-12-04"
+            ref={ref}
+            onBlur={onBlur}
+          />
+          <input aria-label="next" />
+        </form>,
+      );
+      expect(ref.current).toBe(screen.getByRole('button', { name: 'Due' }));
+      expect(container.querySelector<HTMLInputElement>('input[name="due"]')?.value).toBe(
+        '2026-12-04',
+      );
+      ref.current?.focus();
+      await user.tab();
+      expect(onBlur).toHaveBeenCalled();
+    });
   });
 
-  it('works controlled', async () => {
-    const user = userEvent.setup({ pointerEventsCheck: 0 });
-    render(<Controlled />);
-    await user.click(screen.getByRole('button', { name: 'When' }));
-    await user.click(await screen.findByRole('button', { name: /December 2nd, 2026/ }));
-    expect(screen.getByTestId('value').textContent).toBe('2026-12-02');
+  describe('DateRangePicker', () => {
+    it('reports { from } after one click and { from, to } after two', async () => {
+      const user = userEvent.setup({ pointerEventsCheck: 0 });
+      const onValueChange = vi.fn<(range: DateOnlyRange | null) => void>();
+      render(
+        <DateRangePicker
+          aria-label="Created between"
+          defaultValue={{ from: '2026-12-01' }}
+          numberOfMonths={1}
+          onValueChange={onValueChange}
+        />,
+      );
+      const trigger = screen.getByRole('button', { name: 'Created between' });
+      expect(trigger.textContent).toBe('Dec 1, 2026');
+      await user.click(trigger);
+      await user.click(await screen.findByRole('button', { name: /December 8th, 2026/ }));
+      expect(onValueChange).toHaveBeenLastCalledWith({ from: '2026-12-01', to: '2026-12-08' });
+      expect(trigger.textContent).toBe('Dec 1, 2026 – Dec 8, 2026');
+    });
+
+    it('shows a controlled range and the placeholder for null', () => {
+      render(
+        <>
+          <DateRangePicker aria-label="r" value={{ from: '2026-12-01', to: '2026-12-31' }} />
+          <DateRangePicker aria-label="e" value={null} placeholder="Any date" />
+        </>,
+      );
+      expect(screen.getByRole('button', { name: 'r' }).textContent).toBe(
+        'Dec 1, 2026 – Dec 31, 2026',
+      );
+      expect(screen.getByRole('button', { name: 'e' }).textContent).toBe('Any date');
+    });
   });
 });
 
-describe('DateRangePicker', () => {
-  it('selects a range across two clicks', async () => {
-    const user = userEvent.setup({ pointerEventsCheck: 0 });
-    const onValueChange = vi.fn();
-    render(
-      <DateRangePicker
-        aria-label="Created between"
-        defaultValue={{ from: day(1), to: undefined }}
-        numberOfMonths={1}
-        formatDate={format}
-        onValueChange={onValueChange}
-      />,
+describe('server render, then hydrate in another timezone', () => {
+  // The SSR scenario of review I6: the server (one TZ) and the browser (another) must print the
+  // same label, or React reports a hydration mismatch.
+  inTimeZone('UTC');
+
+  it.each([
+    ['Asia/Tokyo', 'America/Managua'],
+    ['America/Managua', 'Asia/Tokyo'],
+  ])('server in %s, browser in %s: same markup, no hydration error', async (server, browser) => {
+    const ui = (
+      <div>
+        <DatePicker aria-label="Due" value="2026-12-04" />
+        <DateRangePicker aria-label="Range" value={{ from: '2026-12-01', to: '2026-12-04' }} />
+      </div>
     );
-    const trigger = screen.getByRole('button', { name: 'Created between' });
-    await user.click(trigger);
-    await user.click(await screen.findByRole('button', { name: /December 8th, 2026/ }));
-    const last = onValueChange.mock.calls.at(-1)?.[0] as { from: Date; to: Date };
-    expect(format(last.from)).toBe('2026-12-01');
-    expect(format(last.to)).toBe('2026-12-08');
-    expect(trigger.textContent).toContain('2026-12-01 – 2026-12-08');
+    process.env.TZ = server;
+    const html = renderToString(ui);
+    expect(html).toContain('Dec 4, 2026');
+    expect(html).toContain('Dec 1, 2026 – Dec 4, 2026');
+
+    process.env.TZ = browser;
+    const container = document.createElement('div');
+    container.innerHTML = html;
+    document.body.append(container);
+    const recoverable: unknown[] = [];
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const root = await act(async () =>
+        hydrateRoot(container, ui, { onRecoverableError: (error) => recoverable.push(error) }),
+      );
+      expect(recoverable).toEqual([]);
+      expect(consoleError).not.toHaveBeenCalled();
+      expect(screen.getByRole('button', { name: 'Due' }).textContent).toBe('Dec 4, 2026');
+      act(() => root.unmount());
+    } finally {
+      consoleError.mockRestore();
+      container.remove();
+    }
   });
 });
