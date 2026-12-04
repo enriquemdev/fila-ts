@@ -36,10 +36,17 @@ export interface ConditionalFilter {
 
 export type Filter = LogicalFilter | ConditionalFilter;
 
-/** A list request (`GET /:resource`), as the client builds it. */
-export interface ListQuery {
+/**
+ * Server-side pagination: `page` from 1, `perPage` up to `MAX_PER_PAGE`. There is no unpaginated mode
+ * (docs/protocol.md §10.1). Omitted values take the resource's defaults.
+ */
+export interface Pagination {
   readonly page?: number;
   readonly perPage?: number;
+}
+
+/** A list request (`GET /:resource`), as the client builds it. */
+export interface ListQuery extends Pagination {
   readonly sort?: readonly Sort[];
   /** Top-level entries are combined with AND. */
   readonly filters?: readonly Filter[];

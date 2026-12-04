@@ -87,6 +87,7 @@ export {
   type ListResponse,
   type LogicalFilter,
   type OptionsResponse,
+  type Pagination,
   type ParsedCondition,
   type ParsedFilter,
   type ParsedGroup,

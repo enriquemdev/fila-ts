@@ -139,7 +139,8 @@ result.value; // ParsedListQuery: defaults applied, values coerced to each field
   (`SEARCH_FILTER_FIELD`) for Refine's filter state.
 - Limits: `DEFAULT_PER_PAGE`, `MAX_PER_PAGE`, `MAX_SORTERS`, `MAX_FILTERS`, `MAX_FILTER_DEPTH`,
   `MAX_IN_VALUES`, `MAX_BULK_IDS`, … (docs/protocol.md §7).
-- Responses: `ListResponse<T>`, `BulkResponse`, `OptionsResponse`.
+- Requests and responses: `ListQuery` (`Pagination` + `sort`, `filters`, `search`), `ParsedListQuery`,
+  `ListResponse<T>`, `BulkResponse`, `OptionsResponse`.
 
 ## Ids
 
