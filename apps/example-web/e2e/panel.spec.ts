@@ -4,7 +4,8 @@ import { expect, type Page, type Request, test } from '@playwright/test';
  * The generic panel at /panel (WP1.3): `FilaPanel` + `FilaPage` with the shared example resources
  * and the default (placeholder) views. Runs after customers.spec.ts against the same fila_test
  * data; it only reads, and only relies on "Ada Lovelace" (never modified by the other suite).
- * products/orders have no API until WP1.2, so their pages must show an error state.
+ * products and orders are served by FilaModule's generated controllers (WP1.2); the Playwright seed
+ * does not reset products, so their test only checks that the list loads.
  *
  * Next keeps visited pages mounted but hidden (cacheComponents/Activity): locators are role-based,
  * and hidden elements are not in the accessibility tree.
@@ -129,11 +130,19 @@ test('unknown routes and malformed ids are not found, without calling the API', 
   await expect(heading(page)).toHaveText('Customers');
 });
 
-test('a resource without an API yet shows an error state, not an empty table', async ({ page }) => {
-  await page.goto('/panel/products');
-  await expect(heading(page)).toHaveText('Products');
-  await expect(page.getByRole('main').getByRole('alert')).toContainText(
-    'Could not load the data (404)',
-  );
-  await expect(page.getByRole('table')).toHaveCount(0);
+test('products and orders load from the generated FilaModule endpoints', async ({ page }) => {
+  for (const [path, name] of [
+    ['/panel/products', 'Products'],
+    ['/panel/orders', 'Orders'],
+  ] as const) {
+    const response = page.waitForResponse(
+      (res) => new URL(res.url()).pathname === `/api/admin/${path.split('/').at(-1)}`,
+    );
+    await page.goto(path);
+    await expect(heading(page)).toHaveText(name);
+    expect((await response).status()).toBe(200);
+    await expect(page.getByRole('table', { name })).toBeVisible();
+    await expect(page.getByRole('navigation', { name: 'Pagination' })).toContainText(/records/);
+    await expect(page.getByRole('main').getByRole('alert')).toHaveCount(0);
+  }
 });
