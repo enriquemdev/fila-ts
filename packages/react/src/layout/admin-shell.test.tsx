@@ -89,6 +89,15 @@ describe('AdminShell', () => {
     expect(onSidebarOpenChange).toHaveBeenCalledWith(false);
   });
 
+  it('keeps every group open when collapsed to icons (labels are hidden)', async () => {
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    renderShell();
+    const nav = screen.getByRole('navigation', { name: 'Main navigation' });
+    expect(within(nav).queryByRole('link', { name: 'Users' })).toBeNull();
+    await user.click(screen.getAllByRole('button', { name: 'Toggle sidebar' })[0] as HTMLElement);
+    expect(within(nav).getByRole('link', { name: 'Users' })).toBeTruthy();
+  });
+
   it('renders breadcrumbs with the injected link component, the last one as current page', () => {
     renderShell({ linkComponent: TestLink });
     const crumbs = screen.getByRole('navigation', { name: 'Breadcrumb' });

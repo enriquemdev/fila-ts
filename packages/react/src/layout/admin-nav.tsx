@@ -1,6 +1,7 @@
 'use client';
 
 import { ChevronRightIcon } from 'lucide-react';
+import * as React from 'react';
 import { Badge } from '../ui/badge.tsx';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../ui/collapsible.tsx';
 import {
@@ -57,6 +58,10 @@ export function AdminNav({ groups, currentPath }: AdminNavProps) {
 }
 
 function AdminNavGroup({ group, activeHref }: { group: NavGroup; activeHref: string | undefined }) {
+  const { isMobile, state } = useSidebar();
+  const [open, setOpen] = React.useState(group.defaultOpen ?? true);
+  // Collapsed to icons the group labels are hidden, so every group stays open.
+  const iconMode = state === 'collapsed' && !isMobile;
   const menu = (
     <SidebarMenu>
       {group.items.map((item) => (
@@ -83,9 +88,9 @@ function AdminNavGroup({ group, activeHref }: { group: NavGroup; activeHref: str
   }
 
   return (
-    <Collapsible defaultOpen={group.defaultOpen ?? true} render={<SidebarGroup />}>
+    <Collapsible open={open || iconMode} onOpenChange={setOpen} render={<SidebarGroup />}>
       <SidebarGroupLabel
-        render={<CollapsibleTrigger />}
+        render={<CollapsibleTrigger tabIndex={iconMode ? -1 : undefined} />}
         className="w-full cursor-pointer hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
       >
         {group.label}

@@ -40,7 +40,7 @@ export function UserMenu({ user, items = [], onSignOut }: UserMenuProps) {
           />
         }
       >
-        <Avatar size="sm">
+        <Avatar size="sm" aria-hidden>
           {user.avatarUrl && <AvatarImage src={user.avatarUrl} alt="" />}
           <AvatarFallback className="text-xs">{userInitials(user.name)}</AvatarFallback>
         </Avatar>

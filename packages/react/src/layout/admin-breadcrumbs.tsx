@@ -34,9 +34,11 @@ export function AdminBreadcrumbs({ items, className }: AdminBreadcrumbsProps) {
           const isLast = index === last;
           // Hidden below `md`: everything except the parent of the current page and the page itself.
           const compact = index < last - 1 ? 'hidden md:inline-flex' : undefined;
+          // A separator is shown on mobile only when the item before it is.
+          const compactSeparator = index < last ? 'hidden md:inline-flex' : undefined;
           return (
             <Fragment key={crumb.href ?? `crumb-${index}`}>
-              {index > 0 && <BreadcrumbSeparator className={compact} />}
+              {index > 0 && <BreadcrumbSeparator className={compactSeparator} />}
               <BreadcrumbItem className={cn('min-w-0', compact)}>
                 {isLast || !crumb.href ? (
                   <BreadcrumbPage className="truncate">{crumb.label}</BreadcrumbPage>

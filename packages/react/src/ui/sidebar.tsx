@@ -176,8 +176,9 @@ function Sidebar({
     );
   }
 
+  // fila-ts: <aside> (not <div>) so the brand and footer live inside a landmark.
   return (
-    <div
+    <aside
       className="group peer hidden text-sidebar-foreground md:block"
       data-state={state}
       data-collapsible={state === 'collapsed' ? collapsible : ''}
@@ -218,7 +219,7 @@ function Sidebar({
           {children}
         </div>
       </div>
-    </div>
+    </aside>
   );
 }
 
