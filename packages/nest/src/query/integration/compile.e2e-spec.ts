@@ -5,6 +5,7 @@
  */
 import {
   type AnyResource,
+  defineResource,
   deriveWhitelist,
   type ModelMetadata,
   parseListQuery,
@@ -18,6 +19,41 @@ import { createListQueryCompiler, type ListQueryCompiler } from '../compile.ts';
 import { fixtureMetadata, people, teams, tickets } from '../test/fixtures.ts';
 import type { WhereInput } from '../types.ts';
 import { connect, type Delegate, type FixtureClient, generatedMetadata } from './db.ts';
+
+/**
+ * The example resources only filter some columns; these variants (same models and schemas, more
+ * filters) let the suite filter by `name`, `total` and `price` too.
+ */
+const customerFilters = defineResource('customer-filters', {
+  model: 'Customer',
+  schema: customers.schema,
+  input: customers.input,
+  table: {
+    columns: [{ type: 'text', field: 'name' }],
+    filters: [{ type: 'text', field: 'name' }],
+  },
+  form: { fields: [{ type: 'text', name: 'name' }] },
+});
+const orderFilters = defineResource('order-filters', {
+  model: 'Order',
+  schema: orders.schema,
+  input: orders.input,
+  table: {
+    columns: [{ type: 'text', field: 'reference' }],
+    filters: [{ type: 'select', field: 'total', options: [{ value: 0, label: 'Zero' }] }],
+  },
+  form: { fields: [{ type: 'text', name: 'reference' }] },
+});
+const productFilters = defineResource('product-filters', {
+  model: 'Product',
+  schema: products.schema,
+  input: products.input,
+  table: {
+    columns: [{ type: 'text', field: 'name' }],
+    filters: [{ type: 'select', field: 'price', options: [{ value: 0, label: 'Zero' }] }],
+  },
+  form: { fields: [{ type: 'text', name: 'name' }] },
+});
 
 let prisma: FixtureClient;
 let queries: string[];
@@ -50,6 +86,9 @@ beforeAll(async () => {
   register(teams, 'name', () => prisma.team);
   register(people, 'name', () => prisma.person);
   register(tickets, 'title', () => prisma.ticket);
+  register(customerFilters, 'name', () => prisma.customer);
+  register(orderFilters, 'reference', () => prisma.order);
+  register(productFilters, 'name', () => prisma.product);
   await seed();
 });
 
@@ -204,7 +243,7 @@ describe('literal LIKE semantics (protocol §5.6)', () => {
     ['startswith %', f('name', 'startswith', '100%'), ['100% Cotton']],
     ['endswith _', f('name', 'endswith', '_SCORE'), ['under_score']],
   ])('%s', async (_label, filter, expected) => {
-    expect(await filtered('customers', filter)).toEqual(expected);
+    expect(await filtered('customer-filters', filter)).toEqual(expected);
   });
 
   it('eq is literal and case-insensitive (Prisma compiles it to ILIKE)', async () => {
@@ -229,7 +268,7 @@ describe('literal LIKE semantics (protocol §5.6)', () => {
   it('ne and ncontains are literal too', async () => {
     const all = (await filtered('customers')).length;
     expect(await filtered('customers', f('email', 'ne', '%'))).toHaveLength(all);
-    expect(await filtered('customers', f('name', 'ncontains', '%'))).toHaveLength(all - 1);
+    expect(await filtered('customer-filters', f('name', 'ncontains', '%'))).toHaveLength(all - 1);
   });
 });
 
@@ -346,11 +385,11 @@ describe('numbers', () => {
       ['Bob'],
     );
     expect(await filtered('people', f('balance', 'in', ['0.100', 0]))).toEqual(['Carol', 'Dan']);
-    expect(await filtered('orders', f('total', 'eq', '1234567890.12'))).toEqual(['ORD-4']);
+    expect(await filtered('order-filters', f('total', 'eq', '1234567890.12'))).toEqual(['ORD-4']);
     expect(
-      await filtered('orders', f('total', 'between', ['1234567890.11', '1234567890.11'])),
+      await filtered('order-filters', f('total', 'between', ['1234567890.11', '1234567890.11'])),
     ).toEqual(['ord-5']);
-    expect(await filtered('products', f('price', 'lt', 1))).toEqual(['Cheap']);
+    expect(await filtered('product-filters', f('price', 'lt', 1))).toEqual(['Cheap']);
   });
 
   it('decimals are serialized as canonical strings', async () => {
