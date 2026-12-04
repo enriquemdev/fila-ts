@@ -77,8 +77,10 @@ packages/
                                auto-rutas, <ResourceTable>, <ResourceForm>, <ResourceInfolist>, fields,
                                filtros, modales de actions, layout (sidebar, topbar, user menu, dark mode).
 apps/
-  example-api/   NestJS + Prisma 7 + Postgres (docker)
-  example-web/   Next.js 16 (App Router) + Tailwind v4
+  example-api/        NestJS + Prisma 7 + Postgres (docker)
+  example-web/        Next.js 16 (App Router) + Tailwind v4
+  example-resources/  @fila-ts/example-resources (privado): customers, products y orders, definidos
+                      una vez e importados por las dos apps (WP1.0)
 ```
 
 ### Dónde vive la definición de un resource
@@ -127,13 +129,15 @@ PATCH  /admin/:resource/:id
 DELETE /admin/:resource/:id
 POST   /admin/:resource/bulk/:action            { ids, data }
 POST   /admin/:resource/:id/actions/:action     { data }
-GET    /admin/:resource/options/:field?search=  (belongsTo buscable)
+GET    /admin/:resource/options/:relation?search=|ids=  (belongsTo y filtros de relación)
 GET    /admin/_search?q=                         (global search)
 GET    /admin/_me                                (usuario + abilities para la UI)
 ```
 
-Errores: `{ statusCode, message, errors: { [field]: string[] } }`, que Refine mapea al formulario.
-El servidor rechaza cualquier campo, operador o relación que no esté declarado en el resource (whitelist).
+Errores: `{ statusCode, message, errors?: { [field]: string[] }, code? }`, con `_form` reservado para lo
+que no es de un campo. El servidor rechaza cualquier campo, operador o relación que no esté declarado en
+el resource (whitelist). **La especificación normativa es [`docs/protocol.md`](protocol.md)** (WP1.0):
+semántica por operador, valores, límites, ids, errores, paginación, bulk, options, `getUser` y `scope`.
 
 ### UI: cómo se distribuye
 
@@ -197,7 +201,7 @@ cerrar la puerta, pero **solo implementamos un ORM**.
 | `customers.query.ts`: whitelist de campos filtrables, ordenables y buscables, operadores por tipo de campo, fechas, límites | `nest`: `compileListQuery(query, whitelist)` | Derivar la whitelist del resource en vez de escribirla |
 | Pipe de validación (422 para el body, 400 para el query y los params) y filtro de errores de Prisma (P2002 → 422 con el campo, P2025 → 404, P2003 → 409) | `nest` | Ya son genéricos. Falta el mapa constraint → campo, que debe salir del generador de Prisma (S1) |
 | Controlador de 6 rutas | `nest`: controlador genérico | Solo depende del schema, del delegate de Prisma y de la whitelist |
-| Data provider (filtro `q` → `search=`, errores 422 → errores por campo) | `react/src/data` | Nada: ya es independiente del resource |
+| Data provider (filtro `q` → `search=`, errores 422 → errores por campo) | `react/src/data` | Ya es independiente del resource. Falta lo que pide el gate F0 (retry, credentials, `getMany`, `custom`, modos de paginación) y pasar de `q` a `$search` (docs/protocol.md §6, §10) |
 | `components/admin/data-table` + `customer-list.tsx` | `react`: `<ResourceTable>` | El resource solo debe declarar columnas, filtros por columna (texto, rango de fechas), acciones por fila y bulk delete |
 | `customer-form.tsx`: schema + campos + `useForm`, redirect, errores del servidor bajo el campo, aviso de cambios sin guardar, `reset()` al ocultarse | `react`: `<ResourceForm>` | Generar los campos desde los builders de `core` |
 | `customer-show.tsx`: lista de campos con formato | `react`: infolist mínima (adelanta parte de la Fase 2) | Formatters por tipo |
@@ -226,4 +230,6 @@ cerrar la puerta, pero **solo implementamos un ORM**.
 - ✅ UI: paquete npm con tokens shadcn (registry opcional más adelante).
 - ✅ BD del ejemplo: Postgres en Docker.
 - ✅ Nombre: **fila-ts**; paquetes `@fila-ts/core`, `@fila-ts/nest`, `@fila-ts/react`. No usamos "Filament" como nombre de producto ni de paquete (es marca de otro proyecto); en la documentación sí decimos "inspirado en Filament" y le damos crédito.
+- ✅ Protocolo admin v0 fijado en [`docs/protocol.md`](protocol.md) (WP1.0, 2026-12-04). Resumen de lo que cambia respecto a este plan: el endpoint de options es por **relación** (`options/:relation`, no `:field`) y resuelve también etiquetas (`?ids=`); la búsqueda viaja en Refine como el pseudo-campo `$search` (no `q`); no hay modo "sin paginar"; `getUser` es obligatorio y falla cerrado; `scope` se aplica a todas las operaciones, también a las escrituras y a las options del destino.
+- ✅ Resource v0 = objetos planos (`defineResource`), aún sin DSL fluida. El `schema` zod es el record JSON (sus claves son el `select`), `input` es el payload de create y el de update se deriva sin defaults (`deriveUpdateSchema`). La forma de la DSL fluida se decide en Fase 3 con los patrones de 1.7.
 - ❓ Supuesto: los proyectos host son monorepos (o publican un paquete compartido) para que Next y Nest importen los mismos resources.
