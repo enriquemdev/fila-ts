@@ -30,6 +30,8 @@
     "dist",
     "src",
     "!src/**/*.test.*",
+    "!src/**/*.e2e-spec.*",
+    "!src/**/test",
     "!src/**/integration"
   ],
   "scripts": {

@@ -286,6 +286,17 @@ Detalle en [`docs/reviews/WP1.0.md`](reviews/WP1.0.md). **Toda lane DEBE leer §
   - **Antes de WP1.7** (preferiblemente en WP1.2): I1. `belongsTo` tipado por el schema del destino para relaciones cíclicas.
   - Nits: cuando se toque el archivo.
 
+#### Desviación WP1.1 (2026-12-04)
+Generador de metadata + query compiler en `@fila-ts/nest` (README del paquete). Verificado con `pnpm turbo build typecheck lint test --force`, `pnpm test:e2e` de `packages/nest` (47 tests contra Postgres) y `pnpm e2e` sobre `fila_test_wp11`.
+- **El compiler necesita la metadata**: `createListQueryCompiler(whitelist, metadata)` y `compileListQuery(parsed, whitelist, { metadata, scope? })` (el brief decía `options?`). Verificado contra Postgres: Prisma **rechaza** `null` en columnas requeridas y `is: null` en relaciones requeridas, y `NOT` sobre una relación (LEFT JOIN) pierde los NULL por la lógica trivalente. `WhitelistField.nullable` mezcla "relación opcional" y "atributo nullable", así que el compiler los separa con la metadata y emite solo las ramas NULL que existen. Se crea una vez por resource y valida whitelist ↔ metadata al arrancar.
+- **Salida del compiler**: `{ findMany: { where, orderBy, skip, take, select }, count: { where } }`. `getMany` no necesita nada propio (lista con `id in`).
+- **`MAX_DATE`**: el fin del día `9999-12-31` (año 10000) no cabe en ISO; `lte`/`between`/`eq` hasta ese día usan `≤ 9999-12-31T23:59:59.999Z` y `gt` usa `> …999Z`.
+- **Serialización**: `@db.Date` → `YYYY-MM-DD` (lo que espera un `z.iso.date()` del record); protocol.md §2 solo dice "DateTime → ISO". Propuesta: precisarlo en §2.
+- **Generador**: bin `fila-prisma-generator` = `bin/fila-prisma-generator.js` (commiteado, para que pnpm enlace el bin antes del build) que carga `dist/prisma-generator.js`. `example-api#generate` depende de `@fila-ts/nest#build` (`apps/example-api/turbo.json`). Nombres de constraint: `map:` o la convención de Prisma para Postgres (truncado a 63 bytes, verificado con `migrate diff`); el DMMF **no** expone `@relation(map:)`, así que esas FKs salen con su nombre por defecto (solo afecta a P2003, que es un 409 genérico).
+- **Lector de `schema.prisma`**: se mantiene (su uso está en `resources.test.ts`, fuera de las rutas de la lane) y `apps/example-resources/src/test/generated-metadata.test.ts` comprueba que la salida del generador es estructuralmente igual y que las 3 whitelists derivan sin issues. `example-resources#test` depende de `example-api#generate`. Propuesta: que `resources.test.ts` use la salida del generador y borrar el lector.
+- **Integración**: suite en `packages/nest` (`test:e2e`, config en `src/query/integration/`), con el schema del ejemplo + `extra.prisma` (relación opcional, relación requerida con atributo nullable, `@db.Date`, BigInt, Float, Decimal(30,10), enum/boolean nullables) en su propio schema de Postgres `fila_nest_it` de `TEST_DATABASE_URL`; el cliente y la metadata se generan con la fuente del generador (Node type stripping). `packages/nest` tiene `@fila-ts/example-resources`, `prisma`, `@prisma/client`, `@prisma/adapter-pg` y `pg` como devDependencies.
+- **e2e de las apps con una BD de lane**: los guards `/\/fila_test(\?|$)/` de `apps/example-api/test/*` rechazan `fila_test_wp11`; para verificar se relajaron solo en local durante la ejecución (sin commitear). Propuesta: aceptar `fila_test_*` en esos guards.
+
 ### Lanes en paralelo (worktrees desde `main` con WP1.0)
 
 | WP | Modelo | Rutas | Contenido | Aceptación |

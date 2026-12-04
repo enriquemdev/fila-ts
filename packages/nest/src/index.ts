@@ -5,3 +5,44 @@ export {
   type FilaModuleOptions,
 } from './fila.module-definition.ts';
 export { FilaService } from './fila.service.ts';
+// Prisma metadata generator, error mapping and serialization (WP1.1).
+export {
+  buildModelMetadata,
+  constraintName,
+  type DmmfDatamodelLike,
+  type DmmfFieldLike,
+  type DmmfIndexLike,
+  type DmmfModelLike,
+  primaryKeyName,
+} from './prisma/dmmf-metadata.ts';
+export {
+  isPrismaError,
+  prismaErrorToFilaError,
+  UNIQUE_MESSAGE,
+  uniqueFields,
+} from './prisma/errors.ts';
+export { type RenderMetadataOptions, renderMetadataModule } from './prisma/render-metadata.ts';
+export {
+  createRecordSerializer,
+  type JsonRecord,
+  type RecordSerializer,
+  toJsonValue,
+} from './prisma/serialize.ts';
+// Query compiler (WP1.1).
+export {
+  andWhere,
+  compileListQuery,
+  compileSearchWhere,
+  compileSelect,
+  createListQueryCompiler,
+  type ListQueryCompiler,
+  type ListQueryOptions,
+  QueryCompileError,
+} from './query/compile.ts';
+export type {
+  CompiledListQuery,
+  FindManyArgs,
+  OrderByInput,
+  SelectInput,
+  WhereInput,
+} from './query/types.ts';
