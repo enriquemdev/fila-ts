@@ -188,8 +188,11 @@ export function deriveWhitelist(
     if (dot > 0)
       addRelationSelect(relationSelects, column.field.slice(0, dot), column.field.slice(dot + 1));
   }
-  for (const [index, sort] of table.defaultSort.entries())
-    entry(sort.field, `table.defaultSort[${index}]`);
+  for (const [index, sort] of table.defaultSort.entries()) {
+    // protocol.md §3: a field in `defaultSort` is sortable (the table sends it on the first load).
+    const field = entry(sort.field, `table.defaultSort[${index}]`);
+    if (field) (field as MutableField).sortable = true;
+  }
   for (const [index, path] of table.search.entries()) {
     const where = `table.search[${index}]`;
     const field = entry(path, where);

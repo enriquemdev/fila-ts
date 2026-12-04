@@ -327,7 +327,7 @@ type ConfigOf<S> = S extends z.ZodObject<z.core.$ZodShape, infer C> ? C : z.core
  * means "unchanged", never "reset to the default"), same unknown-key policy.
  */
 export type DerivedUpdateSchema<I extends ObjectSchema> = z.ZodObject<
-  { -readonly [K in keyof I['shape']]: z.ZodOptional<StripDefault<I['shape'][K]>> },
+  { -readonly [K in Exclude<keyof I['shape'], 'id'>]: z.ZodOptional<StripDefault<I['shape'][K]>> },
   ConfigOf<I>
 >;
 

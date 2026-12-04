@@ -133,7 +133,7 @@ result.value; // ParsedListQuery: defaults applied, values coerced to each field
 - `Filter` is a subset of Refine's `CrudFilters` (same JSON). Operators per type: `OPERATORS_BY_TYPE`,
   `operatorsFor(type, nullable)`. Semantics (case-insensitive literal strings, `NULL` on negative
   operators, `in: []`, whole-UTC-day dates…): docs/protocol.md §5.
-- Values: `protocolString()`, `protocolNumber(kind)`, `protocolBoolean()`, `protocolDate()`,
+- Values: `protocolString()`, `protocolNumber(kind)`, `protocolDecimal()` (canonical string), `protocolBoolean()`, `protocolDate()`,
   `protocolDateTime()`, `parseTemporal()`, `escapeLike()`, `splitSearchTerms()`, `findNulPath()`.
 - Helpers: `normalizeFilters()`, `extractSearchFilter()` and the `$search` pseudo-field
   (`SEARCH_FILTER_FIELD`) for Refine's filter state.

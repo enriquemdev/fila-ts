@@ -367,7 +367,8 @@ describe('parseListQuery · values per type', () => {
     ['score', 'between', [null, 2], [null, 2]],
     ['stock', 'eq', '7', 7],
     ['stock', 'in', [1, '2'], [1, 2]],
-    ['balance', 'gte', '49.90', 49.9],
+    ['balance', 'gte', '49.90', '49.9'], // Decimal stays a canonical string (WP1.0 review I4)
+    ['balance', 'eq', '12345678901234567890.12', '12345678901234567890.12'],
     // booleans
     ['active', 'eq', true, true],
     ['active', 'eq', 'false', false],

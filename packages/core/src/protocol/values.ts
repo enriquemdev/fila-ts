@@ -91,9 +91,12 @@ const NUMBER_BOUNDS: Record<
  * A number filter value of the given kind: a JSON number, or its canonical decimal spelling as a
  * string (`"42"`, `"-1.5"`; no exponent, sign `+`, spaces or leading zeros), because filter values
  * that round-trip through the URL come back as strings. Output: a finite `number` within the kind's
- * range (`int` = Prisma `Int`, int32).
+ * range (`int` = Prisma `Int`, int32). Prisma `Decimal` fields use `protocolDecimal()` instead, which
+ * keeps every digit.
  */
-export function protocolNumber(kind: NumberKind = 'float'): z.ZodType<number, unknown> {
+export function protocolNumber(
+  kind: Exclude<NumberKind, 'decimal'> = 'float',
+): z.ZodType<number, unknown> {
   const bounds = NUMBER_BOUNDS[kind];
   const message = `Expected ${bounds.label}`;
   const inRange = (value: number) =>
@@ -108,6 +111,33 @@ export function protocolNumber(kind: NumberKind = 'float'): z.ZodType<number, un
     ctx.addIssue({ code: 'custom', message });
     return z.NEVER;
   });
+}
+
+/**
+ * A `Decimal` filter value: a JSON number or a canonical decimal string (same spelling rules as
+ * `protocolNumber`, at most 20 integer and 20 fractional digits). Output: the **canonical string**
+ * (no trailing fractional zeros, `"-0"` → `"0"`), never a `number`, so precision is never lost;
+ * Prisma accepts it as-is for `Decimal` comparisons. A JSON number whose shortest spelling needs an
+ * exponent (`1e21`) is rejected.
+ */
+export function protocolDecimal(): z.ZodType<string, unknown> {
+  const message =
+    'Expected a decimal number (no exponent; up to 20 integer and 20 fractional digits)';
+  return z.union([z.number(), z.string()], { error: message }).transform((value, ctx) => {
+    const text = typeof value === 'number' ? (Number.isFinite(value) ? String(value) : '') : value;
+    if (!CANONICAL_NUMBER.test(text)) {
+      ctx.addIssue({ code: 'custom', message });
+      return z.NEVER;
+    }
+    return canonicalDecimal(text);
+  });
+}
+
+function canonicalDecimal(text: string): string {
+  const [integer = '0', fraction = ''] = text.split('.');
+  const trimmed = fraction.replace(/0+$/, '');
+  const result = trimmed ? `${integer}.${trimmed}` : integer;
+  return result === '-0' ? '0' : result;
 }
 
 /** A boolean filter value: `true`/`false`, or `"true"`/`"false"` (URL round-trip). */

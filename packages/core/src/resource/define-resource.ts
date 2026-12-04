@@ -64,9 +64,14 @@ function stripDefault(schema: z.core.$ZodType): z.ZodType {
 
 /**
  * PATCH schema from a create schema: every key optional and **without its default** (zod's own
- * `.partial()` keeps defaults, so `{}` would reset `status` to `'pending'`). Keeps the unknown-key
- * policy (strip or strict). Object-level refinements cannot be made partial safely: such inputs need
- * an explicit `update` schema.
+ * `.partial()` keeps defaults, so `{}` would reset `status` to `'pending'`), and **without `id`**:
+ * the primary key is never written by a PATCH (protocol.md §2), even when it is a natural key that
+ * `input` may set. Keeps the unknown-key policy (strip or strict).
+ *
+ * Only defaults at the root of a key are removed. A default nested inside another wrapper
+ * (`.default(x).nullable()`, `.transform()`, `.pipe()`, `.readonly()`) would still fire on `{}`, so
+ * those inputs, and inputs with object-level refinements, need an explicit `update` schema; this
+ * function throws for them (see `updateSchemaResets`).
  */
 export function deriveUpdateSchema<I extends ObjectSchema>(input: I): DerivedUpdateSchema<I> {
   if (objectDef(input).checks?.length) {
@@ -76,10 +81,29 @@ export function deriveUpdateSchema<I extends ObjectSchema>(input: I): DerivedUpd
   }
   const shape: Record<string, z.ZodType> = {};
   for (const [key, schema] of Object.entries(input.shape)) {
+    if (key === 'id') continue;
     shape[key] = stripDefault(schema).optional();
   }
   const derived = catchallType(input) === 'never' ? z.strictObject(shape) : z.object(shape);
+  const resets = updateSchemaResets(derived);
+  if (resets.length > 0) {
+    throw new Error(
+      `The input schema has defaults nested inside other wrappers (${resets.join(', ')}); a PATCH {} would reset them; define \`update\` explicitly`,
+    );
+  }
   return derived as unknown as DerivedUpdateSchema<I>;
+}
+
+/**
+ * Keys an update schema fills in when the body is `{}` (a nested default, a transform that invents
+ * a value…). A PATCH must only change the keys it sends, so a valid update schema returns none.
+ */
+export function updateSchemaResets(update: ObjectSchema): string[] {
+  const result = update.safeParse({});
+  if (!result.success) return [];
+  return Object.keys(result.data as Record<string, unknown>).filter(
+    (key) => (result.data as Record<string, unknown>)[key] !== undefined,
+  );
 }
 
 /**
@@ -217,6 +241,17 @@ function checkDefinition(
   ] as const) {
     if (schema && catchallType(schema) !== undefined && catchallType(schema) !== 'never') {
       issues.push(`${label} must not pass unknown keys through (use z.object or z.strictObject)`);
+    }
+  }
+  if (definition.update) {
+    if (Object.hasOwn(definition.update.shape, 'id')) {
+      issues.push('update must not include `id`: the primary key is never written by a PATCH');
+    }
+    const resets = updateSchemaResets(definition.update);
+    if (resets.length > 0) {
+      issues.push(
+        `update fills in ${resets.join(', ')} when the body is {}; a PATCH must only change the keys it sends`,
+      );
     }
   }
   if (definition.recordTitle !== undefined && !recordKeys.has(definition.recordTitle)) {

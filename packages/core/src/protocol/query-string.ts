@@ -44,6 +44,7 @@ import {
   protocolBoolean,
   protocolDate,
   protocolDateTime,
+  protocolDecimal,
   protocolNumber,
   protocolString,
   splitSearchTerms,
@@ -461,11 +462,12 @@ const stringValue = protocolString();
 const dateValue = protocolDate();
 const dateTimeValue = protocolDateTime();
 const booleanValue = protocolBoolean();
-const numberValues: Record<NumberKind, z.ZodType<number, unknown>> = {
+const numberValues: Record<NumberKind, z.ZodType<number | string, unknown>> = {
   int: protocolNumber('int'),
   bigint: protocolNumber('bigint'),
   float: protocolNumber('float'),
-  decimal: protocolNumber('decimal'),
+  // Canonical string, never a JS number: Decimal filters must not lose precision (WP1.0 review I4).
+  decimal: protocolDecimal(),
 };
 
 function firstMessage(error: z.ZodError): string {

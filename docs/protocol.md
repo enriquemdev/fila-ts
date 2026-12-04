@@ -47,7 +47,12 @@ Fuera de Fase 1: `POST /:resource/bulk/:action`, `POST /:resource/:id/actions/:a
   todas las claves opcionales y **sin defaults**, así que una clave ausente significa "sin cambios", nunca
   "volver al default"). `null` en `PATCH` pone el campo a `null` si el schema lo permite.
 - Claves desconocidas: `z.object` las descarta y `z.strictObject` las rechaza (422). Nunca pasan a Prisma.
-- El `id` no se escribe nunca por el cuerpo.
+- El `id` no se escribe nunca en un `PATCH`: `deriveUpdateSchema` lo omite y `defineResource` rechaza un
+  `update` explícito que lo incluya. En `POST` solo puede ir en `input` si la PK es una clave natural sin
+  default en la BD (`deriveWhitelist` rechaza escribir una PK generada).
+- Un `update` (derivado o explícito) DEBE devolver `{}` para un cuerpo `{}`: `defineResource` lo comprueba
+  (`updateSchemaResets`) y rechaza defaults anidados (`.default(x).nullable()`, `.transform()`, `.pipe()`…)
+  que se reaplicarían en cada PATCH.
 - Un `\u0000` en cualquier string del cuerpo (valor o clave) → 422 con su path, diga lo que diga el schema
   (`findNulPath`; Postgres rechaza NUL en `text`).
 - Un cuerpo inválido → 422 `validation` con `errors` por path (§9). Una clave foránea fuera del `scope` del
@@ -129,7 +134,7 @@ porque Refine guarda los filtros en la URL y los devuelve como strings.
 | Tipo | Valores aceptados | Normalizado a |
 |---|---|---|
 | `string` | String JSON de como mucho `MAX_STRING_LENGTH` caracteres y sin `\u0000` (`protocolString()`) | igual |
-| `number` | Número JSON finito o su string decimal canónico (`"42"`, `"-1.5"`; sin exponente, `+`, espacios ni ceros a la izquierda). `int` (Prisma `Int`) = entero en rango int32; `bigint` = entero seguro; `float`/`decimal` = finito (`protocolNumber(kind)`) | `number` |
+| `number` | Número JSON finito o su string decimal canónico (`"42"`, `"-1.5"`; sin exponente, `+`, espacios ni ceros a la izquierda). `int` (Prisma `Int`) = entero en rango int32; `bigint` = entero seguro; `float` = finito (`protocolNumber(kind)`). `decimal` (Prisma `Decimal`): hasta 20 dígitos enteros y 20 decimales (`protocolDecimal()`) | `number`; **`decimal` → string canónico** (`"49.90"` → `"49.9"`, `"-0"` → `"0"`), nunca `number`, para no perder precisión; el compiler lo pasa tal cual a Prisma |
 | `boolean` | `true`/`false` o `"true"`/`"false"` | `boolean` |
 | `date` | `YYYY-MM-DD`, fecha de calendario válida entre `MIN_DATE` y `MAX_DATE` (`protocolDate()`) | igual |
 | `datetime` | Un día `YYYY-MM-DD` (§5.3), o ISO 8601 con segundos y **offset obligatorio** (`Z`, `±HH:MM`) cuyo instante UTC está en rango (`protocolDateTime()`) | día: igual; instante: `toISOString()` |
@@ -399,6 +404,12 @@ excepciones:
   **destino**: un id fuera de él → 422 en ese campo. Por eso un destino de `belongsTo` DEBE estar registrado
   en el módulo.
 - `undefined` = sin restricción. Si lanza, la petición se aborta.
+- **Lecturas a través de una relación** (decisión v0, revisión WP1.0 I6): la relación embebida en el
+  record (`customer: { id, name }`) y los filtros, el orden y la búsqueda por `rel.campo` aplican **solo
+  el scope del resource padre**, no el del destino. La coherencia la garantiza la validación de claves
+  foráneas en las escrituras (arriba). Un host cuyo resource destino tenga un scope más estricto que el
+  padre NO debe exponer atributos de ese destino en columnas, filtros ni búsqueda del padre: podrían
+  mostrar u ofrecer como oráculo registros fuera del scope del destino.
 
 ### 11.3 Hooks
 

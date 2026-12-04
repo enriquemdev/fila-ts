@@ -272,6 +272,20 @@ Especificación normativa: [`docs/protocol.md`](protocol.md); API pública: [`pa
   - Que `getUser` sea opcional.
   - Parsear `schema.prisma` en producción: el lector es solo de test.
 
+#### Revisión WP1.0 (2026-12-04) — listo con condiciones
+Detalle en [`docs/reviews/WP1.0.md`](reviews/WP1.0.md). **Toda lane DEBE leer §7 (recomendaciones por pregunta abierta) y §9 (qué debe respetar cada lane).**
+- **Resuelto en `main` antes de abrir las lanes**:
+  - B1: `defaultSort` hace el campo ordenable.
+  - B2: `deriveUpdateSchema` rechaza defaults anidados y `defineResource` exige que `update.parse({})` dé `{}` (`updateSchemaResets`).
+  - I2: `id` nunca en `update`; solo en `input` si es una PK natural sin default.
+  - I4: los filtros `decimal` se normalizan a **string canónico** con `protocolDecimal()`, y el compiler los pasa tal cual a Prisma.
+  - I6: las lecturas por relación aplican **solo el scope del padre** (protocol.md §11.2).
+- **Asignado a lanes** (obligatorio en sus briefs):
+  - **WP1.2**: I3 (`ctx.tx` en los hooks, con `afterSave`/`afterDelete` dentro de la transacción) y el tipado del usuario/cliente (§7.3, `FilaRegister`).
+  - **WP1.2**: I5. `parseOptionsQuery`/`serializeOptionsQuery` en core, `ids` sin conflicto con `,` y límite de `ids` = `MAX_IN_VALUES`. Va en un commit de core que WP1.6 consume.
+  - **Antes de WP1.7** (preferiblemente en WP1.2): I1. `belongsTo` tipado por el schema del destino para relaciones cíclicas.
+  - Nits: cuando se toque el archivo.
+
 ### Lanes en paralelo (worktrees desde `main` con WP1.0)
 
 | WP | Modelo | Rutas | Contenido | Aceptación |

@@ -121,6 +121,42 @@ describe('deriveUpdateSchema', () => {
     expect(definitionIssues({ input, update: z.object({ a: z.string().optional() }) })).toEqual([]);
   });
 
+  it.each([
+    ['.nullable()', z.enum(['x', 'y']).default('x').nullable()],
+    [
+      '.transform()',
+      z
+        .enum(['x', 'y'])
+        .default('x')
+        .transform((value) => value),
+    ],
+    ['.pipe()', z.string().default('dflt').pipe(z.string().min(1))],
+    ['.readonly()', z.boolean().default(true).readonly()],
+  ])('refuses a default nested inside %s (PATCH {} would reset it)', (_label, schema) => {
+    const input = z.object({ name: z.string(), nested: schema });
+    expect(() => deriveUpdateSchema(input)).toThrow(/nested[\s\S]*define `update` explicitly/i);
+    expect(definitionIssues({ input }).join('\n')).toMatch(/define `update` explicitly/);
+  });
+
+  it('never writes the primary key, even when input may set it (natural keys)', () => {
+    const update = deriveUpdateSchema(z.object({ id: z.string(), name: z.string() }));
+    expect(Object.keys(update.shape)).toEqual(['name']);
+    expect(update.parse({ id: 'XX', name: 'Spain' })).toEqual({ name: 'Spain' });
+    expectTypeOf<z.output<typeof update>>().toEqualTypeOf<{ name?: string | undefined }>();
+  });
+
+  it('checks an explicit update: no id, and {} must change nothing', () => {
+    expect(
+      definitionIssues({
+        update: z.object({ id: z.number().optional(), name: z.string().optional() }),
+      }),
+    ).toEqual([expect.stringMatching(/update must not include `id`/)]);
+    expect(
+      definitionIssues({ update: z.object({ status: z.enum(['a', 'b']).default('a') }) }),
+    ).toEqual([expect.stringMatching(/update fills in status when the body is \{\}/)]);
+    expect(definitionIssues({ update: z.object({ name: z.string().optional() }) })).toEqual([]);
+  });
+
   it('is what defineResource uses by default', () => {
     expect(people.update.parse({})).toEqual({});
     expect(people.input.parse({ name: 'Ada', email: 'ada@example.com' })).toMatchObject({

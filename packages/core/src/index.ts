@@ -108,6 +108,7 @@ export {
   protocolBoolean,
   protocolDate,
   protocolDateTime,
+  protocolDecimal,
   protocolNumber,
   protocolString,
   splitSearchTerms,
@@ -120,6 +121,7 @@ export {
   defineResource,
   deriveUpdateSchema,
   ResourceDefinitionError,
+  updateSchemaResets,
 } from './resource/define-resource.ts';
 export { describeZodField, type ZodFieldInfo } from './resource/introspect.ts';
 export {

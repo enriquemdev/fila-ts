@@ -109,6 +109,25 @@ describe('deriveWhitelist · without metadata', () => {
     expect(whitelist.fields.get('constructor')).toBeUndefined();
   });
 
+  it('makes defaultSort fields sortable even when no column marks them (protocol.md §3)', () => {
+    const resource = defineResource('things', {
+      model: 'Thing',
+      schema: z.object({ id: z.number().int(), name: z.string(), createdAt: z.iso.datetime() }),
+      input: z.object({ name: z.string() }),
+      table: {
+        columns: [{ type: 'text', field: 'name' }],
+        defaultSort: [
+          { field: 'createdAt', order: 'desc' },
+          { field: 'id', order: 'asc' },
+        ],
+      },
+    });
+    const derived = deriveWhitelist(resource);
+    expect(derived.fields.get('createdAt')?.sortable).toBe(true);
+    expect(derived.fields.get('id')?.sortable).toBe(true);
+    expect(derived.fields.get('name')?.sortable ?? false).toBe(false);
+  });
+
   it('carries search, sort and pagination settings, and the selected columns', () => {
     expect(whitelist.search).toEqual({ fields: ['name', 'email', 'phone'], splitTerms: true });
     expect(whitelist.defaultSort).toEqual([{ field: 'createdAt', order: 'desc' }]);
@@ -416,7 +435,6 @@ describe('deriveWhitelist · with metadata', () => {
       'input: "updatedAt" is @updatedAt and cannot be written',
       'input: "tickets" is a relation; write its foreign key instead',
       'input: "secret" does not exist in model Person',
-      'update: "id" is a generated primary key and cannot be written',
       'update: "updatedAt" is @updatedAt and cannot be written',
       'update: "tickets" is a relation; write its foreign key instead',
       'update: "secret" does not exist in model Person',

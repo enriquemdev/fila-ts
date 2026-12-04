@@ -10,6 +10,7 @@ import {
   protocolBoolean,
   protocolDate,
   protocolDateTime,
+  protocolDecimal,
   protocolNumber,
   protocolString,
   splitSearchTerms,
@@ -113,10 +114,38 @@ describe('protocolNumber', () => {
     ['int', 3_000_000_000, undefined],
     ['bigint', 3_000_000_000, 3_000_000_000],
     ['bigint', Number.MAX_SAFE_INTEGER + 1, undefined],
-    ['decimal', '49.90', 49.9],
-    ['decimal', 1e20, 1e20],
   ] as const)('%s %j → %j', (kind, value, expected) => {
     const result = protocolNumber(kind).safeParse(value);
+    expect(result.success ? result.data : undefined).toBe(expected);
+  });
+});
+
+describe('protocolDecimal', () => {
+  it.each([
+    ['49.90', '49.9'],
+    [49.9, '49.9'],
+    ['12345678901234567890.12', '12345678901234567890.12'],
+    ['0.10', '0.1'],
+    ['10', '10'],
+    ['10.000', '10'],
+    ['-0', '0'],
+    ['-0.0', '0'],
+    ['-1.50', '-1.5'],
+    [0, '0'],
+    [1e19, '10000000000000000000'],
+    [1e20, undefined], // 21 integer digits
+    [1e21, undefined],
+    ['1e3', undefined],
+    ['01', undefined],
+    ['+1', undefined],
+    [' 1', undefined],
+    ['1.', undefined],
+    ['', undefined],
+    [Number.NaN, undefined],
+    [Number.POSITIVE_INFINITY, undefined],
+    [true, undefined],
+  ] as const)('%j → %j', (value, expected) => {
+    const result = protocolDecimal().safeParse(value);
     expect(result.success ? result.data : undefined).toBe(expected);
   });
 });
