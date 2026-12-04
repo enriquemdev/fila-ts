@@ -1,0 +1,320 @@
+'use client';
+
+/**
+ * Default views until `ResourceTable` (WP1.5) and `ResourceForm` (WP1.6) are registered. They read
+ * real data through Refine (so the data provider and routing can be checked end to end) and show
+ * loading, error and not-found states, but no filters, forms or actions.
+ */
+import { type BaseRecord, type HttpError, useList, useOne } from '@refinedev/core';
+import { type ReactNode, useId, useState } from 'react';
+import { useFilaUrls } from './context.ts';
+import { PanelLink } from './panel-link.tsx';
+import { columnLabel, describeError, displayValue, readPath } from './placeholder-utils.ts';
+import type {
+  FilaHomeViewProps,
+  FilaNotFoundViewProps,
+  FilaRecordViewProps,
+  FilaResourceViewProps,
+} from './views.ts';
+
+const linkClass = 'font-medium text-primary underline-offset-4 hover:underline';
+const buttonClass =
+  'inline-flex h-8 items-center justify-center rounded-md border border-border bg-background px-3 text-sm font-medium shadow-xs hover:bg-muted disabled:pointer-events-none disabled:opacity-50';
+
+function PageHeader({ title, actions }: { title: string; actions?: ReactNode }) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <h1 className="font-semibold text-2xl tracking-tight">{title}</h1>
+      {actions ? <div className="flex items-center gap-2">{actions}</div> : null}
+    </div>
+  );
+}
+
+function Notice({ children }: { children: ReactNode }) {
+  return (
+    <p className="rounded-md border border-border border-dashed p-3 text-muted-foreground text-sm">
+      {children}
+    </p>
+  );
+}
+
+function Loading() {
+  return (
+    <p role="status" className="text-muted-foreground text-sm">
+      Loading…
+    </p>
+  );
+}
+
+function ErrorState({ error, recordLabel }: { error: unknown; recordLabel?: string }) {
+  const { title, message } = describeError(error, recordLabel);
+  return (
+    <div role="alert" className="rounded-md border border-destructive/40 bg-destructive/5 p-4">
+      <p className="font-medium text-destructive">{title}</p>
+      <p className="text-muted-foreground text-sm">{message}</p>
+    </div>
+  );
+}
+
+export function PlaceholderHome({ resources }: FilaHomeViewProps) {
+  const urls = useFilaUrls();
+  const visible = resources.filter((resource) => !resource.navigation.hidden);
+  return (
+    <div className="flex flex-col gap-6">
+      <PageHeader title="Dashboard" />
+      <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        {visible.map((resource) => (
+          <li key={resource.name}>
+            <PanelLink
+              href={urls.list(resource)}
+              className="block rounded-lg border border-border p-4 hover:bg-muted"
+            >
+              <span className="font-medium">{resource.pluralLabel}</span>
+            </PanelLink>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+export function PlaceholderList({ resource }: FilaResourceViewProps) {
+  const urls = useFilaUrls();
+  const [page, setPage] = useState(1);
+  const pageSize = resource.table.defaultPerPage;
+  const { result, query } = useList<BaseRecord, HttpError>({
+    resource: resource.name,
+    pagination: { currentPage: page, pageSize, mode: 'server' },
+    sorters: resource.table.defaultSort.map(({ field, order }) => ({ field, order })),
+    errorNotification: false,
+  });
+  const total = result.total ?? 0;
+  const pages = Math.max(1, Math.ceil(total / pageSize));
+  const columns = resource.table.columns;
+  const titleField = resource.recordTitle;
+
+  return (
+    <div className="flex flex-col gap-4">
+      <PageHeader
+        title={resource.pluralLabel}
+        actions={
+          <PanelLink href={urls.create(resource)} className={buttonClass}>
+            New {resource.label.toLowerCase()}
+          </PanelLink>
+        }
+      />
+      <Notice>
+        Placeholder list: register a list view (ResourceTable, WP1.5) for the full table.
+      </Notice>
+      {query.isError ? (
+        <ErrorState error={query.error} />
+      ) : query.isLoading ? (
+        <Loading />
+      ) : (
+        <>
+          <div className="overflow-x-auto rounded-md border border-border">
+            <table aria-label={resource.pluralLabel} className="w-full text-sm">
+              <thead className="bg-muted/50 text-left">
+                <tr>
+                  {columns.map((column) => (
+                    <th key={column.field} scope="col" className="px-3 py-2 font-medium">
+                      {columnLabel(column)}
+                    </th>
+                  ))}
+                  <th scope="col" className="px-3 py-2">
+                    <span className="sr-only">Actions</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {result.data.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={columns.length + 1}
+                      className="px-3 py-6 text-center text-muted-foreground"
+                    >
+                      No {resource.pluralLabel.toLowerCase()} found
+                    </td>
+                  </tr>
+                ) : (
+                  result.data.map((record) => {
+                    const id = record.id;
+                    return (
+                      <tr key={String(id)} className="border-border border-t">
+                        {columns.map((column, index) => {
+                          const text = displayValue(
+                            readPath(record, column.field),
+                            column.placeholder,
+                          );
+                          return (
+                            <td key={column.field} className="px-3 py-2">
+                              {index === 0 && id !== undefined ? (
+                                <PanelLink href={urls.show(resource, id)} className={linkClass}>
+                                  {text}
+                                </PanelLink>
+                              ) : (
+                                text
+                              )}
+                            </td>
+                          );
+                        })}
+                        <td className="px-3 py-2 text-right">
+                          {id !== undefined ? (
+                            <PanelLink
+                              href={urls.edit(resource, id)}
+                              className={linkClass}
+                              aria-label={`Edit ${displayValue(titleField ? record[titleField] : id)}`}
+                            >
+                              Edit
+                            </PanelLink>
+                          ) : null}
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+          <nav aria-label="Pagination" className="flex items-center justify-between gap-3 text-sm">
+            <span className="text-muted-foreground">
+              Page {page} of {pages} · {total} records
+            </span>
+            <span className="flex gap-2">
+              <button
+                type="button"
+                className={buttonClass}
+                disabled={page <= 1}
+                onClick={() => setPage((p) => p - 1)}
+              >
+                Previous
+              </button>
+              <button
+                type="button"
+                className={buttonClass}
+                disabled={page >= pages}
+                onClick={() => setPage((p) => p + 1)}
+              >
+                Next
+              </button>
+            </span>
+          </nav>
+        </>
+      )}
+    </div>
+  );
+}
+
+export function PlaceholderCreate({ resource }: FilaResourceViewProps) {
+  const urls = useFilaUrls();
+  return (
+    <div className="flex flex-col gap-4">
+      <PageHeader title={`Create ${resource.label.toLowerCase()}`} />
+      <Notice>Placeholder: register a create view (ResourceForm, WP1.6) to render the form.</Notice>
+      <FieldList resource={resource} />
+      <PanelLink href={urls.list(resource)} className={linkClass}>
+        Back to {resource.pluralLabel.toLowerCase()}
+      </PanelLink>
+    </div>
+  );
+}
+
+function FieldList({ resource }: FilaResourceViewProps) {
+  const headingId = useId();
+  return (
+    <section aria-labelledby={headingId} className="flex flex-col gap-2">
+      <h2 id={headingId} className="font-medium text-sm">
+        Form fields
+      </h2>
+      <ul className="list-inside list-disc text-muted-foreground text-sm">
+        {resource.form.fields.map((field) => (
+          <li key={field.name}>
+            {field.label ?? field.name} <span className="font-mono">({field.type})</span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function useRecord({ resource, id }: FilaRecordViewProps) {
+  return useOne<BaseRecord, HttpError>({ resource: resource.name, id, errorNotification: false });
+}
+
+export function PlaceholderShow(props: FilaRecordViewProps) {
+  const { resource, id } = props;
+  const urls = useFilaUrls();
+  const { result, query } = useRecord(props);
+  const title = resource.recordTitle && result ? displayValue(result[resource.recordTitle]) : null;
+  const keys = Object.keys(resource.schema.shape);
+
+  return (
+    <div className="flex flex-col gap-4">
+      <PageHeader
+        title={title ?? `${resource.label} ${String(id)}`}
+        actions={
+          <PanelLink href={urls.edit(resource, id)} className={buttonClass}>
+            Edit
+          </PanelLink>
+        }
+      />
+      {query.isError ? (
+        <ErrorState error={query.error} recordLabel={resource.label} />
+      ) : query.isLoading || !result ? (
+        <Loading />
+      ) : (
+        <dl className="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-2 text-sm">
+          {keys.map((key) => (
+            <div key={key} className="contents">
+              <dt className="font-medium">{columnLabel({ field: key })}</dt>
+              <dd className="text-muted-foreground">{displayValue(result[key])}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      <PanelLink href={urls.list(resource)} className={linkClass}>
+        Back to {resource.pluralLabel.toLowerCase()}
+      </PanelLink>
+    </div>
+  );
+}
+
+export function PlaceholderEdit(props: FilaRecordViewProps) {
+  const { resource, id } = props;
+  const urls = useFilaUrls();
+  const { result, query } = useRecord(props);
+  return (
+    <div className="flex flex-col gap-4">
+      <PageHeader title={`Edit ${resource.label.toLowerCase()} ${String(id)}`} />
+      <Notice>Placeholder: register an edit view (ResourceForm, WP1.6) to render the form.</Notice>
+      {query.isError ? (
+        <ErrorState error={query.error} recordLabel={resource.label} />
+      ) : query.isLoading || !result ? (
+        <Loading />
+      ) : (
+        <pre className="overflow-x-auto rounded-md bg-muted p-3 text-xs">
+          {JSON.stringify(result, null, 2)}
+        </pre>
+      )}
+      <FieldList resource={resource} />
+      <PanelLink href={urls.show(resource, id)} className={linkClass}>
+        Back to the record
+      </PanelLink>
+    </div>
+  );
+}
+
+export function DefaultNotFound({ resource }: FilaNotFoundViewProps) {
+  const urls = useFilaUrls();
+  return (
+    <div className="flex flex-col items-start gap-3">
+      <h1 className="font-semibold text-2xl tracking-tight">Page not found</h1>
+      <p className="text-muted-foreground text-sm">
+        This address does not match any page of the panel.
+      </p>
+      <PanelLink href={resource ? urls.list(resource) : urls.home()} className={buttonClass}>
+        {resource ? `Back to ${resource.pluralLabel.toLowerCase()}` : 'Back to the dashboard'}
+      </PanelLink>
+    </div>
+  );
+}

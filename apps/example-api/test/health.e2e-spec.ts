@@ -21,7 +21,7 @@ describe('GET /api/health (fila_test)', () => {
   });
 
   it('answers ok with data from the database', async () => {
-    expect(process.env.DATABASE_URL).toMatch(/\/fila_test(\?|$)/);
+    expect(process.env.DATABASE_URL).toMatch(/\/fila_test(_[a-z0-9]+)?(\?|$)/);
     const res = await request(app.getHttpServer()).get('/api/health').expect(200);
     const body = res.body as HealthResponse;
     expect(body.status).toBe('ok');

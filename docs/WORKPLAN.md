@@ -286,6 +286,28 @@ Detalle en [`docs/reviews/WP1.0.md`](reviews/WP1.0.md). **Toda lane DEBE leer §
   - **Antes de WP1.7** (preferiblemente en WP1.2): I1. `belongsTo` tipado por el schema del destino para relaciones cíclicas.
   - Nits: cuando se toque el archivo.
 
+#### Desviación WP1.3 (2026-12-04)
+Data provider, `FilaPanel` y routing en `@fila-ts/react`; API pública en [`packages/react/README.md`](../packages/react/README.md) ("Data provider / Panel"). Verificado con `pnpm turbo build typecheck lint test --force`, `pnpm e2e` (32 tests de API + 17 de Playwright, 6 de ellos de `/panel`) y en `next dev`.
+- **U1 (doble GET en dev), resuelto**: Refine 5 pasa la señal de React Query como `meta.signal` (hace spread del contexto), no como `meta.queryContext.signal`, que es lo que declara su tipo `MetaQuery`. Refine lee la señal, así que React Query trata la query como cancelable: en el doble montaje de StrictMode la "cancela" y vuelve a pedirla, pero la primera petición seguía viva. Ahora el provider pasa la señal a `fetch` y la primera petición se aborta (`net::ERR_ABORTED`, solo en dev). En producción hay una sola petición (lo comprueba el e2e). El `QueryClient` no era la causa: hay uno solo por panel.
+- **`QueryClient`**: `FilaPanel` crea una instancia (`createFilaQueryClient`, sin reintentos en 4xx) en `useState` y se la pasa a Refine. Los tipos de Refine resuelven los `.d.ts` CJS de react-query y el paquete los ESM (TS ve dos clases `QueryClient`), así que hay un cast interno. En runtime el bundler carga una sola clase y Refine usa la instancia (verificado en el navegador).
+- **`next/link`**: el paquete no lo importa. Con `moduleResolution: nodenext`, `next` (sin `exports`) no resuelve `next/link` sin extensión. Los enlaces usan el `Link` de Refine (`PanelLink`), que delega en el router provider de Next.
+- **`@fila-ts/core` es peer** de `@fila-ts/react` (y dev dependency): los resources del host y el paquete deben compartir instancia (registry de zod de `decimalString`, `instanceof`).
+- **Not found**: una ruta desconocida o un id mal formado (según el codec del resource, sin llamar a la API) renderiza la vista `notFound` dentro del panel con HTTP 200. No se usa `notFound()` de Next porque los resources solo existen en el cliente.
+- **Errores del provider**: los cuerpos que no son del protocolo (HTML de un proxy) se convierten en un mensaje genérico por status. Los errores de cliente llevan `statusCode: 0` y un `code` propio (`network`, `invalid_response`, `too_many_records`, `invalid_request`). Un operador de filtro fuera del protocolo se rechaza sin enviar la petición.
+- **`custom`**: solo admite URLs relativas a `apiUrl` o absolutas dentro de él, porque las cabeceras pueden llevar credenciales. Los arrays del `query` se unen con `,` (`?ids=1,2,3`, §10.4); `relationOptionsParams` pasará a usar el `serializeOptionsQuery` de core cuando WP1.2 lo añada (I5).
+- **Guards de los e2e**: `playwright-seed.ts` y los `*.e2e-spec.ts` de example-api aceptan también `fila_test_<sufijo>`, porque las lanes en paralelo usan cada una su copia (`fila_test_wp13`). Siguen rechazando cualquier otra BD. Está fuera de las rutas de la lane, pero sin ese cambio `pnpm e2e` no puede correr contra la BD asignada.
+- **Demo**: `apps/example-web/src/app/panel` (`FilaPanel basePath="/panel"` + `exampleResources`). products/orders no tienen API hasta WP1.2: su lista muestra un estado de error (404), no una tabla vacía.
+- **Para WP1.5/1.6**: registrar las vistas en `packages/react/src/panel/default-views.ts`. Las vistas reciben `{ resource }` o `{ resource, id }` (id ya parseado); deben pasar `resource.name` e `id` explícitos a los hooks de Refine (`useTable`, `useForm`), nunca `useResourceParams()`. Hooks disponibles: `useFilaPanel`, `useFilaResource`, `useFilaUrls`, `useFilaRoute`; errores con `getFormErrors`/`isFilaHttpError`; options con `fetchRelationOptions`/`relationOptionsParams`.
+- **Revisión WP1.3** (`docs/reviews/wp1.3.md`, en `review/wp1.3`). Arreglado antes del merge:
+  - **B1**: el provider ya no lee `meta.headers`. Refine 5 rellena `meta` con el query string de la página, así que `?headers[authorization]=…` en un enlace fijaba las cabeceras de la API. Las cabeceras por llamada solo llegan por `options.headers` o por `custom({ headers })` desde código.
+  - **I1**: `resolveCustomUrl` comprueba la URL ya resuelta (mismo origen y path bajo el de `apiUrl` tras normalizar `.`/`..`/`%2e`, sin `\`). Antes, con `apiUrl` `''` o `'/'` dejaba pasar `//otro-host`, y con cualquier `apiUrl` dejaba salir con `../`.
+- **Pendiente de la revisión, asignado a las siguientes lanes**:
+  - **I2 → WP1.5**: `ResourceTable` debe acotar su `pageSize` a `MAX_PER_PAGE`. Hoy `?pageSize=500` muestra 100 de 200 filas sin paginación.
+  - **I3 → WP1.5**: acotar en el cliente lo que `parseListQuery` rechaza: máximo 3 sorters, quitar NUL de `$search`, no enviar `$search` si el resource no tiene búsqueda, descartar condiciones sin `field`.
+  - **I4 → WP1.6**: `relationOptionsParams({ ids: [] })` no debe pedir nada (hoy pide las 50 primeras opciones) y debe recortar `search` a `MAX_STRING_LENGTH`.
+  - **I5 → WP1.5/WP1.6**: tests con MSW y con `<Refine>` montado contra la API real (search, filtros, mutaciones, `custom`, invalidación de caché). Hoy los tests del provider usan un `fetch` falso.
+  - Nits N1–N12: ver la revisión.
+
 ### Lanes en paralelo (worktrees desde `main` con WP1.0)
 
 | WP | Modelo | Rutas | Contenido | Aceptación |
