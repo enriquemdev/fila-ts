@@ -100,14 +100,13 @@ function normalizeHttpException(status: number, response: unknown): FilaErrorBod
 @Injectable()
 export class FilaExceptionFilter implements ExceptionFilter {
   private readonly logger = new Logger('FilaExceptionFilter');
-  private readonly fallback: BaseExceptionFilter;
+  private fallbackFilter: BaseExceptionFilter | undefined;
   private readonly prefix: RegExp;
 
   constructor(
     @Inject(FILA_REGISTRY) private readonly registry: FilaRegistry,
     private readonly adapterHost: HttpAdapterHost,
   ) {
-    this.fallback = new BaseExceptionFilter(adapterHost.httpAdapter);
     const path = registry.path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     // `/{globalPrefix…}/{path}` followed by `/` or the end; the global prefix is not injectable.
     this.prefix = path ? new RegExp(`^(?:/[^/]+)*?/${path}(?:/|$)`) : /^\//;
@@ -127,6 +126,12 @@ export class FilaExceptionFilter implements ExceptionFilter {
     const body = toFilaErrorBody(exception, this.registry);
     if (body.statusCode >= 500) this.log(exception);
     this.adapterHost.httpAdapter.reply(http.getResponse(), body, body.statusCode);
+  }
+
+  /** Nest's default handling. Created on first use: the HTTP adapter is not set at construction. */
+  private get fallback(): BaseExceptionFilter {
+    this.fallbackFilter ??= new BaseExceptionFilter(this.adapterHost.httpAdapter);
+    return this.fallbackFilter;
   }
 
   private log(exception: unknown): void {

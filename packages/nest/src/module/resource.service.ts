@@ -19,6 +19,7 @@ import {
 import { type ExecutionContext, Inject, Injectable, type OnModuleInit } from '@nestjs/common';
 import type {
   FilaModuleOptions,
+  FilaTransaction,
   PrismaDelegateLike,
   ResourceContext,
   ResourceHookContext,
@@ -255,7 +256,8 @@ export class FilaResourceService implements OnModuleInit {
     operation: ResourceOperation,
     tx: unknown,
   ): ResourceHookContext<unknown> {
-    return { ...this.context(runtime, call, operation), tx };
+    // The client Prisma passes to `$transaction`; its type is the one the host registered.
+    return { ...this.context(runtime, call, operation), tx: tx as FilaTransaction };
   }
 
   /** The resource's scope for this request, checked to fail closed (`assertWhere`). */
