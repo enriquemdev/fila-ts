@@ -1,0 +1,43 @@
+// Models that exist only in the integration fixture (src/query/test/fixtures.ts mirrors them):
+// they cover what the example schema does not — an optional belongsTo, a required one whose
+// attribute is nullable, @db.Date, BigInt, Float, nullable enum/boolean/date-time and a
+// high-precision Decimal. global-setup.ts combines them with the example schema
+// (apps/example-api/prisma/schema.prisma) into one Prisma schema.
+
+enum PersonStatus {
+  active
+  blocked
+}
+
+model Team {
+  id      Int      @id @default(autoincrement())
+  name    String
+  code    String?
+  members Person[]
+}
+
+model Person {
+  id       Int           @id @default(autoincrement())
+  name     String
+  nickname String?
+  status   PersonStatus?
+  active   Boolean?
+  score    Float?
+  big      BigInt?
+  balance  Decimal?      @db.Decimal(30, 10)
+  birthday DateTime?     @db.Date
+  seenAt   DateTime?
+  teamId   Int
+  team     Team          @relation(fields: [teamId], references: [id])
+  tickets  Ticket[]
+}
+
+model Ticket {
+  id         Int      @id @default(autoincrement())
+  title      String
+  assigneeId Int?
+  assignee   Person?  @relation(fields: [assigneeId], references: [id])
+  createdAt  DateTime @default(now())
+
+  @@unique([title, assigneeId])
+}
