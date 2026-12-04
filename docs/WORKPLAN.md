@@ -296,6 +296,18 @@ Generador de metadata + query compiler en `@fila-ts/nest` (README del paquete). 
 - **Lector de `schema.prisma`**: se mantiene (su uso está en `resources.test.ts`, fuera de las rutas de la lane) y `apps/example-resources/src/test/generated-metadata.test.ts` comprueba que la salida del generador es estructuralmente igual y que las 3 whitelists derivan sin issues. `example-resources#test` depende de `example-api#generate`. Propuesta: que `resources.test.ts` use la salida del generador y borrar el lector.
 - **Integración**: suite en `packages/nest` (`test:e2e`, config en `src/query/integration/`), con el schema del ejemplo + `extra.prisma` (relación opcional, relación requerida con atributo nullable, `@db.Date`, BigInt, Float, Decimal(30,10), enum/boolean nullables) en su propio schema de Postgres `fila_nest_it` de `TEST_DATABASE_URL`; el cliente y la metadata se generan con la fuente del generador (Node type stripping). `packages/nest` tiene `@fila-ts/example-resources`, `prisma`, `@prisma/client`, `@prisma/adapter-pg` y `pg` como devDependencies.
 - **e2e de las apps con una BD de lane**: los guards `/\/fila_test(\?|$)/` de `apps/example-api/test/*` rechazan `fila_test_wp11`; para verificar se relajaron solo en local durante la ejecución (sin commitear). Propuesta: aceptar `fila_test_*` en esos guards.
+- **Revisión WP1.1** (`docs/reviews/wp1.1.md`, en `review/wp1.1`). Arreglado antes del merge:
+  - **B1**: el scope ya no puede abrirse. `assertWhere` (exportado) rechaza `undefined` a cualquier profundidad, Promises, instancias de clase, funciones y claves símbolo; `list()` lo aplica al `scope` y `andWhere()` a cada fragmento. Antes, `{ tenantId: user.tenantId }` sin tenant devolvía todas las filas.
+  - **I2**: `checkString` usa el mismo `protocolString` que `parseListQuery` (cuenta code points), así 128 emoji ya no pasan el parser para luego dar 500 en el compiler.
+- **Decisiones de contrato** (de la revisión): el compiler recibe `metadata` (aceptado); `optional` en `WhitelistRelation` (rechazado por ahora: sería una segunda fuente de verdad); `@db.Date` como `YYYY-MM-DD` (aceptado; falta añadirlo a protocol.md §2); el lector de `schema.prisma` de tests se queda hasta WP1.2/WP1.7.
+- **Pendiente de la revisión, asignado a WP1.2**:
+  - **I1**: helper `uniqueWhere(scope, id)` → `{ id, AND: [scope] }` para `update`/`delete` (Prisma rechaza `andWhere` ahí y daría 500); P2025 → 404 fuera del scope.
+  - **I3**: rechazar al arrancar los campos `String @db.Uuid`/`@db.Time` con operadores de texto (hoy dan 500 en runtime), mirando `nativeType`.
+  - **I4**: validar `select` contra la metadata aunque la whitelist se derive sin ella.
+  - **I5**: mapear P2000, P2007, P2011 y P2020 a 422 `_form`, y P2034 a 409.
+  - **I6**: ampliar la integración: `@map`/`@@map`/`@@unique(map:)`, scope relacional con un grupo `or`, ids uuid y string.
+  - **I7**: `compileOptionsQuery` para `options/:relation` y errores de arranque con un formato único (`ResourceDefinitionError`).
+  - Nits: ver la revisión.
 
 ### Lanes en paralelo (worktrees desde `main` con WP1.0)
 

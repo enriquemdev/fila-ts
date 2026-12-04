@@ -21,6 +21,7 @@ import {
   type ParsedListQuery,
   parseTemporal,
   protocolDate,
+  protocolString,
   type ResourceWhitelist,
   type ScalarValue,
   type Sort,
@@ -128,6 +129,7 @@ export function createListQueryCompiler(
     orderBy,
     list(query: ParsedListQuery, options: ListQueryOptions = {}): CompiledListQuery {
       checkPagination(query.page, query.perPage);
+      if (options.scope !== undefined) assertWhere(options.scope, 'scope');
       const scoped = and([
         ...(options.scope ? [options.scope] : []),
         where(query.filters, query.searchTerms),
@@ -177,9 +179,75 @@ export function compileSelect(whitelist: ResourceWhitelist): SelectInput {
   return select;
 }
 
-/** ANDs `where` fragments, skipping `undefined` and empty ones. `{}` matches everything. */
+/**
+ * ANDs `where` fragments, skipping `undefined` and empty ones. `{}` matches everything. Each
+ * fragment is checked like a scope (`assertWhere`), so a bad scope fails closed instead of being
+ * dropped.
+ */
 export function andWhere(...parts: readonly (WhereInput | undefined)[]): WhereInput {
-  return and(parts.filter((part): part is WhereInput => part !== undefined));
+  const defined = parts.filter((part): part is WhereInput => part !== undefined);
+  for (const part of defined) assertWhere(part, 'where fragment');
+  return and(defined);
+}
+
+/**
+ * Fails closed on a `where` built by server code (a resource's `scope`, docs/protocol.md §11.2)
+ * that Prisma would silently widen (WP1.1 review B1):
+ * - an `undefined` value at any depth: Prisma drops the key, so `{ tenantId: user.tenantId }` with
+ *   no tenant matches every row;
+ * - anything but a plain object at the top or as a nested object: a Promise (a forgotten `await`)
+ *   or a class instance has no enumerable keys and would match everything;
+ * - functions and symbols.
+ * Leaves may be strings, numbers, booleans, `null`, bigints and value objects Prisma accepts
+ * (`Date`, `Decimal`, `Uint8Array`); arrays are checked element by element.
+ */
+export function assertWhere(where: unknown, what = 'scope'): asserts where is WhereInput {
+  if (!isPlainObject(where)) {
+    throw new QueryCompileError(`${what} must be a plain object (got ${describeValue(where)})`);
+  }
+  checkWhereValue(where, what, new Set());
+}
+
+function checkWhereValue(value: unknown, path: string, seen: Set<object>): void {
+  if (value === undefined) {
+    throw new QueryCompileError(
+      `${path} is undefined (Prisma would ignore it and widen the query)`,
+    );
+  }
+  if (typeof value === 'function' || typeof value === 'symbol') {
+    throw new QueryCompileError(`${path} is a ${typeof value}`);
+  }
+  if (value === null || typeof value !== 'object') return;
+  if (seen.has(value)) throw new QueryCompileError(`${path} is circular`);
+  if (typeof (value as { then?: unknown }).then === 'function') {
+    throw new QueryCompileError(`${path} is a Promise (missing await?)`);
+  }
+  if (Array.isArray(value)) {
+    seen.add(value);
+    for (const [index, item] of value.entries()) checkWhereValue(item, `${path}[${index}]`, seen);
+    seen.delete(value);
+    return;
+  }
+  if (!isPlainObject(value)) return; // Date, Decimal, Uint8Array…: a scalar for Prisma.
+  seen.add(value);
+  for (const key of Reflect.ownKeys(value)) {
+    if (typeof key === 'symbol') throw new QueryCompileError(`${path} has a symbol key`);
+    checkWhereValue((value as Record<string, unknown>)[key], `${path}.${key}`, seen);
+  }
+  seen.delete(value);
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function describeValue(value: unknown): string {
+  if (value === null) return 'null';
+  if (Array.isArray(value)) return 'an array';
+  if (typeof value !== 'object') return typeof value;
+  return Object.getPrototypeOf(value)?.constructor?.name ?? 'an object';
 }
 
 /**
@@ -542,13 +610,15 @@ function or(parts: readonly WhereInput[]): WhereInput {
 
 // ── value checks (defense in depth; `parseListQuery` already normalized them) ──
 
-const NUL = '\u0000';
 const DECIMAL = /^-?(?:0|[1-9]\d{0,19})(?:\.\d{0,19}[1-9])?$/;
 const ISO_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const dateSchema = protocolDate();
+// The same check as `parseListQuery` (zod counts code points, not UTF-16 units): a value the
+// parser accepts must never make the compiler throw (WP1.1 review I2: 128 emoji → 500).
+const stringSchema = protocolString({ max: MAX_STRING_LENGTH });
 
 function checkString(value: unknown, what: string): string {
-  if (typeof value !== 'string' || value.length > MAX_STRING_LENGTH || value.includes(NUL)) {
+  if (typeof value !== 'string' || !stringSchema.safeParse(value).success) {
     throw new QueryCompileError(`Invalid string value for ${what}`);
   }
   return value;

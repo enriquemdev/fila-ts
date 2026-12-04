@@ -31,6 +31,7 @@ export {
 // Query compiler (WP1.1).
 export {
   andWhere,
+  assertWhere,
   compileListQuery,
   compileSearchWhere,
   compileSelect,

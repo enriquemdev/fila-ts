@@ -1,6 +1,7 @@
 import {
   deriveWhitelist,
   type FilterOperator,
+  MAX_STRING_LENGTH,
   type ModelMetadata,
   type ParsedFilter,
   type ParsedListQuery,
@@ -423,6 +424,29 @@ describe('operators by type (parse → compile)', () => {
   });
 });
 
+describe('string length (WP1.1 review I2)', () => {
+  // zod (parseListQuery) counts code points; the compiler must agree, or 128 emoji (256 UTF-16
+  // units) pass the parser and then throw QueryCompileError → 500.
+  const emoji = (count: number) => '\u{1F600}'.repeat(count);
+
+  it('accepts what the parser accepts: MAX_STRING_LENGTH code points of emoji', () => {
+    const value = emoji(MAX_STRING_LENGTH);
+    expect(value.length).toBe(MAX_STRING_LENGTH * 2);
+    const query = {
+      ...parsedQuery([{ field: 'name', operator: 'eq', value }]),
+      searchTerms: [value],
+    };
+    expect(() => compilers.people.list(query)).not.toThrow();
+  });
+
+  it('still rejects one code point more', () => {
+    const value = emoji(MAX_STRING_LENGTH + 1);
+    expect(() =>
+      compilers.people.list(parsedQuery([{ field: 'name', operator: 'eq', value }])),
+    ).toThrow(QueryCompileError);
+  });
+});
+
 describe('search', () => {
   const term = (value: string) => ({
     OR: [
@@ -584,6 +608,29 @@ describe('scope and count', () => {
     expect(andWhere(undefined, {}, { id: 1 })).toEqual({ id: 1 });
     expect(andWhere({ a: 1 }, { b: 2 })).toEqual({ AND: [{ a: 1 }, { b: 2 }] });
     expect(andWhere()).toEqual({});
+  });
+
+  // WP1.1 review B1: Prisma ignores `undefined` keys and a Promise has no keys, so these would
+  // silently match every row. They must throw instead (fail closed).
+  it.each([
+    ['an undefined value', { teamId: undefined }],
+    ['a nested undefined value', { team: { is: { code: undefined } } }],
+    ['undefined inside AND', { AND: [{ id: 1 }, { teamId: undefined }] }],
+    ['a Promise (missing await)', Promise.resolve({ id: 1 })],
+    ['a class instance', new (class Scope {})()],
+    ['an array', [{ id: 1 }]],
+    ['a function value', { id: () => 1 }],
+  ])('a scope with %s throws instead of widening the query', (_label, scope) => {
+    const parsed = parsedQuery();
+    expect(() => compilers.people.list(parsed, { scope: scope as never })).toThrow(
+      QueryCompileError,
+    );
+    expect(() => andWhere(scope as never, { id: 1 })).toThrow(QueryCompileError);
+  });
+
+  it('a scope may hold dates, nulls, bigints and arrays of scalars', () => {
+    const scope = { createdAt: { gte: new Date(0) }, deletedAt: null, id: { in: [1n, 2n] } };
+    expect(() => compilers.people.list(parsedQuery(), { scope })).not.toThrow();
   });
 });
 

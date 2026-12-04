@@ -66,7 +66,8 @@ const [rows, total] = await prisma.$transaction([
 | `compileListQuery(query, whitelist, { metadata, scope? })` | One-off form of the above |
 | `compileSelect(whitelist)` | `select` of every record: schema keys + each `belongsTo` with its `select` (use it for get/create/update/delete too) |
 | `compileSearchWhere(terms, fields)` | Search semantics (§6) on a model's own string fields, for `options/:relation?search=` |
-| `andWhere(...parts)` | ANDs `where` fragments (skips `undefined`/`{}`, flattens `AND`) — e.g. scope + `{ id }` |
+| `andWhere(...parts)` | ANDs `where` fragments (skips `undefined`/`{}`, flattens `AND`) and checks each with `assertWhere`. For `findFirst`/`count`; **not** for `update`/`delete`, whose `where` must be a unique input (`{ id, AND: [scope] }`; WP1.1 review I1, helper due in WP1.2) |
+| `assertWhere(where)` | Fails closed on a server-built `where`/scope that Prisma would silently widen: `undefined` values at any depth, a Promise, a class instance, functions. `list()` runs it on `scope`. |
 | `QueryCompileError` | An invariant `parseListQuery` guarantees was broken: a server bug → 500 |
 | Types | `CompiledListQuery`, `FindManyArgs`, `WhereInput`, `OrderByInput`, `SelectInput`, `ListQueryOptions` |
 
