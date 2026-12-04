@@ -57,11 +57,11 @@ the panel context.
 | `brand`, `icons`, `linkComponent`, `defaultSidebarOpen`, `shell` | `'Admin'`, defaults, `PanelLink`, cookie, `{}` | Options of the default layout, see [Panel layout](#panel-layout). |
 | `views` | `defaultViews` | Views for every resource (`list`, `create`, `show`, `edit`) and `home`, `notFound`. |
 | `resourceViews` | `{}` | Views for one resource by name; they win over `views`. |
-| `authProvider`, `accessControlProvider` | — | Passed to Refine. A 401/403 reaches `authProvider.onError`. |
+| `authProvider`, `accessControlProvider` | — | Passed to Refine. A 401/403 reaches `authProvider.onError`. Note: `accessControlProvider` does not filter sidebar navigation items yet (planned for WP2.1). |
 | `notificationProvider` | `sonnerNotificationProvider` | |
 | `queryClient` | one `createFilaQueryClient()` per panel | Share a client with the host; create it once (`useState`). |
 | `options` | `syncWithLocation`, `warnWhenUnsavedChanges`, pessimistic mutations, no telemetry | Refine options merged over the defaults. |
-| `fallback` | `null` | Suspense fallback while Refine's router reads the URL. |
+| `fallback` | `null` | Suspense fallback while Refine's router reads the URL. When wrapping `<FilaPanel>` in `<FilaSidebarState>`, pass the skeleton to `<FilaSidebarState fallback={...}>` so it is not shadowed during PPR. |
 
 ### Routing: `<FilaPage>` and the view registry
 
@@ -207,7 +207,9 @@ sidebar is already collapsed in the server HTML: no flash after a reload.
 - **`cacheComponents`**: reading cookies is request data, so it must happen inside `<Suspense>`.
   `FilaSidebarState` brings its own boundary (`fallback` prop, default `null`). It costs nothing:
   the panel already renders under `FilaPanel`'s boundary (Refine's router reads the URL), so none of
-  it was in the prerendered shell anyway.
+  it was in the prerendered shell anyway. If you show a loading skeleton during PPR, pass it to
+  `<FilaSidebarState fallback={...}>` rather than `<FilaPanel fallback={...}>` (otherwise the
+  outer `fallback={null}` shadows it).
 - Without `FilaSidebarState` the sidebar starts open. A `defaultSidebarOpen` prop on `FilaPanel`
   wins over the cookie. Helpers for custom setups: `readSidebarState(cookieStore)`,
   `FILA_SIDEBAR_COOKIE`.
@@ -219,15 +221,18 @@ metadata (`@fila-ts/core`):
 
 | `navigation.` | Effect |
 |---|---|
-| `group` | Labeled, collapsible group. Ungrouped resources go first, unlabeled, after the home item. Groups follow `shell.navigationGroups` order, then order of appearance. |
-| `sort` | Ascending inside a group; resources without `sort` after those with one; ties by label. |
+| `group` | Labeled, collapsible group (blank/whitespace-only is treated as ungrouped). Ungrouped resources go first, unlabeled, after the home item. Groups follow `shell.navigationGroups` order, then the order of their first sorted item. |
+| `sort` | Ascending finite number inside a group; resources without a finite `sort` follow after those with one; ties by deterministic label collation (`locale`, default `'en'`) then `resource.name`. |
 | `icon` | Key in the icon registry (below). Missing → a generic icon (`fallbackNavigationIcon`). |
 | `hidden` | Left out of the navigation (its pages still work). |
 
 The label is the resource's `pluralLabel`. A "Dashboard" item for the panel home comes first
-(`shell.homeLabel`, `false` to drop it). `shell.navigation(groups)` gets the generated `NavGroup[]`
-and returns the final one (add links, badges, reorder). The pure helper is exported:
-`navigationFromResources(resources, { href, icons, groups, label, home })`.
+(`shell.homeLabel`, `false` to drop it) and matches its own path **exact**-only (never active on
+404s, hidden resources, or custom routes). `shell.navigation(groups)` gets the generated
+`NavGroup[]` and returns the final one (add links, badges, reorder). `accessControlProvider` does
+not filter sidebar items yet (WP2.1 Policies); hide or filter items statically via
+`navigation.hidden` or `shell.navigation(groups)` in the meantime. The pure helper is exported:
+`navigationFromResources(resources, { href, icons, groups, label, locale, home })`.
 
 ### Icon registry
 
@@ -256,10 +261,12 @@ the generic icon; in development it also logs one `console.warn` per key.
   wins, so a record page keeps its resource active.
 - **Theme toggle**: in the header by default; `shell.themeToggle`: `false` or `ThemeToggleProps`
   (`{ mode: 'menu' }` for Light/Dark/System). Needs the host's next-themes `ThemeProvider`.
-- **User menu**: only with an `authProvider`. The user comes from `useGetIdentity()` mapped by
-  `shell.identityToUser` (default `defaultIdentityToUser`: `name` → `fullName` → `email` → `id`,
-  `email`, `avatarUrl`/`avatar`); "Sign out" calls `useLogout()`. Extra entries:
-  `shell.userMenuItems`. No `authProvider` → no user menu.
+- **User menu**: only with an `authProvider` whose `getIdentity()` returns a mappable identity.
+  The user comes from `useGetIdentity()` mapped by `shell.identityToUser` (default
+  `defaultIdentityToUser`: `name` → `fullName` → `email` → `id`, `email`, `avatarUrl`/`avatar`);
+  "Sign out" calls `useLogout()`. Extra entries: `shell.userMenuItems`. No `authProvider` (or an
+  `authProvider` without `getIdentity`) → no user menu; use `shell.headerActions` if you need a
+  standalone sign-out button without `getIdentity`.
 - Also in `shell`: `headerActions` (global top-bar content), `sidebarFooter`, `sidebarCollapsible`,
   `labels` (shell strings), `breadcrumbLabels`, `contentClassName`.
 
@@ -278,44 +285,63 @@ from the page's route (`defaultBreadcrumbs`), Filament style:
 | not found | `Customers / Not found` or `Not found` |
 
 The record's title comes from the view, which is the one that loads it. Views call
-`useFilaPageHeader` on every render:
+`useFilaPageHeader` for breadcrumbs/record titles and render `<FilaPageHeaderActions>` for top-bar
+actions:
 
 ```tsx
-import { recordTitleOf, useFilaPageHeader, type FilaRecordViewProps } from '@fila-ts/react';
+import {
+  FilaPageHeaderActions,
+  recordTitleOf,
+  useFilaPageHeader,
+  type FilaRecordViewProps,
+} from '@fila-ts/react';
 
 function OrderEdit({ resource, id }: FilaRecordViewProps) {
   const { result } = useOne({ resource: resource.name, id });     // never useResourceParams()
-  const actions = useMemo(() => <DeleteButton id={id} />, [id]);
   useFilaPageHeader({
     recordTitle: recordTitleOf(resource, result), // record[resource.recordTitle]; id until loaded
-    actions,                                      // top bar, before the global headerActions
     // breadcrumbs: [...]                         // or replace them entirely
   });
-  …
+  return (
+    <>
+      <FilaPageHeaderActions>
+        <DeleteButton id={id} />                  {/* top bar, before global headerActions */}
+      </FilaPageHeaderActions>
+      …
+    </>
+  );
 }
 ```
 
 - `recordTitle` replaces the id in the default breadcrumbs; `breadcrumbs` replaces them all (the last
-  entry is the current page); `actions` goes to the top bar. All optional; several components of a
-  page may publish, merged field by field.
-- Values are compared (breadcrumbs by label and href), so calling it every render is cheap; memoize
-  `actions` when the view re-renders often. `actions` renders in the layout, **outside the page's
-  React subtree**: pass closures, not components that read the page's context.
+  entry is the current page). Both are optional; several components of a page may publish, merged
+  field by field. Values are compared (breadcrumbs by label and href), so calling it every render is
+  cheap.
+- `<FilaPageHeaderActions>` portals its children into `<FilaPageHeaderActionsSlot />` in the top
+  bar, keeping them **inside the page's React subtree**: `useFilaRoute()`, `FormProvider`, and the
+  page's error/`<Suspense>` boundaries keep working, multiple action blocks compose naturally, and
+  React `<Activity>` hides portaled nodes when the page is inactive.
 - **Activity**: Next keeps visited pages mounted but hidden (`cacheComponents`). Pages publish from
   layout effects and withdraw in their cleanup; React tears those down in a hidden subtree and runs
   them again when it is shown, so a hidden page never overwrites the visible page's header, and
-  back/forward restore the right one. Each `FilaView` registers its page with its **own route**.
+  back/forward restore the right one. Each `FilaView` registers its page with its **own route** via
+  `<FilaPageScope>`.
 - Before any page registered (server render, hydration) the layout derives the breadcrumbs from the
-  pathname, so the first paint already has them (with the id; the title follows once loaded).
-- Outside a `FilaPage` (a custom route under the panel layout) the component counts as its own page.
-  `useFilaPageHeaderState()` reads the visible page's header (for a custom layout).
+  pathname for known panel routes, so the first paint already has them (with the id; the title
+  follows once loaded). Unknown pathnames under `basePath` produce no fallback breadcrumb (never a
+  false `"Not found"` on custom sibling routes).
+- Outside a `FilaPage` (a custom route under the panel layout), unscoped `useFilaPageHeader` calls
+  share a fallback page so multiple hooks on the same custom page merge cleanly; wrap a custom page
+  in `<FilaPageScope>` for explicit isolation. `useFilaPageHeaderState()` reads the visible page's
+  header (for a custom layout).
 
 ### Writing a custom layout
 
 `layout={MyLayout}` receives `{ children }`. Inside it: `useFilaPanel()` (resources, urls…),
 `useFilaShellConfig()` (brand, icons, link, `defaultSidebarOpen`, `hasAuthProvider`, `shell`
-options), `useFilaPageHeaderState()`, and the pure helpers `navigationFromResources` and
-`defaultBreadcrumbs`. `PanelLayout` itself is ~100 lines over `AdminShell`.
+options), `useFilaPageHeaderState()`, `<FilaPageHeaderActionsSlot />` (portal target for
+`<FilaPageHeaderActions>`), and the pure helpers `navigationFromResources` and `defaultBreadcrumbs`.
+`PanelLayout` itself is ~100 lines over `AdminShell`.
 
 ## UI / Layout / Theme
 
