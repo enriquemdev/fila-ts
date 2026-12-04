@@ -144,6 +144,35 @@ Ajustes respecto a los spikes al montar el scaffold real. Todo verificado (`pnpm
 - `pnpm db:reset` (`prisma migrate reset --force && prisma generate && prisma db seed`) **no se pudo verificar**: Prisma 7.10 bloquea `migrate reset` cuando detecta que lo invoca un agente (Claude Code) sin consentimiento explícito del usuario. Lo debe probar el usuario. `db:seed` sí es idempotente y determinista (mismo hash de todas las tablas en ejecuciones repetidas).
 - Al arrancar `pnpm dev`, la API arranca dos veces seguidas (el `nest build --watch` inicial reescribe `dist/` y `node --watch` reinicia una vez). Es inocuo; después, un reinicio por cambio.
 
+#### Desviación WP0.2 (2026-12-03)
+Decisiones y ajustes del CRUD de customers a mano. Verificado con `pnpm turbo build typecheck lint test --force`, `pnpm e2e` (32 tests de API + 11 de Playwright) y el flujo completo en el navegador contra `fila_dev`.
+- **Protocolo**:
+  - `DELETE /:id` → **200 con el registro borrado** (no 204), porque Refine espera `{ data }` en `deleteOne` y sirve para el toast.
+  - `POST /bulk/delete { ids }` → 200 `{ count }` (máximo 100 ids).
+  - La búsqueda global viaja en Refine como filtro sobre el pseudo-campo **`q`** (la convención de Refine), así se sincroniza en la URL y resetea la página como cualquier filtro. El data provider lo saca de `filters` y lo envía como `search=`.
+- **Validación**: un body inválido → 422 `{ statusCode, message, errors }`. Un query o un param de ruta inválidos → **400** con el mismo formato, porque es una petición mal formada y no un error de formulario. Es una subclase de `StandardSchemaValidationPipe` que cambia el status según `metadata.type`. Los errores que no son de un campo van en `errors._form`.
+- **Whitelist**: los operadores dependen del tipo del campo. String: `eq ne contains startswith endswith in nin null nnull`, siempre `mode: insensitive`. Fecha: `eq ne gte lte between null nnull`, y una fecha sin hora cubre el día UTC completo. `null`/`nnull` solo en campos nullable. Límites: 3 sorts, 50 filtros, 3 niveles de `and`/`or`, 100 valores en `in`. Todo lo demás → 400 con un mensaje que lista lo permitido.
+- **P2002**: el mapa constraint → campos (`Customer_email_key → email`) está **escrito a mano** en el filtro de excepciones (en F1 lo genera el generador de S1). `PrismaClientValidationError` → 500 genérico.
+- **Phone vacío**: el form envía `''`, que el schema normaliza a `null`. El schema zod está duplicado en la web, y un test de la API compara las dos copias para detectar si se desincronizan.
+- **Activity/`cacheComponents`** (amplía S3 §6): `useResourceParams()` de Refine lee el pathname **actual**, así que cada instancia oculta del catch-all se re-renderizaba como la página visible. El form oculto conservaba los cambios descartados y había vistas duplicadas en el DOM. Solución:
+  - el catch-all elige la vista con **sus propios `params`**, leídos en un hijo bajo `<Suspense>` (si se leen fuera, `next dev` avisa "URL data outside of `<Suspense>`");
+  - el form hace `reset()` al ocultarse (cleanup del effect).
+  
+  `FilaPage` (WP1.3) debe hacer lo mismo y no usar `useResourceParams()` para elegir la vista.
+- **Aviso de cambios sin guardar**: `@refinedev/nextjs-router/app` no trae `UnsavedChangesNotifier` y el App Router no tiene API para bloquear la navegación. Lo sustituye un componente propio: `beforeunload` + interceptar clics en `<a>` internos mientras `warnWhen` esté activo, y resetearlo al cambiar de pathname. El botón atrás del navegador **no** se intercepta.
+- **Playwright**:
+  - usa el Chrome instalado (`channel: 'chrome'`);
+  - `webServer` arranca su propia API (:4100, `fila_test`) y un **build de producción** de la web en `.next-e2e`. El `distDir` se configura con `NEXT_DIST_DIR` para no pisar un `next dev` en marcha, y la URL de la API queda incrustada en ese build;
+  - un `globalSetup` migra y siembra `fila_test` (`db:prepare:e2e`);
+  - en turbo, `example-web#test:e2e` depende de `example-api#test:e2e` para que las dos suites no usen `fila_test` a la vez;
+  - como corre en producción, el e2e **no ve los avisos de `next dev`**: hay que probar también en dev.
+- **UI**:
+  - primitivos shadcn generados con el CLI 4.23.1 (`base-nova`) en `components/ui`, con el lint de Biome desactivado en esa carpeta (código vendorizado);
+  - `react-day-picker` 10.0.2 y `date-fns` 4.4.0 para el calendar;
+  - la DataTable de refine-ui está portada a Base UI en `components/admin/data-table`;
+  - el estado de la tabla va en la URL con `syncWithLocation` de Refine (`currentPage`, `pageSize`, `sorters[]`, `filters[]`), no con el formato de la API.
+- `apps/example-web` tiene ahora `test` (vitest, data provider) y `test:e2e` (Playwright).
+
 ### WP0.1 · Scaffold del monorepo (subtarea Opus en worktree, tras S1–S3; la revisa el orquestador)
 - Raíz: pnpm workspace, Turborepo, `tsconfig.base.json` (TS 6, strict), Biome, vitest workspace, `packageManager`/`engines`, scripts `dev/build/typecheck/lint/test/e2e`.
 - `packages/core`, `packages/nest`, `packages/react` vacíos pero compilando, con exports y build según los spikes.

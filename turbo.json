@@ -27,6 +27,11 @@
       "dependsOn": ["^build", "generate"],
       "cache": false,
       "persistent": true
+    },
+    "@fila-ts/example-web#test:e2e": {
+      "dependsOn": ["@fila-ts/example-api#test:e2e"],
+      "cache": false,
+      "passThroughEnv": ["CI", "HOME", "PLAYWRIGHT_*"]
     }
   }
 }

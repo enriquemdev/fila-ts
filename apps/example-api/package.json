@@ -11,6 +11,7 @@
     "lint": "biome check .",
     "test": "vitest run",
     "test:e2e": "vitest run --config vitest.config.e2e.ts",
+    "db:prepare:e2e": "prisma migrate deploy && tsx test/playwright-seed.ts",
     "generate": "prisma generate",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate dev && prisma generate",

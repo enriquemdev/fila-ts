@@ -7,6 +7,7 @@ source-projects/
 # Build output and caches
 dist/
 .next/
+.next-e2e/
 next-env.d.ts
 *.tsbuildinfo
 .turbo/
@@ -22,3 +23,7 @@ apps/example-api/src/generated/
 
 # Logs
 *.log
+
+# Playwright
+playwright-report/
+test-results/
