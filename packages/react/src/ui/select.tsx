@@ -2,6 +2,8 @@
 
 import { Select as SelectPrimitive } from '@base-ui/react/select';
 import { cn } from 'cn';
+// fila-ts: lucide icons in place of the registry's IconPlaceholder (what `shadcn add` emits for
+// iconLibrary lucide).
 import { CheckIcon, ChevronDownIcon, ChevronUpIcon } from 'lucide-react';
 import type * as React from 'react';
 

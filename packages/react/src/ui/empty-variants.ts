@@ -1,6 +1,6 @@
 import { cva, type VariantProps } from 'class-variance-authority';
 
-// Kept apart from empty.tsx so the component module only exports components (Fast Refresh).
+// fila-ts: kept apart from empty.tsx so the component module only exports components (Fast Refresh).
 
 export const emptyMediaVariants = cva(
   'mb-2 flex shrink-0 items-center justify-center [&_svg]:pointer-events-none [&_svg]:shrink-0',

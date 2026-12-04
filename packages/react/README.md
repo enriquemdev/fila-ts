@@ -273,11 +273,39 @@ const [range, setRange] = useState<DateOnlyRange | null>(null); // { from, to? }
   components, `dateOnlyToUtc(s)` → the UTC-midnight instant, `createDateOnlyFormatter(locale?,
   options?)`.
 
-Differences from a plain `shadcn add`: `cva` variants and the sidebar context/hook live in their own
-modules (Fast Refresh); calendar slot components are hoisted (no remount per render) and the day
-button reads the locale from react-day-picker's context; the desktop `Sidebar` is an `<aside>`;
-`SidebarInset` accepts `render`; the sidebar cookie is `fila_sidebar_state`; combobox trigger/clear
-buttons have accessible names.
+Differences from a plain `shadcn add` (each one is marked in the source with a `// fila-ts:` comment):
+`cva` variants and the sidebar context/hook live in their own modules (Fast Refresh); calendar slot
+components are hoisted (no remount per render) and the day button reads the locale from
+react-day-picker's context; the desktop `Sidebar` is an `<aside>`; `SidebarInset` accepts `render`;
+`SidebarProvider` with only `onOpenChange` stays uncontrolled; the sidebar cookie is
+`fila_sidebar_state`; `Ctrl/⌘+B` is ignored inside inputs, textareas, selects and contenteditable;
+`SidebarMenuSkeleton`'s width comes from `useId` (hydration-safe); combobox trigger/clear buttons have
+accessible names. i18n props for the built-in English strings: `Sidebar` `mobileTitle` /
+`mobileDescription`, `SidebarTrigger` / `SidebarRail` `label`, `ComboboxInput` `triggerLabel` /
+`clearLabel`. The toaster is `FilaToaster` (not `Toaster`).
+
+#### Updating the primitives
+
+`registry-baseline/` (not exported, not published) holds the registry items `src/ui` was copied from:
+`base-nova` as served by `https://ui.shadcn.com/r/styles/base-nova/<item>.json` when shadcn 4.24.1
+was current (`manifest.json` has the date and the item → module map).
+
+```bash
+pnpm --filter @fila-ts/react registry:diff    # upstream changes: baseline → fresh download (exit 1 if any)
+pnpm --filter @fila-ts/react registry:local   # our edits: baseline → src/ui  (or: … registry:local sidebar)
+pnpm --filter @fila-ts/react registry:update  # after porting: the fresh download becomes the baseline
+```
+
+1. `registry:diff` shows what upstream changed since the baseline (sources and dependencies).
+2. Port those hunks to `src/ui` by hand; `registry:local <item>` shows our own edits on that item,
+   with the baseline rewritten as `shadcn add` would write it (relative imports, lucide icons,
+   `cn-font-heading` → `font-heading`, `cn-rtl-flip` → `rtl:rotate-180`) and both sides formatted by
+   Biome, so what remains is ours: moved `cva`/context code, `// fila-ts:` changes, Biome fixes
+   (`import type`, `===`, keys) and `biome-ignore`s.
+3. Keep every functional edit marked `// fila-ts: <why>`. Unmarked Biome fixes are fine.
+4. `registry:update`, then `pnpm turbo build typecheck lint test`. `src/ui/registry-baseline.test.ts`
+   fails if a primitive has no baseline item or a new `cn-*` marker reaches the code (only
+   `cn-menu-*`, `cn-calendar-*` and `cn-toast`, which the host doesn't style, are allowed).
 
 ### Layout (`layout/`)
 

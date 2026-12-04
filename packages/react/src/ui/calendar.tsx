@@ -1,6 +1,8 @@
 'use client';
 
 import { cn } from 'cn';
+// fila-ts: lucide icons in place of the registry's IconPlaceholder, and `rtl:rotate-180` in place of
+// its `cn-rtl-flip` marker (what `shadcn add` emits for iconLibrary lucide with RTL support).
 import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon } from 'lucide-react';
 import * as React from 'react';
 import {
@@ -136,7 +138,7 @@ function Calendar({
 
 type CalendarComponents = NonNullable<React.ComponentProps<typeof DayPicker>['components']>;
 
-// Hoisted (not inline in `components`) so react-day-picker does not remount them on every render.
+// fila-ts: hoisted (not inline in `components`) so react-day-picker does not remount them on every render.
 const CalendarRoot: NonNullable<CalendarComponents['Root']> = ({
   className,
   rootRef,
@@ -149,10 +151,10 @@ const CalendarChevron: NonNullable<CalendarComponents['Chevron']> = ({
   ...props
 }) => {
   if (orientation === 'left') {
-    return <ChevronLeftIcon className={cn('cn-rtl-flip size-4', className)} {...props} />;
+    return <ChevronLeftIcon className={cn('rtl:rotate-180 size-4', className)} {...props} />;
   }
   if (orientation === 'right') {
-    return <ChevronRightIcon className={cn('cn-rtl-flip size-4', className)} {...props} />;
+    return <ChevronRightIcon className={cn('rtl:rotate-180 size-4', className)} {...props} />;
   }
   return <ChevronDownIcon className={cn('size-4', className)} {...props} />;
 };
@@ -177,6 +179,7 @@ function CalendarDayButton({
 }: React.ComponentProps<typeof DayButton> & { locale?: Partial<Locale> }) {
   const defaultClassNames = getDefaultClassNames();
   const { dayPickerProps } = useDayPicker();
+  // fila-ts: the hoisted DayButton can't close over `locale`; read it from react-day-picker's context.
   const locale = localeProp ?? dayPickerProps.locale;
 
   const ref = React.useRef<HTMLButtonElement>(null);

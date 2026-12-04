@@ -4,6 +4,8 @@ import { mergeProps } from '@base-ui/react/merge-props';
 import { useRender } from '@base-ui/react/use-render';
 import type { VariantProps } from 'class-variance-authority';
 import { cn } from 'cn';
+// fila-ts: lucide icons in place of the registry's IconPlaceholder, and `rtl:rotate-180` in place of
+// its `cn-rtl-flip` marker (what `shadcn add` emits for iconLibrary lucide with RTL support).
 import { PanelLeftIcon } from 'lucide-react';
 import * as React from 'react';
 import { Button } from './button.tsx';
@@ -25,6 +27,16 @@ import { sidebarMenuButtonVariants } from './sidebar-variants.ts';
 import { Skeleton } from './skeleton.tsx';
 import { Tooltip, TooltipContent, TooltipTrigger } from './tooltip.tsx';
 import { useIsMobile } from './use-mobile.ts';
+
+// fila-ts: see the keyboard shortcut below.
+function isEditableTarget(target: EventTarget | null) {
+  if (!(target instanceof HTMLElement)) return false;
+  return (
+    target.isContentEditable ||
+    target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])') !==
+      null
+  );
+}
 
 function SidebarProvider({
   defaultOpen = true,
@@ -64,11 +76,15 @@ function SidebarProvider({
   // Helper to toggle the sidebar.
   const toggleSidebar = React.useCallback(() => {
     return isMobile ? setOpenMobile((open) => !open) : setOpen((open) => !open);
+    // fila-ts: setOpenMobile dropped from the deps (a state setter is stable; Biome).
   }, [isMobile, setOpen]);
 
   // Adds a keyboard shortcut to toggle the sidebar.
   React.useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
+      // fila-ts: ignored while typing (Ctrl+B moves the caret on macOS, ⌘B is bold in rich text) and
+      // when another handler already took the key (WP1.4 review N1).
+      if (event.defaultPrevented || isEditableTarget(event.target)) return;
       if (event.key === SIDEBAR_KEYBOARD_SHORTCUT && (event.metaKey || event.ctrlKey)) {
         event.preventDefault();
         toggleSidebar();
@@ -123,6 +139,8 @@ function Sidebar({
   side = 'left',
   variant = 'sidebar',
   collapsible = 'offcanvas',
+  mobileTitle = 'Sidebar',
+  mobileDescription = 'Displays the mobile sidebar.',
   className,
   children,
   dir,
@@ -131,6 +149,10 @@ function Sidebar({
   side?: 'left' | 'right';
   variant?: 'sidebar' | 'floating' | 'inset';
   collapsible?: 'offcanvas' | 'icon' | 'none';
+  /** fila-ts: accessible name of the mobile sheet (a dialog), for i18n (WP1.4 review N2). */
+  mobileTitle?: string;
+  /** fila-ts: accessible description of the mobile sheet. */
+  mobileDescription?: string;
 }) {
   const { isMobile, state, openMobile, setOpenMobile } = useSidebar();
 
@@ -166,8 +188,8 @@ function Sidebar({
           side={side}
         >
           <SheetHeader className="sr-only">
-            <SheetTitle>Sidebar</SheetTitle>
-            <SheetDescription>Displays the mobile sidebar.</SheetDescription>
+            <SheetTitle>{mobileTitle}</SheetTitle>
+            <SheetDescription>{mobileDescription}</SheetDescription>
           </SheetHeader>
           <div className="flex h-full w-full flex-col">{children}</div>
         </SheetContent>
@@ -222,7 +244,15 @@ function Sidebar({
   );
 }
 
-function SidebarTrigger({ className, onClick, ...props }: React.ComponentProps<typeof Button>) {
+function SidebarTrigger({
+  className,
+  onClick,
+  label = 'Toggle Sidebar',
+  ...props
+}: React.ComponentProps<typeof Button> & {
+  /** fila-ts: accessible name (sr-only text), for i18n (WP1.4 review N2). */
+  label?: string;
+}) {
   const { toggleSidebar } = useSidebar();
 
   return (
@@ -238,23 +268,30 @@ function SidebarTrigger({ className, onClick, ...props }: React.ComponentProps<t
       }}
       {...props}
     >
-      <PanelLeftIcon className="cn-rtl-flip" />
-      <span className="sr-only">Toggle Sidebar</span>
+      <PanelLeftIcon className="rtl:rotate-180" />
+      <span className="sr-only">{label}</span>
     </Button>
   );
 }
 
-function SidebarRail({ className, ...props }: React.ComponentProps<'button'>) {
+function SidebarRail({
+  className,
+  label = 'Toggle Sidebar',
+  ...props
+}: React.ComponentProps<'button'> & {
+  /** fila-ts: aria-label and title, for i18n (WP1.4 review N2). */
+  label?: string;
+}) {
   const { toggleSidebar } = useSidebar();
 
   return (
     <button
       data-sidebar="rail"
       data-slot="sidebar-rail"
-      aria-label="Toggle Sidebar"
+      aria-label={label}
       tabIndex={-1}
       onClick={toggleSidebar}
-      title="Toggle Sidebar"
+      title={label}
       className={cn(
         'absolute inset-y-0 z-20 hidden w-4 transition-all ease-linear group-data-[side=left]:-right-4 group-data-[side=right]:left-0 after:absolute after:inset-y-0 after:start-1/2 after:w-[2px] hover:after:bg-sidebar-border sm:flex ltr:-translate-x-1/2 rtl:-translate-x-1/2',
         'in-data-[side=left]:cursor-w-resize in-data-[side=right]:cursor-e-resize',
@@ -546,10 +583,14 @@ function SidebarMenuSkeleton({
 }: React.ComponentProps<'div'> & {
   showIcon?: boolean;
 }) {
-  // Random width between 50 to 90%.
-  const [width] = React.useState(() => {
-    return `${Math.floor(Math.random() * 40) + 50}%`;
-  });
+  // fila-ts: a width between 50 and 90% derived from useId, not Math.random(), so the server and
+  // the client render the same width (upstream breaks hydration; WP1.4 review N10).
+  const id = React.useId();
+  const width = React.useMemo(() => {
+    let hash = 0;
+    for (const char of id) hash = (hash * 31 + char.charCodeAt(0)) | 0;
+    return `${(Math.abs(hash) % 40) + 50}%`;
+  }, [id]);
 
   return (
     <div

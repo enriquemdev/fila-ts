@@ -1,4 +1,6 @@
 import { cn } from 'cn';
+// fila-ts: lucide icons in place of the registry's IconPlaceholder (what `shadcn add` emits for
+// iconLibrary lucide).
 import { Loader2Icon } from 'lucide-react';
 
 function Spinner({ className, ...props }: React.ComponentProps<'svg'>) {

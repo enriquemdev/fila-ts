@@ -2,6 +2,8 @@
 
 import { Menu as MenuPrimitive } from '@base-ui/react/menu';
 import { cn } from 'cn';
+// fila-ts: lucide icons in place of the registry's IconPlaceholder, and `rtl:rotate-180` in place of
+// its `cn-rtl-flip` marker (what `shadcn add` emits for iconLibrary lucide with RTL support).
 import { CheckIcon, ChevronRightIcon } from 'lucide-react';
 import type * as React from 'react';
 
@@ -118,7 +120,7 @@ function DropdownMenuSubTrigger({
       {...props}
     >
       {children}
-      <ChevronRightIcon className="cn-rtl-flip ml-auto" />
+      <ChevronRightIcon className="rtl:rotate-180 ml-auto" />
     </MenuPrimitive.SubmenuTrigger>
   );
 }

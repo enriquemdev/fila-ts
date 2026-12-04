@@ -37,7 +37,10 @@
     "build": "tsdown",
     "typecheck": "tsc --noEmit",
     "lint": "biome check .",
-    "test": "vitest run"
+    "test": "vitest run",
+    "registry:diff": "node scripts/registry.mjs diff",
+    "registry:local": "node scripts/registry.mjs local",
+    "registry:update": "node scripts/registry.mjs update"
   },
   "dependencies": {
     "class-variance-authority": "0.7.1",

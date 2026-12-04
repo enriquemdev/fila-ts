@@ -2,7 +2,9 @@
 
 import * as React from 'react';
 
-// Context, constants and hook live apart from sidebar.tsx so that module only exports components (Fast Refresh).
+// fila-ts: context, constants and hook live apart from sidebar.tsx so that module only exports components (Fast Refresh).
+// fila-ts: `fila_sidebar_state` (upstream `sidebar_state`), so it doesn't clash with a host's own
+// shadcn sidebar.
 export const SIDEBAR_COOKIE_NAME = 'fila_sidebar_state';
 export const SIDEBAR_COOKIE_MAX_AGE = 60 * 60 * 24 * 7;
 export const SIDEBAR_WIDTH = '16rem';

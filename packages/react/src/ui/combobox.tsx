@@ -1,7 +1,10 @@
 'use client';
 
+// fila-ts: subpath import (upstream imports the `@base-ui/react` barrel), like the other primitives.
 import { Combobox as ComboboxPrimitive } from '@base-ui/react/combobox';
 import { cn } from 'cn';
+// fila-ts: lucide icons in place of the registry's IconPlaceholder (what `shadcn add` emits for
+// iconLibrary lucide).
 import { CheckIcon, ChevronDownIcon, XIcon } from 'lucide-react';
 import type * as React from 'react';
 
@@ -31,6 +34,7 @@ function ComboboxClear({ className, ...props }: ComboboxPrimitive.Clear.Props) {
   return (
     <ComboboxPrimitive.Clear
       data-slot="combobox-clear"
+      // fila-ts: accessible name (upstream's icon-only button has none); override via `aria-label`.
       aria-label="Clear"
       render={<InputGroupButton variant="ghost" size="icon-xs" />}
       className={cn(className)}
@@ -47,10 +51,16 @@ function ComboboxInput({
   disabled = false,
   showTrigger = true,
   showClear = false,
+  triggerLabel = 'Show options',
+  clearLabel = 'Clear',
   ...props
 }: ComboboxPrimitive.Input.Props & {
   showTrigger?: boolean;
   showClear?: boolean;
+  /** fila-ts: accessible name of the trigger button (i18n). */
+  triggerLabel?: string;
+  /** fila-ts: accessible name of the clear button (i18n). */
+  clearLabel?: string;
 }) {
   return (
     <InputGroup className={cn('w-auto', className)}>
@@ -60,14 +70,15 @@ function ComboboxInput({
           <InputGroupButton
             size="icon-xs"
             variant="ghost"
-            aria-label="Show options"
+            // fila-ts: accessible name (upstream's icon-only trigger has none; WP1.4 review N2).
+            aria-label={triggerLabel}
             render={<ComboboxTrigger />}
             data-slot="input-group-button"
             className="group-has-data-[slot=combobox-clear]/input-group:hidden data-pressed:bg-transparent"
             disabled={disabled}
           />
         )}
-        {showClear && <ComboboxClear disabled={disabled} />}
+        {showClear && <ComboboxClear disabled={disabled} aria-label={clearLabel} />}
       </InputGroupAddon>
       {children}
     </InputGroup>

@@ -37,6 +37,8 @@ function CardTitle({ className, ...props }: React.ComponentProps<'div'>) {
     <div
       data-slot="card-title"
       className={cn(
+        // fila-ts: `font-heading`, the CLI's output for the registry's `cn-font-heading` marker, so the
+        // host's --font-heading reaches the title (WP1.4 review I2).
         'font-heading text-base leading-snug font-medium group-data-[size=sm]/card:text-sm',
         className,
       )}
