@@ -200,6 +200,9 @@ importers:
       '@fila-ts/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@fila-ts/example-resources':
+        specifier: workspace:*
+        version: link:../example-resources
       '@fila-ts/nest':
         specifier: workspace:*
         version: link:../../packages/nest
@@ -274,11 +277,42 @@ importers:
         specifier: 5.1.2
         version: 5.1.2(@types/node@24.19.4)(vite@8.4.1(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15))
 
+  apps/example-resources:
+    dependencies:
+      '@fila-ts/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@types/node':
+        specifier: 24.19.4
+        version: 24.19.4
+      tsdown:
+        specifier: 0.23.8
+        version: 0.23.8(tsx@4.23.15)(typescript@6.0.3)
+      typescript:
+        specifier: ~6.0.3
+        version: 6.0.3
+      vite:
+        specifier: 8.4.1
+        version: 8.4.1(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@types/node@24.19.4)(vite@8.4.1(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15))
+
   apps/example-web:
     dependencies:
       '@base-ui/react':
         specifier: 1.9.0
         version: 1.9.0(@date-fns/tz@1.5.0)(@types/react@19.3.3)(date-fns@4.4.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@fila-ts/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@fila-ts/example-resources':
+        specifier: workspace:*
+        version: link:../example-resources
       '@fila-ts/react':
         specifier: workspace:*
         version: link:../../packages/react

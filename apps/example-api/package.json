@@ -20,6 +20,7 @@
   },
   "dependencies": {
     "@fila-ts/core": "workspace:*",
+    "@fila-ts/example-resources": "workspace:*",
     "@fila-ts/nest": "workspace:*",
     "@nestjs/common": "12.6.3",
     "@nestjs/core": "12.6.3",
