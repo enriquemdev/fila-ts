@@ -173,6 +173,27 @@ Decisiones y ajustes del CRUD de customers a mano. Verificado con `pnpm turbo bu
   - el estado de la tabla va en la URL con `syncWithLocation` de Refine (`currentPage`, `pageSize`, `sorters[]`, `filters[]`), no con el formato de la API.
 - `apps/example-web` tiene ahora `test` (vitest, data provider) y `test:e2e` (Playwright).
 
+#### Desviación WP1.4 (2026-12-04)
+Primitivos, shell y tema en `@fila-ts/react`; demo en `/ui-kit`. Verificado con `pnpm turbo build typecheck lint test --force`, `pnpm e2e` (ver la nota de BD), 52 tests del paquete y Playwright headless sobre `/ui-kit` en `next dev` (light/dark × escritorio/móvil, sin errores ni avisos de consola ni de hidratación).
+- **Origen de los primitivos**: los JSON ya resueltos del registry `https://ui.shadcn.com/r/styles/base-nova/<item>.json` (shadcn 4.24), no el CLI. Los `IconPlaceholder` se sustituyen por lucide. Son código propio del paquete, así que Biome los lintea; se corrigieron los avisos, y las excepciones intencionadas llevan `biome-ignore` con su motivo.
+- **Cambios respecto a `shadcn add`**:
+  - `cva` en `*-variants.ts`;
+  - contexto, constantes y `useSidebar` en `sidebar-context.ts`, y `useComboboxAnchor` en `combobox-anchor.ts`;
+  - los slots del calendar están elevados al módulo (antes se remontaban en cada render) y el day button lee el `locale` de `useDayPicker()`;
+  - el `Sidebar` de escritorio es un `<aside>` (landmark) y `SidebarInset` acepta `render`;
+  - la cookie es `fila_sidebar_state` (no choca con un sidebar de shadcn del host);
+  - `BreadcrumbPage` sin `role="link"`;
+  - los botones trigger/clear del combobox tienen nombre accesible;
+  - extras: `collapsible`, `card`, `button-group`, `DatePicker` y `DateRangePicker`.
+- **Dependencias**: `@base-ui/react` pasa a peer `^1.9.0` (I9). `lucide-react` (`^1.86.0`) y `react-day-picker` (`^10.0.2`) son **dependencias normales** y no peers: no tienen contexto global, y las clases del calendar dependen del markup de la major 10 de rdp, así que el rango lo controla el paquete. Se usan rangos `^` para que el host deduplique.
+- **Shell sin Refine**: `AdminShell` recibe por props `navigation`, `currentPath`, `breadcrumbs`, `user` y `linkComponent` (por defecto `<a>`; Next `Link` es compatible). El item activo es el `href` más largo que sea prefijo del path, así `/admin` no queda activo en `/admin/orders`. En modo icono los grupos plegables quedan abiertos, porque su etiqueta está oculta. El header queda fuera del `<main>` y hay skip link.
+- **Tests DOM**: jsdom por archivo (docblock `// @vitest-environment jsdom`) en vez de global, para no cambiar el entorno de los tests node de WP1.3. `vitest.config.ts` añade `resolve.conditions` (entorno cliente) y `test/setup.ts`, que es un no-op en node y en jsdom añade polyfills de `matchMedia`, `ResizeObserver`… Con user-event se usa `pointerEventsCheck: 0`, porque Base UI pone `pointer-events: none` durante la apertura.
+- **a11y**: axe sin violaciones en los tests (shell y formulario). En navegador quedan:
+  - contraste en light por la paleta *neutral* por defecto de shadcn (muted-on-muted 4.34:1, tintes destructive 4.0:1), que es decisión del host y está documentada en el README;
+  - `label-content-name-mismatch` en los días del calendar (aria-label de react-day-picker) y en el avatar del user menu (iniciales visibles frente al nombre en el aria-label).
+- **e2e y BD de la lane**: `pnpm e2e` con `TEST_DATABASE_URL=…/fila_test_wp14` **no arranca tal cual**, porque los guards de `apps/example-api/test/{health,customers}.e2e-spec.ts` y `playwright-seed.ts` exigen exactamente `/fila_test`. Se verificó ampliando el regex **temporalmente y en local** a `fila_test(_wp14)?` (32/32 de API y 11/11 de Playwright), y se revirtió sin commitear. Propuesta para el orquestador: aceptar `fila_test(_\w+)?` en esos guards.
+- **No añadido**: un spec de Playwright para `/ui-kit` en `apps/example-web/e2e`, porque esa ruta queda fuera de la lane. La comprobación fue un script ad hoc. Propuesta: añadir `e2e/ui-kit.spec.ts` con consola limpia, cambio de tema, sheet móvil y tokens.
+
 ### WP0.1 · Scaffold del monorepo (subtarea Opus en worktree, tras S1–S3; la revisa el orquestador)
 - Raíz: pnpm workspace, Turborepo, `tsconfig.base.json` (TS 6, strict), Biome, vitest workspace, `packageManager`/`engines`, scripts `dev/build/typecheck/lint/test/e2e`.
 - `packages/core`, `packages/nest`, `packages/react` vacíos pero compilando, con exports y build según los spikes.
