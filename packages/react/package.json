@@ -45,6 +45,7 @@
     "cn": "0.5.2"
   },
   "peerDependencies": {
+    "@fila-ts/core": "workspace:^",
     "@refinedev/core": "^5.0.12",
     "@refinedev/nextjs-router": "^7.0.5",
     "@refinedev/react-hook-form": "^5.0.4",
@@ -60,6 +61,7 @@
     "zod": "^4.0.0"
   },
   "devDependencies": {
+    "@fila-ts/core": "workspace:*",
     "@refinedev/core": "5.0.12",
     "@refinedev/nextjs-router": "7.0.5",
     "@refinedev/react-hook-form": "5.0.4",
