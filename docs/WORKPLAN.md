@@ -189,7 +189,35 @@ Decisiones y ajustes del CRUD de customers a mano. Verificado con `pnpm turbo bu
 
 ## 6. Fase 1 — MVP "middle ground"
 
-### WP1.0 · Contratos de `@fila-ts/core` (Opus, xhigh, sobre `main`)
+### Condiciones del gate F0 (2026-12-04) — obligatorias en Fase 1
+Gate F0 **pasado con condiciones**; detalle en [`docs/reviews/F0-gate.md`](reviews/F0-gate.md). N5, N6 y N8 ya se corrigieron en `main`. El resto se resuelve en los contratos y paquetes genéricos, no parcheando el CRUD de WP0.2, que WP1.7 elimina:
+- **WP1.0** debe cumplir las recomendaciones 1–10 de la revisión (§5):
+  - semántica literal de `contains`/`startswith`/`endswith` (escape de `%`, `_` y `\`);
+  - `ne`/`nin` con NULL decidido y documentado;
+  - schemas de valor sin `\u0000` y con fechas en rango seguro para Postgres;
+  - límites exportados como constantes;
+  - error `{ statusCode, message, errors?, code? }` con `_form` reservado;
+  - codec de id por resource, sin `z.coerce`;
+  - `nullable` por campo en la whitelist;
+  - pseudo-campo de búsqueda reservado;
+  - `getUser` obligatorio, que falla cerrado (401);
+  - `scope` aplicado a todas las operaciones;
+  - `zod` como **peer** del core.
+- **WP1.1**: la tabla de ataques de la recomendación 6 (incluye I1–I4 y N2).
+- **WP1.2**: el filtro de errores normaliza *todas* las `HttpException` bajo el prefijo admin (N3); los mensajes de P2003 son genéricos.
+- **WP1.3**:
+  - sin reintentos en 4xx;
+  - `credentials` y cabeceras configurables;
+  - `getMany` (por `in` sobre el id) y `custom`;
+  - modos de paginación según el contrato (N7);
+  - `_form` y errores sin campo visibles (I7);
+  - investigar el doble GET en dev (U1).
+- **WP1.4**: `@base-ui/react` pasa a **peer** de `@fila-ts/react` (I9).
+- **WP1.5**: estado de error en la tabla (no "sin resultados", I6); la selección se resetea al cambiar la query (I5).
+- **WP1.6**: estado "no encontrado" en edit (N1); `_form` visible (I7).
+- **Antes de publicar** (Fase 3): un `prepublishOnly` que exija pnpm (U2).
+
+### WP1.0 · Contratos de `@fila-ts/core` (subtarea Opus xhigh en worktree; la revisa una subtarea Opus nueva antes de abrir las lanes)
 La pieza más importante: todo lo demás depende de ella.
 - **Protocolo de query**:
   - tipos `Filter` (subset de `CrudFilters` de Refine: `eq ne lt gt lte gte in nin contains ncontains startswith endswith between null nnull`, más `and`/`or`), `Sort`, `Pagination` y `ListQuery`;

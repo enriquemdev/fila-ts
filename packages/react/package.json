@@ -30,6 +30,7 @@
   "files": [
     "dist",
     "src",
+    "!src/**/*.test.*",
     "styles.css"
   ],
   "scripts": {

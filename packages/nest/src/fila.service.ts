@@ -1,6 +1,6 @@
 import { FILA_VERSION } from '@fila-ts/core';
 import { Inject, Injectable } from '@nestjs/common';
-import { FILA_MODULE_OPTIONS, type FilaModuleOptions } from './fila.module-definition.js';
+import { FILA_MODULE_OPTIONS, type FilaModuleOptions } from './fila.module-definition.ts';
 
 @Injectable()
 export class FilaService {
