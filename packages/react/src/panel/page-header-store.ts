@@ -79,9 +79,15 @@ function mergeHeaders(headers: readonly FilaPageHeader[]): FilaPageHeader {
   return merged;
 }
 
+interface PageEntry {
+  route: FilaRoute | undefined;
+  count: number;
+}
+
 export function createPageHeaderStore(): FilaPageHeaderStore {
-  // Insertion order = registration order; the last page is the visible one.
-  const pages = new Map<string, FilaRoute | undefined>();
+  // Insertion order = registration order; the last page is the visible one. Ref-counted so
+  // multiple unscoped publishers on a custom route share one page entry and merge cleanly.
+  const pages = new Map<string, PageEntry>();
   const publications = new Map<string, Publication>();
   const listeners = new Set<() => void>();
   let snapshot: FilaPageHeaderState | null = null;
@@ -92,7 +98,7 @@ export function createPageHeaderStore(): FilaPageHeaderStore {
     const headers = [...publications.values()]
       .filter((publication) => publication.page === page)
       .map((publication) => publication.header);
-    return { route: pages.get(page), header: mergeHeaders(headers) };
+    return { route: pages.get(page)?.route, header: mergeHeaders(headers) };
   }
 
   function update(): void {
@@ -110,12 +116,23 @@ export function createPageHeaderStore(): FilaPageHeaderStore {
 
   return {
     mountPage(page, route) {
-      pages.delete(page); // re-registering moves the page to the end (it is the visible one)
-      pages.set(page, route);
+      const existing = pages.get(page);
+      if (existing) {
+        existing.count += 1;
+        existing.route = route;
+      } else {
+        pages.set(page, { route, count: 1 });
+      }
       update();
     },
     unmountPage(page) {
-      if (pages.delete(page)) update();
+      const existing = pages.get(page);
+      if (!existing) return;
+      existing.count -= 1;
+      if (existing.count <= 0) {
+        pages.delete(page);
+        update();
+      }
     },
     publish(key, page, header) {
       const previous = publications.get(key);

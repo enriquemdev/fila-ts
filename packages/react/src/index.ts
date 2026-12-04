@@ -73,6 +73,7 @@ export { sonnerNotificationProvider } from './panel/notification-provider.ts';
 // Panel layout (WP1.3b): AdminShell as FilaPanel's default layout, page header, sidebar cookie.
 export { useFilaPageHeader, useFilaPageHeaderState } from './panel/page-header.ts';
 export type { FilaPageHeader, FilaPageHeaderState } from './panel/page-header-store.ts';
+export { FilaPageScope, type FilaPageScopeProps } from './panel/page-scope.tsx';
 export { PanelLayout } from './panel/panel-layout.tsx';
 export { PanelLink, type PanelLinkProps } from './panel/panel-link.tsx';
 export {

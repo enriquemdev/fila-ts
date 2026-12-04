@@ -13,9 +13,12 @@ export const FilaPageHeaderStoreContext = createContext<FilaPageHeaderStore | nu
 /** The page (a `FilaView`) a component renders in: publications are attached to it. */
 export const FilaPageScopeContext = createContext<string | null>(null);
 
+/** Shared page key for `useFilaPageHeader` calls outside any `<FilaPageScope>`. */
+const UNSCOPED_PAGE = '$unscoped';
+
 /**
  * Sets the shell header of the page this component renders in: the record title (used by the
- * default breadcrumbs), the breadcrumbs themselves, and top-bar actions.
+ * default breadcrumbs) and custom breadcrumbs.
  *
  * ```tsx
  * function OrderEdit({ resource, id }: FilaRecordViewProps) {
@@ -26,25 +29,25 @@ export const FilaPageScopeContext = createContext<string | null>(null);
  * ```
  *
  * Call it on every render with the current values (it publishes after each commit, and nothing
- * changes when the values are equal; breadcrumbs are compared by label and href). Memoize
- * `actions` (`useMemo`) if the view re-renders often. A page hidden by Next (Activity) withdraws
- * its header and publishes again when shown, so it never overwrites the visible page. Several
- * components of one page may call it: their fields merge, the last one wins per field. Outside a
- * `FilaPage` (a custom page under the panel layout) the component acts as its own page. A no-op
- * outside `FilaPanel`.
+ * changes when the values are equal; breadcrumbs are compared by label and href). A page hidden by
+ * Next (Activity) withdraws its header and publishes again when shown, so it never overwrites the
+ * visible page. Several components of one page may call it: their fields merge, the last one wins
+ * per field. Outside a `<FilaPage>` (a custom page under the panel layout), unscoped calls share a
+ * fallback page so they merge too; wrap a custom page in `<FilaPageScope>` for explicit isolation.
+ * A no-op outside `FilaPanel`.
  */
 export function useFilaPageHeader(header: FilaPageHeader): void {
   const store = useContext(FilaPageHeaderStoreContext);
   const scope = useContext(FilaPageScopeContext);
   const key = useId();
-  const page = scope ?? key;
+  const page = scope ?? UNSCOPED_PAGE;
 
   useLayoutEffect(() => {
     if (!store) return;
-    if (scope === null) store.mountPage(key, undefined);
+    if (scope === null) store.mountPage(UNSCOPED_PAGE, undefined);
     return () => {
       store.withdraw(key);
-      if (scope === null) store.unmountPage(key);
+      if (scope === null) store.unmountPage(UNSCOPED_PAGE);
     };
   }, [store, scope, key]);
 

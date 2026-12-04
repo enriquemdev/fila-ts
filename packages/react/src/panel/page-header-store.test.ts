@@ -66,6 +66,26 @@ describe('page header store', () => {
     store.publish('v', 'a', { recordTitle: 'Ada L.' });
     expect(listener).toHaveBeenCalledTimes(3);
   });
+  it('ref-counts shared page mounts until the last holder unmounts', () => {
+    const store = createPageHeaderStore();
+    store.mountPage('$unscoped', undefined);
+    store.publish('h1', '$unscoped', { breadcrumbs: [{ label: 'Reports' }] });
+    store.mountPage('$unscoped', undefined);
+    store.publish('h2', '$unscoped', { recordTitle: 'Q4' });
+    expect(store.getSnapshot()).toEqual({
+      route: undefined,
+      header: { breadcrumbs: [{ label: 'Reports' }], recordTitle: 'Q4' },
+    });
+    store.withdraw('h2');
+    store.unmountPage('$unscoped');
+    expect(store.getSnapshot()).toEqual({
+      route: undefined,
+      header: { breadcrumbs: [{ label: 'Reports' }] },
+    });
+    store.withdraw('h1');
+    store.unmountPage('$unscoped');
+    expect(store.getSnapshot()).toBeNull();
+  });
 });
 
 describe('default breadcrumbs', () => {

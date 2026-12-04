@@ -29,9 +29,11 @@ function Header() {
   const state = useFilaPageHeaderState();
   if (!state) return <output>none</output>;
   const route = state.route ? `${state.route.page}` : 'custom';
+  const crumbs = state.header.breadcrumbs?.map((b) => String(b.label)).join('/') ?? '';
   return (
     <output>
       {route}:{state.header.recordTitle ?? '-'}
+      {crumbs ? `[${crumbs}]` : ''}
       {state.header.actions}
     </output>
   );
@@ -90,6 +92,16 @@ function Lonely() {
   return <Header />;
 }
 
+function ReportsToolbar({ show = true }: { show?: boolean }) {
+  useFilaPageHeader(show ? { recordTitle: 'Q4' } : {});
+  return null;
+}
+
+function ReportsPage({ showToolbar = true }: { showToolbar?: boolean }) {
+  useFilaPageHeader({ breadcrumbs: [{ label: 'Reports' }] });
+  return showToolbar ? <ReportsToolbar /> : null;
+}
+
 describe('useFilaPageHeader', () => {
   it('shows the visible page only; a hidden page never overwrites it', () => {
     const store = createPageHeaderStore();
@@ -144,5 +156,78 @@ describe('useFilaPageHeader', () => {
       view.rerender(<Panel store={store} a="visible" b="hidden" titleA="Lovelace" />);
     });
     expect(header()).toBe('show:LovelaceEdit Ada');
+  });
+
+  it('merges multiple unscoped useFilaPageHeader calls on a custom page and withdraws under Activity', () => {
+    const store = createPageHeaderStore();
+    const view = render(
+      <FilaPageHeaderStoreContext.Provider value={store}>
+        <Header />
+        <Activity mode="visible">
+          <ReportsPage />
+        </Activity>
+      </FilaPageHeaderStoreContext.Provider>,
+    );
+    expect(header()).toBe('custom:Q4[Reports]');
+
+    // Unmounting one unscoped caller keeps the other's fields.
+    view.rerender(
+      <FilaPageHeaderStoreContext.Provider value={store}>
+        <Header />
+        <Activity mode="visible">
+          <ReportsPage showToolbar={false} />
+        </Activity>
+      </FilaPageHeaderStoreContext.Provider>,
+    );
+    expect(header()).toBe('custom:-[Reports]');
+
+    // Hiding via Activity tears down all unscoped holders; another page can take over cleanly.
+    view.rerender(
+      <FilaPageHeaderStoreContext.Provider value={store}>
+        <Header />
+        <Activity mode="hidden">
+          <ReportsPage />
+        </Activity>
+        <Activity mode="visible">
+          <FilaPageScope>
+            <Custom />
+          </FilaPageScope>
+        </Activity>
+      </FilaPageHeaderStoreContext.Provider>,
+    );
+    expect(header()).toBe('custom:Settings');
+
+    // Returning to the unscoped page restores both merged fields.
+    view.rerender(
+      <FilaPageHeaderStoreContext.Provider value={store}>
+        <Header />
+        <Activity mode="visible">
+          <ReportsPage />
+        </Activity>
+        <Activity mode="hidden">
+          <FilaPageScope>
+            <Custom />
+          </FilaPageScope>
+        </Activity>
+      </FilaPageHeaderStoreContext.Provider>,
+    );
+    expect(header()).toBe('custom:Q4[Reports]');
+  });
+
+  it('exports FilaPageScope with optional route for custom page isolation', async () => {
+    const { FilaPageScope: PublicScope } = await import('../index.ts');
+    expect(PublicScope).toBe(FilaPageScope);
+    const store = createPageHeaderStore();
+    const view = render(
+      <FilaPageHeaderStoreContext.Provider value={store}>
+        <Header />
+        <PublicScope>
+          <Custom />
+        </PublicScope>
+      </FilaPageHeaderStoreContext.Provider>,
+    );
+    expect(header()).toBe('custom:Settings');
+    view.unmount();
+    expect(store.getSnapshot()).toBeNull();
   });
 });
