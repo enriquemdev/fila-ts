@@ -22,14 +22,18 @@ export function columnLabel(column: { field: string; label?: string }): string {
   return column.label ?? fieldLabel(column.field);
 }
 
-/** What an error state shows: a title and a safe message. */
+/**
+ * What an error state shows: a title and a safe message. `recordLabel` is given for one-record
+ * views, where a 404 means "this record does not exist".
+ */
 export function describeError(
   error: unknown,
-  recordLabel: string,
+  recordLabel?: string,
 ): { title: string; message: string } {
-  if (!isFilaHttpError(error))
+  if (!isFilaHttpError(error)) {
     return { title: 'Something went wrong', message: 'Unexpected error' };
-  if (error.statusCode === 404) {
+  }
+  if (recordLabel && error.statusCode === 404) {
     return { title: `${recordLabel} not found`, message: error.message };
   }
   const status = error.statusCode ? ` (${error.statusCode})` : '';

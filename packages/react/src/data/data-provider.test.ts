@@ -585,15 +585,19 @@ describe('headers, credentials and cancellation', () => {
     expect(fake.calls[0]?.credentials).toBeUndefined();
   });
 
-  it("passes React Query's abort signal to fetch", async () => {
+  it("passes React Query's abort signal to fetch (Refine 5: meta.signal; typed: meta.queryContext)", async () => {
     const fake = mockFetch(json({ id: 1 }));
-    const controller = new AbortController();
-    await provider(fake).getOne({
+    const dp = provider(fake);
+    const a = new AbortController();
+    const b = new AbortController();
+    await dp.getOne({ resource: 'customers', id: 1, meta: { signal: a.signal } });
+    await dp.getOne({
       resource: 'customers',
       id: 1,
-      meta: { queryContext: { signal: controller.signal } as never },
+      meta: { queryContext: { signal: b.signal } as never },
     });
-    expect(fake.calls[0]?.signal).toBe(controller.signal);
+    await dp.getOne({ resource: 'customers', id: 1, meta: { signal: 'nope' } });
+    expect(fake.calls.map((call) => call.signal)).toEqual([a.signal, b.signal, undefined]);
   });
 });
 
@@ -620,8 +624,7 @@ describe('retries (F0 gate I6)', () => {
     await client
       .fetchQuery({
         queryKey: ['customers', 1],
-        queryFn: ({ signal }) =>
-          dp.getOne({ resource: 'customers', id: 1, meta: { queryContext: { signal } as never } }),
+        queryFn: ({ signal }) => dp.getOne({ resource: 'customers', id: 1, meta: { signal } }),
       })
       .catch(() => {});
     return fake.calls.length;

@@ -117,7 +117,7 @@ export function createFilaDataProvider(options: FilaDataProviderOptions): FilaDa
         });
       }
     }
-    const signal = init.meta?.queryContext?.signal;
+    const signal = abortSignalOf(init.meta);
 
     let response: Response;
     try {
@@ -335,6 +335,19 @@ export function createFilaDataProvider(options: FilaDataProviderOptions): FilaDa
       return { data: body as TData };
     },
   };
+}
+
+/**
+ * React Query's abort signal. Refine 5 spreads the query context into `meta` (`meta.signal`); the
+ * `MetaQuery` type still declares `meta.queryContext.signal`, so both are read. Passing it to
+ * `fetch` matters: Refine reads the signal for us, so React Query treats the request as cancellable
+ * and, when a query loses its observers (StrictMode's double mount in dev, navigating away), drops
+ * it and fetches again. Without the signal the dropped request stayed in flight: the double GET of
+ * F0 gate U1.
+ */
+function abortSignalOf(meta: MetaQuery | undefined): AbortSignal | undefined {
+  const candidates: unknown[] = [meta?.signal, meta?.queryContext?.signal];
+  return candidates.find((value): value is AbortSignal => value instanceof AbortSignal);
 }
 
 function metaHeaders(meta: MetaQuery | undefined): HeadersInit | undefined {

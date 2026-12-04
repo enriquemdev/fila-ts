@@ -46,7 +46,7 @@ function Loading() {
   );
 }
 
-function ErrorState({ error, recordLabel }: { error: unknown; recordLabel: string }) {
+function ErrorState({ error, recordLabel }: { error: unknown; recordLabel?: string }) {
   const { title, message } = describeError(error, recordLabel);
   return (
     <div role="alert" className="rounded-md border border-destructive/40 bg-destructive/5 p-4">
@@ -107,7 +107,7 @@ export function PlaceholderList({ resource }: FilaResourceViewProps) {
         Placeholder list: register a list view (ResourceTable, WP1.5) for the full table.
       </Notice>
       {query.isError ? (
-        <ErrorState error={query.error} recordLabel={resource.label} />
+        <ErrorState error={query.error} />
       ) : query.isLoading ? (
         <Loading />
       ) : (

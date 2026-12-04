@@ -13,7 +13,7 @@ import routerProvider from '@refinedev/nextjs-router/app';
 import type { QueryClient } from '@tanstack/react-query';
 import { type ComponentType, type ReactNode, Suspense, useMemo, useState } from 'react';
 import { createFilaDataProvider, type FilaDataProviderOptions } from '../data/data-provider.ts';
-import { filaQueryClientConfig } from '../data/query-client.ts';
+import { createFilaQueryClient } from '../data/query-client.ts';
 import { createFilaUrls, normalizeBasePath } from '../routing/routes.ts';
 import { FilaPanelContext, type FilaPanelContextValue } from './context.ts';
 import { defaultViews } from './default-views.ts';
@@ -23,8 +23,9 @@ import { toRefineResources } from './refine-resources.ts';
 import type { FilaResourceViewMap, FilaViews } from './views.ts';
 
 /**
- * Refine's own `QueryClient` type. Refine's declarations may resolve react-query's CJS types while
- * the package resolves the ESM ones; both are the same runtime class.
+ * Refine's `clientConfig` type. Refine's declarations may resolve react-query's CJS types while this
+ * package resolves the ESM ones (TS sees two `QueryClient` classes); bundlers load one class, and
+ * Refine uses the instance as is (`instanceof QueryClient`).
  */
 type RefineClientConfig = NonNullable<NonNullable<IRefineOptions['reactQuery']>['clientConfig']>;
 
@@ -52,8 +53,8 @@ interface FilaPanelBaseProps {
   /** Default: sonner (`toast()`); the host mounts the single `<Toaster>`. */
   notificationProvider?: NotificationProvider;
   /**
-   * A client shared with the host (`createFilaQueryClient()` keeps the panel's retry policy).
-   * Default: Refine creates one from `filaQueryClientConfig()` (no retries on 4xx).
+   * A client shared with the host; create it once (`useState`) with `createFilaQueryClient()` to
+   * keep the panel's retry policy. Default: one `createFilaQueryClient()` per panel (no 4xx retries).
    */
   queryClient?: QueryClient;
   /** Refine options, merged over the panel defaults (`syncWithLocation`, pessimistic mutations…). */
@@ -106,10 +107,12 @@ export function FilaPanel(props: FilaPanelProps) {
     fallback = null,
   } = props;
 
-  // A config object, not an instance: Refine creates the client once (`instanceof QueryClient` can
-  // fail across the ESM/CJS builds of react-query that Refine and the host may resolve).
-  const [queryClientConfig] = useState(() => filaQueryClientConfig());
-  const clientConfig = props.queryClient ?? queryClientConfig;
+  // One instance per panel, created once (state survives re-renders; a config object would make
+  // <Refine> build the client itself, without our control over its lifetime).
+  const [ownQueryClient] = useState(() =>
+    props.queryClient ? undefined : createFilaQueryClient(),
+  );
+  const queryClient = props.queryClient ?? ownQueryClient;
 
   const { apiUrl, dataProviderOptions } = props;
   const { fetch, headers, credentials, validateQueries } = dataProviderOptions ?? {};
@@ -149,9 +152,9 @@ export function FilaPanel(props: FilaPanelProps) {
     () => ({
       ...DEFAULT_OPTIONS,
       ...options,
-      reactQuery: { clientConfig: clientConfig as RefineClientConfig },
+      ...(queryClient ? { reactQuery: { clientConfig: queryClient as RefineClientConfig } } : {}),
     }),
-    [options, clientConfig],
+    [options, queryClient],
   );
 
   return (
