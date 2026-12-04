@@ -229,6 +229,49 @@ La pieza más importante: todo lo demás depende de ella.
 - **Aceptación**: tests de tipos (`expectTypeOf`) y de runtime; inferencia correcta del tipo de registro desde el zod schema; cero dependencias salvo zod.
 - Revisión (subtarea Opus nueva) antes de abrir las lanes.
 
+#### Decisiones y desviaciones WP1.0 (2026-12-04)
+Especificación normativa: [`docs/protocol.md`](protocol.md); API pública: [`packages/core/README.md`](../packages/core/README.md). Verificado con `pnpm turbo build typecheck lint test --force` y `pnpm e2e`.
+- **Paquetes**:
+  - `zod` es peer de `@fila-ts/core` (`^4.6.0`, dev fijado a 4.6.7); core no tiene otras dependencias.
+  - Nuevo paquete privado **`apps/example-resources`** (`@fila-ts/example-resources`) con `customers`, `products` y `orders`. Sigue las convenciones de `packages/*` (imports `.ts`, tsdown, condiciones `@fila-ts/source`/`development`), porque Next lo compila desde la fuente. Sus tests derivan cada whitelist con metadata leída de `apps/example-api/prisma/schema.prisma` mediante un lector mínimo **solo de test**, que WP1.1 sustituye por la salida del generador. Su `turbo.json` añade ese archivo a los `inputs` de `test`.
+  - Las dos apps dependen de él y lo importan en un test: example-api comprueba que el `customers` compartido valida igual que el schema de WP0.2; example-web, que las queries que envía hoy su data provider pasan `parseListQuery` con la whitelist derivada.
+  - Contratos de servidor **solo de tipos** en `packages/nest/src/contracts.ts`, sin exportar todavía. WP1.2 sustituye con ellos el `FilaModuleOptions` provisional. Están verificados contra el cliente Prisma 7.10 real, tanto el plano como el de `$extends` (asignabilidad a `PrismaClientLike`/`PrismaDelegateLike` y los `@ts-expect-error` de scope, hooks y `getUser`), con un archivo temporal que no se commitea.
+- **Resource v0**:
+  - `schema` es el record JSON que devuelve la API, y sus claves son el `select`: nada más sale de la BD.
+  - `input` es el payload de create y `update` se deriva con `deriveUpdateSchema(input)`: todas las claves opcionales y **sin defaults**. `.partial()` de zod conserva los `.default()` y un PATCH `{}` reseteaba campos. Si `input` tiene refinements a nivel de objeto, hay que declarar `update` explícitamente (zod no puede hacer `partial` de un objeto refinado).
+  - Columnas `text badge boolean date datetime number money`. La columna "relation" de PLAN es cualquier columna con `field: 'relation.campo'`.
+  - Filtros `select ternary dateRange text`. Fields `text email textarea number select toggle date belongsTo`.
+  - Las referencias a campos se comprueban en tipos (`NoInfer`, paths `relation.campo` como template literals) y, al definir, en runtime.
+- **Whitelist**:
+  - Declarar un filtro hace el campo filtrable con *todos* los operadores de su tipo: el tipo de filtro es UI, no seguridad.
+  - `id` siempre es filtrable (`getMany`).
+  - Los tipos los da zod (más `decimalString()` mediante un registry), y la metadata decide nulabilidad, tipo numérico y valores de enum.
+  - Un path a través de una relación opcional es nullable.
+  - Sin metadata la derivación vale para el cliente; el servidor siempre la pasa.
+- **Protocolo**:
+  - Operadores negativos (`ne`, `nin`, `ncontains`) incluyen `NULL`.
+  - `eq`/`ne` de strings también se escapan (Prisma compila el `equals` insensible como `ILIKE`); `in`/`nin` no.
+  - Los valores de filtro aceptan sus formas string canónicas, por el round-trip por la URL de Refine.
+  - Un id de ruta mal formado → 404.
+  - Pseudo-campo de búsqueda `$search` (sustituye a `q`), y la búsqueda parte en términos (AND de ORs), como Filament.
+  - Parámetros vacíos = ausentes; repetidos o desconocidos → 400.
+  - Sort duplicado → 400; el servidor añade siempre `id` como desempate.
+- **Paginación (N7)**: no hay modo "sin paginar". Los modos `off`/`client` de Refine piden `perPage=MAX_PER_PAGE` y fallan de forma visible si `total` es mayor.
+- **Options**: `GET /:resource/options/:relation?search=|ids=` (por relación, no por campo). `ids` resuelve etiquetas para el form de edición y para los filtros que vienen de la URL. Aplica el scope del destino.
+- **Servidor**:
+  - `getUser` es obligatorio y falla cerrado (401), sin modo público.
+  - `scope` es un `where` que se combina con AND en todas las operaciones. En create/update se comprueba también el registro escrito (403), y las FK se validan contra el scope del destino (422).
+  - `metadata` y `resources` son *extras* estáticos del módulo.
+- **Descartado**:
+  - DSL fluida ya (Fase 3).
+  - Derivar `update` con `.partial()` (resetea defaults).
+  - `z.coerce` para ids.
+  - `q` como pseudo-campo (puede chocar con un campo real).
+  - Un modo "todos los registros" (rompe los límites).
+  - Leer la metadata del cliente Prisma en runtime (S1: no es suficiente).
+  - Que `getUser` sea opcional.
+  - Parsear `schema.prisma` en producción: el lector es solo de test.
+
 ### Lanes en paralelo (worktrees desde `main` con WP1.0)
 
 | WP | Modelo | Rutas | Contenido | Aceptación |
@@ -241,9 +284,9 @@ En cadena:
 
 | WP | Modelo | Depende de | Contenido | Aceptación |
 |---|---|---|---|---|
-| **1.2 FilaModule** | Opus | 1.1 | `FilaModule.forRoot({ prisma, resources, getUser })`. Controlador genérico con los endpoints de PLAN §4 (sin actions ni search todavía), `ZodValidationPipe` propio, filtro de errores, hooks `beforeCreate/beforeUpdate/afterSave`, `scope`, endpoint `options/:field` para belongsTo. | e2e (supertest) contra `fila_test` para customers, products y orders, incluida la validación 422 y la whitelist 400. |
+| **1.2 FilaModule** | Opus | 1.1 | `FilaModule.forRoot({ prisma, resources, getUser })`. Controlador genérico con los endpoints de PLAN §4 (sin actions ni search todavía), `ZodValidationPipe` propio, filtro de errores, hooks `beforeCreate/beforeUpdate/afterSave`, `scope`, endpoint `options/:relation` para belongsTo (docs/protocol.md §10.4, §11). | e2e (supertest) contra `fila_test` para customers, products y orders, incluida la validación 422 y la whitelist 400. |
 | **1.5 ResourceTable** | Opus | 1.3, 1.4 | Tabla desde la definición: renderers de columnas, búsqueda con debounce, sort, paginación, filtros select/ternary/dateRange (UX de `refine-ui`/`tablecn`), estado en URL, row actions (edit/delete con confirmación), selección y bulk delete, empty y loading states. | Funciona con `products` en example-web; Playwright: buscar, ordenar, filtrar, paginar, bulk delete. |
-| **1.6 ResourceForm** | Opus | 1.3, 1.4 | Formulario desde la definición: zod resolver, fields listados, `belongsTo` con combobox buscable contra `options/:field`, errores del servidor mapeados al campo, aviso de cambios sin guardar, create/edit pages. | Create/edit de `orders` (con belongsTo customer) funciona; los errores del servidor aparecen en su campo. |
+| **1.6 ResourceForm** | Opus | 1.3, 1.4 | Formulario desde la definición: zod resolver, fields listados, `belongsTo` con combobox buscable contra `options/:relation` (etiquetas con `?ids=`), errores del servidor mapeados al campo, aviso de cambios sin guardar, create/edit pages. | Create/edit de `orders` (con belongsTo customer) funciona; los errores del servidor aparecen en su campo. |
 | **1.7 Integración** | Opus | todas | Definir `customers`, `products` y `orders` con el toolkit; borrar el CRUD manual de WP0.2; Playwright smoke de los tres; README de uso. Medir cuántas líneas cuesta un 4º resource (`users`). | `users` añadido en ≤ 60 líneas y sin archivos de ruta; build, test y e2e en verde. |
 
 **Gate F1**:
