@@ -1,0 +1,42 @@
+import { filaError } from '@fila-ts/core';
+import { type CanActivate, type ExecutionContext, Inject, Injectable } from '@nestjs/common';
+import type { FilaModuleOptions } from '../contracts.ts';
+import { FILA_MODULE_OPTIONS } from '../fila.module-definition.ts';
+import {
+  type FilaRequest,
+  filaHttpError,
+  header,
+  markFilaRequest,
+  setRequestUser,
+} from './request.ts';
+
+const METHODS_WITH_BODY = new Set(['POST', 'PUT', 'PATCH']);
+const JSON_TYPE = /^application\/json\s*(?:;|$)/i;
+
+/**
+ * Runs first on every generated endpoint (docs/protocol.md §1, §11.1):
+ * 1. `getUser`: no user → 401 `unauthorized` before any other work (it fails closed; whatever it
+ *    throws propagates);
+ * 2. a request with a body must be JSON → 415 `unsupported_media_type`.
+ */
+@Injectable()
+export class FilaGuard implements CanActivate {
+  constructor(@Inject(FILA_MODULE_OPTIONS) private readonly options: FilaModuleOptions) {}
+
+  async canActivate(context: ExecutionContext): Promise<boolean> {
+    const request = context.switchToHttp().getRequest<FilaRequest & object>();
+    markFilaRequest(request);
+    const user = await this.options.getUser(context);
+    if (user === null || user === undefined) {
+      throw filaHttpError(filaError('unauthorized', 'Authentication required'));
+    }
+    setRequestUser(request, user);
+    const method = request.method?.toUpperCase() ?? '';
+    if (METHODS_WITH_BODY.has(method) && !JSON_TYPE.test(header(request, 'content-type') ?? '')) {
+      throw filaHttpError(
+        filaError('unsupported_media_type', 'The request body must be JSON (application/json)'),
+      );
+    }
+    return true;
+  }
+}

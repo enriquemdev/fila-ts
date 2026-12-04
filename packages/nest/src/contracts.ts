@@ -1,7 +1,7 @@
 /**
- * Server contracts of fila-ts (WP1.0). Types only: WP1.1/WP1.2 implement them, and WP1.2 replaces the
- * placeholder `FilaModuleOptions` of `fila.module-definition.ts` with the one below. Not exported from
- * the package index until then. Normative behaviour: docs/protocol.md §11.
+ * Server contracts of fila-ts (WP1.0, completed in WP1.2): the options of `FilaModule`, the
+ * server half of a resource (`scope`, hooks) and the types the host registers once
+ * (`FilaRegister`). Normative behaviour: docs/protocol.md §11.
  */
 import type {
   AnyResource,
@@ -13,6 +13,29 @@ import type {
 import type { ExecutionContext } from '@nestjs/common';
 
 export type Awaitable<T> = T | PromiseLike<T>;
+
+/**
+ * Registered once by the host (module augmentation, like TanStack Router's `Register`), so that
+ * `getUser`, every `scope` and every hook agree on the user type, and hooks get a typed `tx`
+ * (WP1.0 review §7.3):
+ *
+ * ```ts
+ * declare module '@fila-ts/nest' {
+ *   interface FilaRegister {
+ *     user: AppUser;
+ *     tx: Prisma.TransactionClient;
+ *   }
+ * }
+ * ```
+ * Without it the user and the transaction client are `unknown`.
+ */
+// biome-ignore lint/suspicious/noEmptyInterface: augmented by the host application.
+export interface FilaRegister {}
+
+/** The user type registered in `FilaRegister` (`unknown` when none is). */
+export type FilaUser = FilaRegister extends { user: infer U } ? U : unknown;
+/** The transaction client type registered in `FilaRegister` (`unknown` when none is). */
+export type FilaTransaction = FilaRegister extends { tx: infer T } ? T : unknown;
 
 /**
  * The parts of a Prisma model delegate the library calls (`prisma.order`). Arguments are built by
@@ -88,32 +111,50 @@ export type ResourceScope<TUser, TWhere extends object> = (
 ) => Awaitable<TWhere | undefined>;
 
 /**
- * Lifecycle hooks (Filament's `mutateFormDataBefore*` and `after*` page hooks). They run inside the
- * transaction of the write, after validation and before/after the Prisma call; throwing an
- * `HttpException` aborts the write with that status. Method syntax on purpose: a server for a
- * concrete resource stays assignable to `AnyResourceServer`.
+ * Context of a hook: the request context plus `tx`, the Prisma client of the write's interactive
+ * transaction (WP1.0 review I3). Everything a hook writes or reads through `tx` commits or rolls
+ * back with the write; the global client would escape the transaction (and could wait on its row
+ * locks).
+ */
+export interface ResourceHookContext<TUser> extends ResourceContext<TUser> {
+  readonly tx: FilaTransaction;
+}
+
+/**
+ * Lifecycle hooks (Filament's `mutateFormDataBefore*` and `after*` page hooks). All of them run
+ * **inside the transaction of the write**, after validation: throwing aborts the write and rolls
+ * everything back (an `HttpException` keeps its status, e.g. 409 `conflict` to veto a delete), so
+ * `afterSave`/`afterDelete` are not the place for external effects (emails, queues) — defer those
+ * until the response. Method syntax on purpose: a server for a concrete resource stays assignable
+ * to `AnyResourceServer`.
  */
 export interface ResourceHooks<R extends AnyResource, TUser> {
-  /** Validated create input → data for `prisma.<model>.create`. */
+  /** Validated create input → data for `prisma.<model>.create` (may add columns: `createdById`). */
   beforeCreate?(
     data: InferCreateData<R>,
-    context: ResourceContext<TUser>,
+    context: ResourceHookContext<TUser>,
   ): Awaitable<InferCreateData<R> & ExtraData>;
   /** Validated (partial) update input → data for `prisma.<model>.update`. `record` is the current one. */
   beforeUpdate?(
     data: InferUpdateData<R>,
-    context: ResourceContext<TUser> & { readonly record: InferRecord<R> },
+    context: ResourceHookContext<TUser> & { readonly record: InferRecord<R> },
   ): Awaitable<InferUpdateData<R> & ExtraData>;
   /** After create or update, with the record as the API returns it. */
-  afterSave?(record: InferRecord<R>, context: ResourceContext<TUser>): Awaitable<void>;
+  afterSave?(record: InferRecord<R>, context: ResourceHookContext<TUser>): Awaitable<void>;
   /** Before each delete, single or bulk; throw (e.g. 409 `conflict`) to veto it. */
-  beforeDelete?(record: InferRecord<R>, context: ResourceContext<TUser>): Awaitable<void>;
-  afterDelete?(record: InferRecord<R>, context: ResourceContext<TUser>): Awaitable<void>;
+  beforeDelete?(record: InferRecord<R>, context: ResourceHookContext<TUser>): Awaitable<void>;
+  afterDelete?(record: InferRecord<R>, context: ResourceHookContext<TUser>): Awaitable<void>;
 }
 
 export interface ResourceServerOptions<R extends AnyResource, TUser, TWhere extends object> {
   scope?: ResourceScope<TUser, TWhere>;
   hooks?: ResourceHooks<R, TUser>;
+  /**
+   * `false`: register the resource without generating its controller. It still serves as a
+   * `belongsTo` target (its `scope` filters `options/:relation` and the foreign keys written by
+   * other resources), e.g. while it keeps a hand-written controller. Default `true`.
+   */
+  controller?: boolean;
 }
 
 /** Server-only half of a resource. Lives in the API, never in the shared package. */
@@ -129,8 +170,9 @@ export interface ResourceServer<
 export type AnyResourceServer = ResourceServer<AnyResource, never, object>;
 
 /**
- * `defineResourceServer(resource, { scope, hooks })` — implemented in WP1.2. Returns a frozen
- * `ResourceServer`; a resource registered without one behaves as `defineResourceServer(resource)`.
+ * `defineResourceServer(resource, { scope, hooks, controller })`. Returns a frozen `ResourceServer`;
+ * a resource registered without one behaves as `defineResourceServer(resource)`. `TUser` defaults
+ * to the user registered in `FilaRegister`.
  *
  * ```ts
  * export const orderServer = defineResourceServer<typeof orders, AppUser, Prisma.OrderWhereInput>(
@@ -144,22 +186,27 @@ export type AnyResourceServer = ResourceServer<AnyResource, never, object>;
  */
 export type DefineResourceServer = <
   R extends AnyResource,
-  TUser = never,
+  TUser = FilaUser,
   TWhere extends object = WhereInput,
 >(
   resource: R,
   options?: ResourceServerOptions<R, NoInfer<TUser>, NoInfer<TWhere>>,
 ) => ResourceServer<R, TUser, TWhere>;
 
-/**
- * Runtime options of `FilaModule.forRoot/forRootAsync` (may come from a factory). Replaces the
- * placeholder in `fila.module-definition.ts` (WP1.2).
- */
-export interface FilaModuleOptions<TUser = unknown> {
+/** Options of the interactive transactions of writes (Prisma's `maxWait`/`timeout`, in ms). */
+export interface FilaTransactionOptions {
+  readonly maxWait?: number;
+  readonly timeout?: number;
+}
+
+/** Runtime options of `FilaModule.forRoot/forRootAsync` (may come from a factory). */
+export interface FilaModuleOptions<TUser = FilaUser> {
   /** `PrismaClient` instance (or `$extends`-ed client) the generated endpoints use. */
   prisma: PrismaClientLike;
   /** Mandatory; fails closed (401). See `GetUser`. */
   getUser: GetUser<TUser>;
+  /** Defaults: Prisma's (`maxWait` 2 s, `timeout` 5 s). */
+  transaction?: FilaTransactionOptions;
 }
 
 /**
@@ -172,7 +219,10 @@ export interface FilaModuleExtras {
   resources: readonly (AnyResource | AnyResourceServer)[];
   /** Output of the fila-ts Prisma generator (WP1.1). Cross-checked with every resource. */
   metadata: ModelMetadata;
-  /** Route prefix under the app's global prefix. Default `'admin'`. */
+  /**
+   * Route prefix under the app's global prefix (`/api` + `admin` → `/api/admin/orders`). Default
+   * `'admin'`; `''` mounts the resources at the root of the global prefix.
+   */
   path?: string;
   isGlobal?: boolean;
 }

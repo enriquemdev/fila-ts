@@ -1,10 +1,41 @@
-export { FilaModule } from './fila.module.ts';
+// Server contracts (WP1.0) and FilaModule (WP1.2).
+export type {
+  AnyResourceServer,
+  Awaitable,
+  DefineResourceServer,
+  ExtraData,
+  FilaModuleExtras,
+  FilaModuleOptions,
+  FilaRegister,
+  FilaTransaction,
+  FilaTransactionOptions,
+  FilaUser,
+  GetUser,
+  PrismaClientLike,
+  PrismaDelegateLike,
+  ResourceContext,
+  ResourceHookContext,
+  ResourceHooks,
+  ResourceOperation,
+  ResourceScope,
+  ResourceServer,
+  ResourceServerOptions,
+} from './contracts.ts';
 export {
-  FILA_MODULE_OPTIONS,
-  type FilaModuleExtras,
-  type FilaModuleOptions,
-} from './fila.module-definition.ts';
+  FilaModule,
+  type FilaModuleForRootAsyncOptions,
+  type FilaModuleForRootOptions,
+} from './fila.module.ts';
+export { FILA_MODULE_OPTIONS } from './fila.module-definition.ts';
 export { FilaService } from './fila.service.ts';
+export { FILA_REGISTRY, FILA_RESOURCE } from './module/constants.ts';
+export { defineResourceServer, isResourceServer } from './module/define-resource-server.ts';
+export { FilaExceptionFilter, toFilaErrorBody } from './module/exception.filter.ts';
+export { FilaGuard } from './module/fila.guard.ts';
+export type { FilaRegistry, ResourceRuntime } from './module/registry.ts';
+export { FilaExecution } from './module/request.ts';
+export { FilaResourceService } from './module/resource.service.ts';
+export { FilaValidationPipe, NUL_MESSAGE } from './module/validation.pipe.ts';
 // Prisma metadata generator, error mapping and serialization (WP1.1).
 export {
   buildModelMetadata,

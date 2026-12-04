@@ -1,15 +1,23 @@
+/**
+ * The `ConfigurableModuleBuilder` of `FilaModule`. Kept free of runtime imports from `module/`, so
+ * the services that inject `FILA_MODULE_OPTIONS` never import this file in a cycle.
+ */
 import { ConfigurableModuleBuilder } from '@nestjs/common';
+import type { FilaModuleExtras, FilaModuleOptions } from './contracts.ts';
 
-/** Runtime options; may be provided asynchronously via `forRootAsync`. */
-export interface FilaModuleOptions {
-  /** Route prefix for the generated admin endpoints (Fase 1). */
-  path?: string;
-}
+export type { FilaModuleExtras, FilaModuleOptions } from './contracts.ts';
 
-/** Static options, known when the module is defined (also in `forRootAsync`). */
-export interface FilaModuleExtras {
-  isGlobal?: boolean;
-}
+/**
+ * Every extra is listed in the defaults: the builder strips exactly those keys from the runtime
+ * options (`FILA_MODULE_OPTIONS` holds only `prisma`, `getUser`, `transaction`) and, in
+ * `forRootAsync`, only passes those keys on.
+ */
+const EXTRAS_DEFAULTS: Partial<FilaModuleExtras> = {
+  resources: [],
+  metadata: undefined,
+  path: 'admin',
+  isGlobal: false,
+};
 
 export const {
   ConfigurableModuleClass: FilaConfigurableModule,
@@ -18,7 +26,7 @@ export const {
   ASYNC_OPTIONS_TYPE: FILA_ASYNC_OPTIONS_TYPE,
 } = new ConfigurableModuleBuilder<FilaModuleOptions>()
   .setClassMethodName('forRoot')
-  .setExtras<FilaModuleExtras>({ isGlobal: false }, (definition, extras) => ({
+  .setExtras<Partial<FilaModuleExtras>>(EXTRAS_DEFAULTS, (definition, extras) => ({
     ...definition,
     global: extras.isGlobal ?? false,
   }))

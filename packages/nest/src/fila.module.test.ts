@@ -1,29 +1,242 @@
-import { FILA_VERSION } from '@fila-ts/core';
+import { defineResource, FILA_VERSION, ResourceDefinitionError } from '@fila-ts/core';
+import { METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants.js';
 import { Test } from '@nestjs/testing';
 import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
+import type { PrismaClientLike } from './contracts.ts';
 import { FilaModule } from './fila.module.ts';
 import { FILA_MODULE_OPTIONS } from './fila.module-definition.ts';
 import { FilaService } from './fila.service.ts';
+import { FILA_RESOURCE } from './module/constants.ts';
+import { defineResourceServer } from './module/define-resource-server.ts';
+import { fixtureMetadata, people, teams, tickets } from './query/test/fixtures.ts';
 
-describe('FilaModule', () => {
-  it('forRoot provides FilaService with the given options', async () => {
-    const ref = await Test.createTestingModule({
-      imports: [FilaModule.forRoot({ path: 'backoffice' })],
-    }).compile();
+const delegate = () => ({
+  findMany: async () => [],
+  findFirst: async () => null,
+  count: async () => 0,
+  create: async () => ({}),
+  update: async () => ({}),
+  delete: async () => ({}),
+  deleteMany: async () => ({ count: 0 }),
+});
 
+/** A client with the fixture's delegates; enough for the module to start. */
+function fakePrisma(models: readonly string[] = ['team', 'person', 'ticket']): PrismaClientLike {
+  const client: Record<string, unknown> = {
+    $transaction: async (fn: (tx: unknown) => unknown) => fn(client),
+  };
+  for (const model of models) client[model] = delegate();
+  return client as unknown as PrismaClientLike;
+}
+
+const getUser = () => ({ id: 1 });
+
+function definitionError(run: () => unknown): ResourceDefinitionError {
+  try {
+    run();
+  } catch (error) {
+    if (error instanceof ResourceDefinitionError) return error;
+    throw error;
+  }
+  throw new Error('expected a ResourceDefinitionError');
+}
+
+describe('FilaModule.forRoot', () => {
+  it('generates one controller per resource under the path', async () => {
+    const dynamic = FilaModule.forRoot({
+      prisma: fakePrisma(),
+      getUser,
+      resources: [teams, people, tickets],
+      metadata: fixtureMetadata,
+      path: '/backoffice/',
+    });
+    expect(dynamic.module).toBe(FilaModule);
+    expect(dynamic.global).toBe(false);
+    const controllers = dynamic.controllers ?? [];
+    expect(controllers.map((c) => c.name)).toEqual([
+      'TeamsFilaController',
+      'PeopleFilaController',
+      'TicketsFilaController',
+    ]);
+    const teamsController = controllers[0] as NonNullable<(typeof controllers)[0]>;
+    expect(Reflect.getMetadata(PATH_METADATA, teamsController)).toBe('backoffice/teams');
+    expect(Reflect.getMetadata(FILA_RESOURCE, teamsController)).toBe('teams');
+    const routes = Object.getOwnPropertyNames(teamsController.prototype)
+      .filter((key) => key !== 'constructor')
+      .map((key) => {
+        const handler = (teamsController.prototype as Record<string, unknown>)[key];
+        return [
+          Reflect.getMetadata(METHOD_METADATA, handler as object),
+          Reflect.getMetadata(PATH_METADATA, handler as object),
+        ];
+      });
+    // RequestMethod: 0 GET, 1 POST, 3 DELETE, 4 PATCH.
+    expect(routes).toEqual([
+      [0, '/'],
+      [0, 'options/:relation'],
+      [0, ':id'],
+      [1, '/'],
+      [4, ':id'],
+      [3, ':id'],
+      [1, 'bulk/delete'],
+    ]);
+
+    const ref = await Test.createTestingModule({ imports: [dynamic] }).compile();
     const service = ref.get(FilaService);
     expect(service.version).toBe(FILA_VERSION);
     expect(service.path).toBe('backoffice');
-    expect(ref.get(FILA_MODULE_OPTIONS)).toEqual({ path: 'backoffice' });
+    expect(service.resources).toEqual([
+      { name: 'teams', controller: true },
+      { name: 'people', controller: true },
+      { name: 'tickets', controller: true },
+    ]);
+    // Extras are stripped from the runtime options.
+    expect(Object.keys(ref.get(FILA_MODULE_OPTIONS)).sort()).toEqual(['getUser', 'prisma']);
     await ref.close();
   });
 
-  it('forRootAsync resolves options from a factory and honours isGlobal', async () => {
-    const dynamic = FilaModule.forRootAsync({ isGlobal: true, useFactory: async () => ({}) });
-    expect(dynamic.global).toBe(true);
+  it('controller: false registers a resource without routes; path "" mounts at the root', () => {
+    const dynamic = FilaModule.forRoot({
+      prisma: fakePrisma(),
+      getUser,
+      resources: [defineResourceServer(teams, { controller: false }), people],
+      metadata: fixtureMetadata,
+      path: '',
+    });
+    const controllers = dynamic.controllers ?? [];
+    expect(controllers.map((c) => c.name)).toEqual(['PeopleFilaController']);
+    expect(Reflect.getMetadata(PATH_METADATA, controllers[0] as object)).toBe('people');
+  });
 
+  it('forRootAsync resolves the runtime options from a factory and honours isGlobal', async () => {
+    const dynamic = FilaModule.forRootAsync({
+      isGlobal: true,
+      resources: [teams],
+      metadata: fixtureMetadata,
+      useFactory: async () => ({ prisma: fakePrisma(), getUser }),
+    });
+    expect(dynamic.global).toBe(true);
+    expect(dynamic.controllers?.map((c) => c.name)).toEqual(['TeamsFilaController']);
     const ref = await Test.createTestingModule({ imports: [dynamic] }).compile();
     expect(ref.get(FilaService).path).toBe('admin');
+    expect(Object.keys(ref.get(FILA_MODULE_OPTIONS)).sort()).toEqual(['getUser', 'prisma']);
     await ref.close();
+  });
+});
+
+describe('FilaModule startup validation (one ResourceDefinitionError)', () => {
+  it('lists every module-level problem at once', () => {
+    const error = definitionError(() =>
+      FilaModule.forRoot({
+        prisma: fakePrisma(),
+        getUser,
+        resources: [],
+        metadata: undefined as never,
+        path: 'a b',
+      }),
+    );
+    expect(error.resource).toBe('FilaModule');
+    expect(error.issues).toEqual([
+      'path "a b" must be URL segments separated by "/"',
+      'metadata is required: the output of fila-prisma-generator (filaMetadata)',
+      'resources must list at least one resource',
+    ]);
+    expect(error.message).toContain('FilaModule');
+  });
+
+  it('aggregates problems of several resources, prefixed by owner', () => {
+    const ghosts = defineResource('ghosts', {
+      model: 'Ghost',
+      schema: z.object({ id: z.number().int(), name: z.string() }),
+      input: z.object({ name: z.string() }),
+      table: { columns: [{ type: 'text', field: 'name' }] },
+      form: { fields: [{ type: 'text', name: 'name' }] },
+    });
+    const error = definitionError(() =>
+      FilaModule.forRoot({
+        prisma: fakePrisma(),
+        getUser,
+        resources: [people, tickets, teams, teams, ghosts, { nope: true } as never],
+        metadata: fixtureMetadata,
+      }),
+    );
+    expect(error.resource).toBe('FilaModule, ghosts');
+    expect(error.issues).toEqual(
+      expect.arrayContaining([
+        'FilaModule: resource "teams" is registered twice',
+        'FilaModule: resources[5] is neither a resource nor a defineResourceServer() result',
+        expect.stringMatching(/^ghosts: .*Ghost/),
+      ]),
+    );
+  });
+
+  it('requires every belongsTo target to be registered', () => {
+    const error = definitionError(() =>
+      FilaModule.forRoot({
+        prisma: fakePrisma(),
+        getUser,
+        resources: [tickets],
+        metadata: fixtureMetadata,
+      }),
+    );
+    expect(error.resource).toBe('tickets');
+    expect(error.issues).toEqual([
+      'relation "assignee": resource "people" is not registered in FilaModule (register it, with controller: false if it has no endpoints)',
+    ]);
+  });
+
+  it('rejects a registered resource that is not the object the relation points to', () => {
+    const otherPeople = { ...people };
+    const error = definitionError(() =>
+      FilaModule.forRoot({
+        prisma: fakePrisma(),
+        getUser,
+        resources: [teams, otherPeople, tickets],
+        metadata: fixtureMetadata,
+      }),
+    );
+    expect(error.issues).toEqual([
+      'relation "assignee": the registered "people" is not the resource the relation points to',
+    ]);
+  });
+
+  it('checks scope, hooks and controller types', () => {
+    const error = definitionError(() =>
+      FilaModule.forRoot({
+        prisma: fakePrisma(),
+        getUser,
+        resources: [
+          {
+            kind: 'resourceServer',
+            resource: teams,
+            scope: 'mine',
+            hooks: { afterSave: 1 },
+            controller: 'yes',
+          } as never,
+        ],
+        metadata: fixtureMetadata,
+      }),
+    );
+    expect(error.resource).toBe('teams');
+    expect(error.issues).toEqual([
+      'scope must be a function',
+      'hooks.afterSave must be a function',
+      'controller must be a boolean',
+    ]);
+  });
+
+  it('checks the Prisma client delegates when the module starts', async () => {
+    const dynamic = FilaModule.forRoot({
+      prisma: fakePrisma(['team']),
+      getUser,
+      resources: [teams, people],
+      metadata: fixtureMetadata,
+    });
+    const ref = await Test.createTestingModule({ imports: [dynamic] }).compile();
+    await expect(ref.init()).rejects.toThrow(ResourceDefinitionError);
+    await expect(ref.init()).rejects.toThrow(
+      /people: the Prisma client has no delegate "person" for model Person/,
+    );
   });
 });
