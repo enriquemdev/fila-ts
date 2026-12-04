@@ -1,9 +1,9 @@
 /**
  * Icon registry for `navigation.icon` (WP1.4 review I3). Core keeps icons as string keys (it has no
- * React); the UI resolves them here. Keys are lucide's kebab-case names (`shopping-cart`).
+ * React); the UI resolves them here. Keys are short kebab-case names (`shopping-cart`, `bar-chart`,
+ * `dashboard`) mapped to lucide icons.
  */
 import {
-  BarChart3Icon,
   BellIcon,
   BookOpenIcon,
   BoxesIcon,
@@ -11,6 +11,7 @@ import {
   BriefcaseIcon,
   Building2Icon,
   CalendarIcon,
+  ChartColumnIcon,
   CreditCardIcon,
   DatabaseIcon,
   FileTextIcon,
@@ -54,9 +55,9 @@ export type FilaIcon = ComponentType<FilaIconProps> | ReactElement;
 /** Icon key (`navigation.icon`) → icon. */
 export type FilaIconRegistry = Readonly<Record<string, FilaIcon>>;
 
-/** A small default set of lucide icons, keyed by their kebab-case name. Extend it with `icons`. */
+/** A small default set of lucide icons, keyed by short kebab-case names. Extend it with `icons`. */
 export const defaultNavigationIcons: FilaIconRegistry = {
-  'bar-chart': BarChart3Icon,
+  'bar-chart': ChartColumnIcon,
   bell: BellIcon,
   book: BookOpenIcon,
   box: BoxIcon,

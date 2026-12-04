@@ -1,8 +1,12 @@
 import type { ShellUser } from '../layout/types.ts';
 
 function text(value: unknown): string | undefined {
-  if (typeof value === 'number') return String(value);
-  return typeof value === 'string' && value.trim() !== '' ? value : undefined;
+  if (typeof value === 'number') return Number.isFinite(value) ? String(value) : undefined;
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return trimmed !== '' ? trimmed : undefined;
+  }
+  return undefined;
 }
 
 /**

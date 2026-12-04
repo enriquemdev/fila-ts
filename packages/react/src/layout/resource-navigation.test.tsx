@@ -123,6 +123,51 @@ describe('navigationFromResources', () => {
       vi.unstubAllEnvs();
     }
   });
+
+  it('sorts deterministically across locales and ignores non-finite sort values (I3)', () => {
+    const zeta = resource('zeta', { sort: 2 }, 'Zeta');
+    const brokenNan = resource('broken', { sort: Number.NaN }, 'Broken');
+    const brokenInf = resource('endless', { sort: Number.POSITIVE_INFINITY }, 'Endless');
+    const alpha = resource('alpha', { sort: 1 }, 'Alpha');
+    expect(shape(navigationFromResources([zeta, brokenNan, brokenInf, alpha], { href }))).toEqual([
+      [null, ['Alpha', 'Zeta', 'Broken', 'Endless']],
+    ]);
+
+    // Fixed default locale ('en') sorts 'Öl' before 'Zebra'; explicit 'sv' sorts 'Zebra' before 'Öl'.
+    const oil = resource('oil', {}, 'Öl');
+    const zebra = resource('zebra', {}, 'Zebra');
+    expect(shape(navigationFromResources([zebra, oil], { href }))).toEqual([
+      [null, ['Öl', 'Zebra']],
+    ]);
+    expect(shape(navigationFromResources([zebra, oil], { href, locale: 'sv' }))).toEqual([
+      [null, ['Zebra', 'Öl']],
+    ]);
+
+    // Equal labels tie-break by resource.name.
+    const dupB = resource('dupb', {}, 'Same');
+    const dupA = resource('dupa', {}, 'Same');
+    const groups = navigationFromResources([dupB, dupA], { href });
+    expect(groups[0]?.items.map((item) => item.key)).toEqual(['dupa', 'dupb']);
+  });
+
+  it('handles edge groups: blank/whitespace, all-hidden listed groups, and "$main" collision (N7)', () => {
+    const blank = resource('blank', { group: '' }, 'Blank');
+    const spaces = resource('spaces', { group: '   ' }, 'Spaces');
+    const hiddenInListed = resource('secret', { group: 'EmptyGroup', hidden: true });
+    const literalMain = resource('literal', { group: '$main' }, 'Literal');
+    const groups = navigationFromResources([blank, spaces, hiddenInListed, literalMain], {
+      href,
+      groups: ['EmptyGroup', '$main'],
+    });
+    expect(shape(groups)).toEqual([
+      [null, ['Blank', 'Spaces']],
+      ['$main', ['Literal']],
+    ]);
+    // Group keys are distinct even when a labeled group is named "$main".
+    expect(new Set(groups.map((g) => g.key)).size).toBe(2);
+    expect(groups[0]?.key).toBe('$main');
+    expect(groups[1]?.key).toBe('$group:$main');
+  });
 });
 
 const Custom = () => <svg data-custom />;

@@ -18,11 +18,16 @@ export interface NavigationFromResourcesOptions {
   icons?: FilaIconRegistry;
   /**
    * Order of the labeled groups. Groups listed here come first, in this order; the rest follow in
-   * order of appearance (by their first item). Ungrouped resources always come first, unlabeled.
+   * order of their first sorted item. Ungrouped resources always come first, unlabeled.
    */
   groups?: readonly string[];
   /** Item label. Default: the resource's plural label. */
   label?: (resource: AnyResource) => string;
+  /**
+   * Locale used to sort items with equal or missing `navigation.sort` (`String.prototype.localeCompare`).
+   * Fixed to `'en'` by default so server and browser produce the same order (no hydration mismatch).
+   */
+  locale?: string;
   /**
    * A first, unlabeled item for the panel home (Filament's "Dashboard"); it shares the unlabeled
    * group with the ungrouped resources. It is `exact`: active on the home page only, never on a
@@ -31,17 +36,24 @@ export interface NavigationFromResourcesOptions {
   home?: { label: string; href: string; icon?: ReactNode };
 }
 
-/** Sort: `navigation.sort` ascending, resources without one after those with one, then by label. */
+/** Sort: finite `navigation.sort` ascending, unsorted after sorted, then deterministic label/name. */
 function compareItems(
-  a: { sort: number | undefined; label: string },
-  b: { sort: number | undefined; label: string },
+  a: { sort: number | undefined; label: string; resource: AnyResource },
+  b: { sort: number | undefined; label: string; resource: AnyResource },
+  locale: string,
 ): number {
   if (a.sort !== b.sort) {
     if (a.sort === undefined) return 1;
     if (b.sort === undefined) return -1;
     return a.sort - b.sort;
   }
-  return a.label.localeCompare(b.label);
+  const byLabelBase = a.label.localeCompare(b.label, locale, { sensitivity: 'base' });
+  if (byLabelBase !== 0) return byLabelBase;
+  const byLabelExact = a.label.localeCompare(b.label, locale);
+  if (byLabelExact !== 0) return byLabelExact;
+  if (a.resource.name < b.resource.name) return -1;
+  if (a.resource.name > b.resource.name) return 1;
+  return 0;
 }
 
 /**
@@ -56,16 +68,21 @@ export function navigationFromResources(
 ): NavGroup[] {
   const icons = options.icons ?? defaultNavigationIcons;
   const labelOf = options.label ?? ((resource: AnyResource) => resource.pluralLabel);
+  const locale = options.locale ?? 'en';
 
   const entries = resources
     .filter((resource) => resource.navigation.hidden !== true)
-    .map((resource) => ({
-      resource,
-      label: labelOf(resource),
-      sort: resource.navigation.sort,
-      group: resource.navigation.group,
-    }))
-    .sort(compareItems);
+    .map((resource) => {
+      const rawSort = resource.navigation.sort;
+      const rawGroup = resource.navigation.group?.trim();
+      return {
+        resource,
+        label: labelOf(resource),
+        sort: typeof rawSort === 'number' && Number.isFinite(rawSort) ? rawSort : undefined,
+        group: rawGroup === '' ? undefined : rawGroup,
+      };
+    })
+    .sort((a, b) => compareItems(a, b, locale));
 
   const ungrouped: NavItem[] = [];
   const grouped = new Map<string, NavItem[]>();
@@ -76,7 +93,7 @@ export function navigationFromResources(
       href: options.href(resource),
       icon: resolveNavigationIcon(resource.navigation.icon, icons, resource.name),
     };
-    if (group === undefined || group === '') {
+    if (group === undefined) {
       ungrouped.push(item);
     } else {
       const items = grouped.get(group);
@@ -96,7 +113,7 @@ export function navigationFromResources(
   const labeled = [...grouped.keys()].sort((a, b) => {
     const ia = order.indexOf(a);
     const ib = order.indexOf(b);
-    if (ia === -1 && ib === -1) return 0; // stable: order of appearance
+    if (ia === -1 && ib === -1) return 0; // stable: order of first sorted item
     if (ia === -1) return 1;
     if (ib === -1) return -1;
     return ia - ib;
@@ -104,6 +121,10 @@ export function navigationFromResources(
 
   return [
     ...(first.length > 0 ? [{ key: '$main', items: first }] : []),
-    ...labeled.map((label) => ({ key: label, label, items: grouped.get(label) ?? [] })),
+    ...labeled.map((label) => ({
+      key: `$group:${label}`,
+      label,
+      items: grouped.get(label) ?? [],
+    })),
   ];
 }

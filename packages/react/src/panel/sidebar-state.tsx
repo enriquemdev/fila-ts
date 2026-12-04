@@ -3,14 +3,11 @@
  * Server Component. The package never imports `next/headers`; the host passes Next's `cookies`.
  */
 import { type ReactNode, Suspense } from 'react';
+import { SIDEBAR_COOKIE_NAME } from '../ui/sidebar-constants.ts';
 import { FilaSidebarStateProvider } from './sidebar-state-provider.tsx';
 
-/**
- * Name of the cookie the sidebar writes on every toggle (`'true'`/`'false'`). Same value as the
- * sidebar primitive's `SIDEBAR_COOKIE_NAME`, repeated here because that module is a client module
- * (a Server Component importing it would get a client reference, not the string).
- */
-export const FILA_SIDEBAR_COOKIE = 'fila_sidebar_state';
+/** Name of the cookie the sidebar writes on every toggle (`'true'`/`'false'`). */
+export const FILA_SIDEBAR_COOKIE = SIDEBAR_COOKIE_NAME;
 
 /** What `FilaSidebarState` needs from a cookie store (Next's `cookies()` result fits). */
 export interface FilaCookieReader {

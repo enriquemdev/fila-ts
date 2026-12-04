@@ -61,8 +61,8 @@ export function defaultBreadcrumbs(
 }
 
 /**
- * The display title of a record: `record[resource.recordTitle]` when it is a non-empty string or a
- * number, else `undefined` (callers fall back to the id).
+ * The display title of a record: `record[resource.recordTitle]` when it is a non-blank string or a
+ * finite number, else `undefined` (callers fall back to the id).
  */
 export function recordTitleOf(
   resource: { readonly recordTitle?: string | undefined },
@@ -72,6 +72,10 @@ export function recordTitleOf(
   if (key === undefined || typeof record !== 'object' || record === null) return undefined;
   if (!Object.hasOwn(record, key)) return undefined;
   const value = (record as Record<string, unknown>)[key];
-  if (typeof value === 'number') return String(value);
-  return typeof value === 'string' && value !== '' ? value : undefined;
+  if (typeof value === 'number') return Number.isFinite(value) ? String(value) : undefined;
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return trimmed !== '' ? trimmed : undefined;
+  }
+  return undefined;
 }

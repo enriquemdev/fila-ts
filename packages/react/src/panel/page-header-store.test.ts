@@ -162,11 +162,17 @@ describe('default breadcrumbs', () => {
     ).toContainEqual({ label: 'Editar' });
   });
 
-  it('recordTitleOf reads the recordTitle field', () => {
+  it('recordTitleOf reads the recordTitle field and ignores blank strings and non-finite numbers', () => {
     expect(recordTitleOf(customers, { id: 1, name: 'Ada' })).toBe('Ada');
+    expect(recordTitleOf(customers, { id: 1, name: '  Ada  ' })).toBe('Ada');
     expect(recordTitleOf(customers, { id: 1, name: '' })).toBeUndefined();
+    expect(recordTitleOf(customers, { id: 1, name: '   ' })).toBeUndefined();
     expect(recordTitleOf(customers, undefined)).toBeUndefined();
     expect(recordTitleOf({ recordTitle: 'visits' }, { visits: 3 })).toBe('3');
+    expect(recordTitleOf({ recordTitle: 'visits' }, { visits: Number.NaN })).toBeUndefined();
+    expect(
+      recordTitleOf({ recordTitle: 'visits' }, { visits: Number.POSITIVE_INFINITY }),
+    ).toBeUndefined();
     expect(recordTitleOf({ recordTitle: undefined }, { name: 'Ada' })).toBeUndefined();
     expect(recordTitleOf(customers, Object.create({ name: 'inherited' }))).toBeUndefined();
   });
