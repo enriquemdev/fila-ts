@@ -30,7 +30,7 @@ export const OrderResource = resource('orders', {
 
 ## Status
 
-Fase 0 in progress. WP0.1 (monorepo scaffold) is merged: `packages/{core,nest,react}` are placeholders; `apps/example-api` (Nest 12 + Prisma 7, port 4000, `/api`) and `apps/example-web` (Next 16.5 + shadcn Base UI + Refine catch-all at `/admin`, port 3000). Plan: `docs/PLAN.md`; execution plan, spike decisions (binding) and deviations: `docs/WORKPLAN.md` §5; spike reports: `docs/spikes/`.
+Fase 0 in progress. WP0.1 (monorepo scaffold) and WP0.2 (hand-made `customers` CRUD: API under `/api/admin/customers`, admin list/form/show, Playwright e2e on ports 3100/4100 against `fila_test`) are merged; next is the F0 gate review. What Fase 1 should extract from WP0.2 is in `docs/PLAN.md` §6. WP0.1 gave: `packages/{core,nest,react}` are placeholders; `apps/example-api` (Nest 12 + Prisma 7, port 4000, `/api`) and `apps/example-web` (Next 16.5 + shadcn Base UI + Refine catch-all at `/admin`, port 3000). Plan: `docs/PLAN.md`; execution plan, spike decisions (binding) and deviations: `docs/WORKPLAN.md` §5; spike reports: `docs/spikes/`.
 
 **Commands:** `pnpm i` → `pnpm db:up` (Postgres 17 on :54320, dbs `fila_dev`/`fila_test`) → `pnpm db:migrate` → `pnpm db:seed` → `pnpm dev`. Verify with `pnpm turbo build typecheck lint test` and `pnpm e2e`. `prisma migrate reset` is blocked for AI agents — ask the user to run `pnpm db:reset`.
 

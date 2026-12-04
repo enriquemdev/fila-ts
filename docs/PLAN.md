@@ -190,6 +190,20 @@ cerrar la puerta, pero **solo implementamos un ORM**.
 
 **Listo cuando:** añadir un 4º resource cuesta menos de ~60 líneas y cero archivos de ruta.
 
+**Qué extraer, según el CRUD de customers a mano (WP0.2).** Cada pieza ya tiene la forma de la abstracción. Falta sacarla del example y parametrizarla por resource:
+
+| Hoy en `apps/*` | Pasa a | Qué falta para generalizarlo |
+|---|---|---|
+| `customers.query.ts`: whitelist de campos filtrables, ordenables y buscables, operadores por tipo de campo, fechas, límites | `nest`: `compileListQuery(query, whitelist)` | Derivar la whitelist del resource en vez de escribirla |
+| Pipe de validación (422 para el body, 400 para el query y los params) y filtro de errores de Prisma (P2002 → 422 con el campo, P2025 → 404, P2003 → 409) | `nest` | Ya son genéricos. Falta el mapa constraint → campo, que debe salir del generador de Prisma (S1) |
+| Controlador de 6 rutas | `nest`: controlador genérico | Solo depende del schema, del delegate de Prisma y de la whitelist |
+| Data provider (filtro `q` → `search=`, errores 422 → errores por campo) | `react/src/data` | Nada: ya es independiente del resource |
+| `components/admin/data-table` + `customer-list.tsx` | `react`: `<ResourceTable>` | El resource solo debe declarar columnas, filtros por columna (texto, rango de fechas), acciones por fila y bulk delete |
+| `customer-form.tsx`: schema + campos + `useForm`, redirect, errores del servidor bajo el campo, aviso de cambios sin guardar, `reset()` al ocultarse | `react`: `<ResourceForm>` | Generar los campos desde los builders de `core` |
+| `customer-show.tsx`: lista de campos con formato | `react`: infolist mínima (adelanta parte de la Fase 2) | Formatters por tipo |
+| `resolveView(slug)` + switch por resource | `react`: `FilaPage` (WP1.3) | Elegir la vista con los `params` de la ruta, **nunca** con `useResourceParams()` (WORKPLAN §5, desviación WP0.2) |
+| Schema zod duplicado en API y web, con un test que compara las dos copias | `core` | Una sola definición, importada por los dos lados |
+
 ### Fase 2 — Paridad con el núcleo de Filament
 - View page + infolists; layout de schemas (section, grid, tabs, fieldset, wizard).
 - Reactividad: `visible`/`disabled`/`required`/`options` como closures con `get`/`set`/`operation`/`record`.
