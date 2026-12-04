@@ -5,33 +5,13 @@ import { LayoutDashboardIcon } from 'lucide-react';
 import { useMemo } from 'react';
 import { AdminShell } from '../layout/admin-shell.tsx';
 import { navigationFromResources } from '../layout/resource-navigation.tsx';
-import { type FilaRoute, resolveFilaRoute } from '../routing/routes.ts';
 import { defaultBreadcrumbLabels, defaultBreadcrumbs } from './breadcrumbs.ts';
 import { useFilaPanel } from './context.ts';
 import { defaultIdentityToUser } from './identity.ts';
 import type { FilaLayoutProps } from './minimal-layout.tsx';
 import { useFilaPageHeaderState } from './page-header.ts';
+import { routeFromPathname } from './route-from-pathname.ts';
 import { useFilaShellConfig } from './shell-config.ts';
-
-/** The route of a pathname under `basePath`, or `undefined` outside the panel. */
-function routeFromPathname(
-  pathname: string,
-  basePath: string,
-  resourcesByName: Parameters<typeof resolveFilaRoute>[1],
-): FilaRoute | undefined {
-  const path = pathname.split(/[?#]/, 1)[0] ?? '';
-  if (path !== basePath && !path.startsWith(`${basePath}/`)) return undefined;
-  try {
-    const slug = path
-      .slice(basePath.length)
-      .split('/')
-      .filter(Boolean)
-      .map((segment) => decodeURIComponent(segment));
-    return resolveFilaRoute(slug, resourcesByName);
-  } catch {
-    return undefined; // malformed escape: the page itself shows not found
-  }
-}
 
 /**
  * The default `FilaPanel` layout: `AdminShell` driven by the panel.

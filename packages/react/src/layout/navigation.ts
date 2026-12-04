@@ -21,9 +21,17 @@ function* walk(items: readonly NavItem[]): Generator<NavItem> {
   }
 }
 
+/** Whether one item matches `path`: its own `href` for an `exact` item, else `pathMatches`. */
+function itemMatches(item: NavItem, path: string): boolean {
+  if (!item.exact) return pathMatches(item.href, path);
+  const base = stripPath(item.href);
+  return base !== '' && base === stripPath(path);
+}
+
 /**
  * The `href` of the navigation item that best matches `currentPath`: the longest `href` that is the
- * path itself or one of its ancestors. `undefined` when nothing matches.
+ * path itself or one of its ancestors (only the path itself for `exact` items). `undefined` when
+ * nothing matches.
  */
 export function resolveActiveHref(
   groups: readonly NavGroup[],
@@ -33,7 +41,7 @@ export function resolveActiveHref(
   let best: string | undefined;
   for (const group of groups) {
     for (const item of walk(group.items)) {
-      if (!pathMatches(item.href, currentPath)) continue;
+      if (!itemMatches(item, currentPath)) continue;
       if (best === undefined || stripPath(item.href).length > stripPath(best).length) {
         best = item.href;
       }

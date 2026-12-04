@@ -65,6 +65,18 @@ describe('resolveActiveHref', () => {
     expect(isNavItemActive({ label: 'x', href: '/nope', isActive: true }, active)).toBe(true);
   });
 
+  it('matches an exact item on its own href only', () => {
+    const home: NavGroup[] = [
+      { items: [{ label: 'Dashboard', href: '/admin', exact: true }] },
+      { items: [{ label: 'Orders', href: '/admin/orders' }] },
+    ];
+    expect(resolveActiveHref(home, '/admin')).toBe('/admin');
+    expect(resolveActiveHref(home, '/admin/?tab=1')).toBe('/admin');
+    expect(resolveActiveHref(home, '/admin/orders/3')).toBe('/admin/orders');
+    expect(resolveActiveHref(home, '/admin/nope')).toBeUndefined();
+    expect(resolveActiveHref(home, '/admin/settings')).toBeUndefined();
+  });
+
   it('detects an active child', () => {
     const catalog = groups[1]?.items[2];
     if (!catalog) throw new Error('fixture');

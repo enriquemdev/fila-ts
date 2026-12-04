@@ -25,7 +25,8 @@ export interface NavigationFromResourcesOptions {
   label?: (resource: AnyResource) => string;
   /**
    * A first, unlabeled item for the panel home (Filament's "Dashboard"); it shares the unlabeled
-   * group with the ungrouped resources. Omit for none.
+   * group with the ungrouped resources. It is `exact`: active on the home page only, never on a
+   * page under it that no item matches (a 404, a hidden resource, a custom route). Omit for none.
    */
   home?: { label: string; href: string; icon?: ReactNode };
 }
@@ -87,7 +88,7 @@ export function navigationFromResources(
   const first: NavItem[] = [];
   if (options.home) {
     const { label, href, icon } = options.home;
-    first.push({ key: '$home', label, href, ...(icon === undefined ? {} : { icon }) });
+    first.push({ key: '$home', label, href, exact: true, ...(icon === undefined ? {} : { icon }) });
   }
   first.push(...ungrouped);
 

@@ -25,6 +25,11 @@ export interface NavItem {
    * longest prefix of `currentPath` (so `/admin` is not active on `/admin/orders`).
    */
   isActive?: boolean;
+  /**
+   * Active only on its own `href` (query, hash and a trailing slash ignored), never on a page below
+   * it. For a home item: `/admin` is then not active on `/admin/settings` or a 404 under `/admin`.
+   */
+  exact?: boolean;
   /** One level of child items (shown as a collapsible sub-menu, or a dropdown when collapsed). */
   items?: NavItem[];
 }

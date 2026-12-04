@@ -83,7 +83,7 @@ describe('navigationFromResources', () => {
       ['Shop', ['CUSTOMERS']],
       ['Settings', ['USERS']],
     ]);
-    expect(groups[0]?.items[0]).toMatchObject({ key: '$home', href: '/admin' });
+    expect(groups[0]?.items[0]).toMatchObject({ key: '$home', href: '/admin', exact: true });
   });
 
   it('resolves icon keys with the registry, and falls back to a generic icon', () => {

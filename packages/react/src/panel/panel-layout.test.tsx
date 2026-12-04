@@ -133,6 +133,49 @@ describe('PanelLayout (FilaPanel default layout)', () => {
     expect(breadcrumbs()).toEqual(['Orders']);
   });
 
+  it('marks the home item current on the home page only', () => {
+    const dashboard = () => within(nav()).getByRole('link', { name: 'Dashboard' });
+    const currentLinks = () =>
+      within(nav())
+        .getAllByRole('link')
+        .filter((link) => link.getAttribute('aria-current') === 'page')
+        .map((link) => link.textContent);
+
+    const home = renderPanel([]);
+    expect(dashboard().getAttribute('aria-current')).toBe('page');
+    home.unmount();
+
+    // A 404 and a hidden resource (its pages work, it has no item): nothing is current.
+    for (const slug of [['nope'], ['secrets'], ['secrets', '3']]) {
+      const view = renderPanel(slug);
+      expect(currentLinks()).toEqual([]);
+      view.unmount();
+    }
+  });
+
+  it('a custom route under basePath gets no "Not found" breadcrumb and no current item', () => {
+    router.pathname = '/admin/settings';
+    render(
+      <ThemeProvider attribute="class">
+        <FilaPanel resources={resources} dataProvider={dataProvider}>
+          <h1>Settings</h1>
+        </FilaPanel>
+      </ThemeProvider>,
+    );
+    expect(screen.getByRole('heading', { name: 'Settings' })).toBeTruthy();
+    expect(screen.queryByRole('navigation', { name: 'Breadcrumb' })).toBeNull();
+    expect(screen.queryByText('Not found')).toBeNull();
+    expect(within(nav()).queryAllByRole('link', { current: 'page' })).toEqual([]);
+  });
+
+  it('a catch-all 404 still shows its "Not found" breadcrumb', () => {
+    const resourceNotFound = renderPanel(['customers', 'x', 'y', 'z']);
+    expect(breadcrumbs()).toEqual(['Customers', 'Not found']);
+    resourceNotFound.unmount();
+    renderPanel(['nope']);
+    expect(breadcrumbs()).toEqual(['Not found']);
+  });
+
   it('names the record in the breadcrumbs once the view loads it', async () => {
     renderPanel(['customers', '7', 'edit'], {
       brand: { name: 'Acme', description: 'Back office' },
