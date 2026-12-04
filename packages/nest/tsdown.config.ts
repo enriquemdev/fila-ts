@@ -1,7 +1,8 @@
 import { defineConfig } from 'tsdown';
 
 export default defineConfig({
-  entry: ['src/index.ts'],
+  // `prisma-generator` is the Prisma generator process, started by bin/fila-prisma-generator.js.
+  entry: { index: 'src/index.ts', 'prisma-generator': 'src/prisma/generator.ts' },
   format: 'esm',
   platform: 'node',
   dts: true,
