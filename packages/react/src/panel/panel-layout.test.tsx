@@ -3,6 +3,7 @@ import { defineResource } from '@fila-ts/core';
 import type { AuthProvider, BaseRecord, DataProvider } from '@refinedev/core';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
+import axe from 'axe-core';
 import { ThemeProvider } from 'next-themes';
 import type { ComponentProps, ReactNode, Ref } from 'react';
 import { describe, expect, it, vi } from 'vitest';
@@ -287,6 +288,57 @@ describe('PanelLayout (FilaPanel default layout)', () => {
     renderPanel(['customers'], { layout: MinimalLayout });
     expect(screen.getByRole('navigation', { name: 'Panel' })).toBeTruthy();
     expect(screen.queryByRole('navigation', { name: 'Main navigation' })).toBeNull();
+  });
+
+  it('applies shell options: homeLabel false, navigationGroups, navigation customizer, breadcrumbLabels', () => {
+    const reports = defineResource('reports', {
+      model: 'Report',
+      schema: z.object({ id: z.number().int(), name: z.string() }),
+      input: z.object({ name: z.string() }),
+      table: { columns: [{ type: 'text', field: 'name' }] },
+      form: { fields: [{ type: 'text', name: 'name' }] },
+      navigation: { group: 'Analytics' },
+    });
+    renderPanel(['customers', '7', 'edit'], {
+      resources: [orders, customers, reports],
+      shell: {
+        homeLabel: false,
+        navigationGroups: ['Analytics', 'Shop'],
+        navigation: (groups) => [
+          ...groups,
+          { label: 'Help', items: [{ label: 'Docs', href: '/docs' }] },
+        ],
+        breadcrumbLabels: { edit: 'Editar' },
+      },
+    });
+    const links = within(nav()).getAllByRole('link');
+    expect(links.map((link) => link.textContent)).toEqual([
+      'Reports',
+      'Customers',
+      'Orders',
+      'Docs',
+    ]);
+    expect(within(nav()).queryByRole('link', { name: 'Dashboard' })).toBeNull();
+    expect(breadcrumbs()).toEqual(['Customers', '7', 'Editar']);
+  });
+
+  it('has no axe violations with authProvider, breadcrumbs, and portaled header actions', async () => {
+    const authProvider: AuthProvider = {
+      login: async () => ({ success: true }),
+      logout: async () => ({ success: true }),
+      check: async () => ({ authenticated: true }),
+      onError: async () => ({}),
+      getIdentity: async () => ({ id: 1, name: 'Grace Hopper', email: 'grace@example.com' }),
+    };
+    const { container } = renderPanel(['customers', '7', 'edit'], {
+      authProvider,
+      resourceViews: { customers: { edit: EditWithAction } },
+    });
+    await screen.findByRole('button', { name: 'Open user menu (Grace Hopper)' });
+    const results = await axe.run(container as unknown as axe.ElementContext, {
+      rules: { 'color-contrast': { enabled: false } },
+    });
+    expect(results.violations.map((v) => `${v.id}: ${v.help}`)).toEqual([]);
   });
 });
 

@@ -1,7 +1,16 @@
 // @vitest-environment jsdom
 import { defineResource } from '@fila-ts/core';
 import { act, render, screen, within } from '@testing-library/react';
-import { Activity, Component, createContext, type ReactNode, StrictMode, useContext } from 'react';
+import {
+  Activity,
+  Component,
+  createContext,
+  type ReactNode,
+  StrictMode,
+  Suspense,
+  use,
+  useContext,
+} from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import type { FilaRoute } from '../routing/routes.ts';
@@ -133,6 +142,12 @@ class PageErrorBoundary extends Component<{ children: ReactNode }, { caught: str
     if (this.state.caught) return <p role="alert">{this.state.caught}</p>;
     return this.props.children;
   }
+}
+
+function SuspendedHeader({ promise }: { promise: Promise<string> }) {
+  const title = use(promise);
+  useFilaPageHeader({ recordTitle: title });
+  return <p>{title}</p>;
 }
 
 describe('useFilaPageHeader', () => {
@@ -270,6 +285,67 @@ describe('useFilaPageHeader', () => {
     expect(header()).toBe('custom:Settings');
     view.unmount();
     expect(store.getSnapshot()).toBeNull();
+  });
+
+  it('keeps the visible page header under StrictMode and when a hidden Suspense resolves late', async () => {
+    let resolveHidden!: (title: string) => void;
+    const hiddenPromise = new Promise<string>((resolve) => {
+      resolveHidden = resolve;
+    });
+
+    const store = createPageHeaderStore();
+    let view!: ReturnType<typeof render>;
+    await act(async () => {
+      view = render(
+        <StrictMode>
+          <FilaPageHeaderStoreContext.Provider value={store}>
+            <Header />
+            <Activity mode="hidden">
+              <FilaPageScope route={showAda}>
+                <Suspense fallback={null}>
+                  <SuspendedHeader promise={hiddenPromise} />
+                </Suspense>
+              </FilaPageScope>
+            </Activity>
+            <Activity mode="visible">
+              <FilaPageScope route={editGrace}>
+                <View title="Grace" />
+              </FilaPageScope>
+            </Activity>
+          </FilaPageHeaderStoreContext.Provider>
+        </StrictMode>,
+      );
+    });
+    expect(header()).toBe('edit:Grace');
+
+    // Hidden Suspense finishes resolving while its Activity is still hidden: visible header stays intact.
+    await act(async () => {
+      resolveHidden('Late Ada');
+      await hiddenPromise;
+    });
+    expect(header()).toBe('edit:Grace');
+
+    // Showing the previously hidden page publishes its resolved title.
+    view.rerender(
+      <StrictMode>
+        <FilaPageHeaderStoreContext.Provider value={store}>
+          <Header />
+          <Activity mode="visible">
+            <FilaPageScope route={showAda}>
+              <Suspense fallback={null}>
+                <SuspendedHeader promise={hiddenPromise} />
+              </Suspense>
+            </FilaPageScope>
+          </Activity>
+          <Activity mode="hidden">
+            <FilaPageScope route={editGrace}>
+              <View title="Grace" />
+            </FilaPageScope>
+          </Activity>
+        </FilaPageHeaderStoreContext.Provider>
+      </StrictMode>,
+    );
+    expect(header()).toBe('show:Late Ada');
   });
 });
 

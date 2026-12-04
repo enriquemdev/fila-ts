@@ -115,6 +115,18 @@ test('a collapsed sidebar stays collapsed after a reload, from the first paint',
   await expect(sidebar(page)).toHaveAttribute('data-state', 'expanded');
   await page.reload();
   expect(await firstPaintState()).toBe('expanded');
+
+  // A hostile/malformed cookie value falls back to expanded without crashing.
+  await page.context().addCookies([
+    {
+      name: 'fila_sidebar_state',
+      value: '"><script>alert(1)</script>',
+      url: page.url(),
+    },
+  ]);
+  await page.reload();
+  expect(await firstPaintState()).toBe('expanded');
+  await expect(sidebar(page)).toHaveAttribute('data-state', 'expanded');
 });
 
 test('the edit page breadcrumb names the record, and back/forward keep the right one', async ({
@@ -150,7 +162,16 @@ test('the edit page breadcrumb names the record, and back/forward keep the right
   await expect(page).toHaveURL(/\/panel\/customers$/);
   await expect(breadcrumbs(page)).toHaveText(['Customers']);
 
-  // A full load of the edit page: breadcrumbs from the first render (id), then the record title.
+  // A full load of the edit page: server HTML already has breadcrumbs with the id, then client loads the title.
+  const id = new URL(showUrl).pathname.split('/').at(-1) ?? '';
+  const editHtml = await (await page.request.get(`${showUrl}/edit`)).text();
+  const ssrNav =
+    /<nav[^>]*aria-label="Breadcrumb"[^>]*>([\s\S]*?)<\/nav>/.exec(editHtml)?.[1] ?? '';
+  const ssrCrumbs = [
+    ...ssrNav.matchAll(/<li[^>]*data-slot="breadcrumb-item"[^>]*>([\s\S]*?)<\/li>/g),
+  ].map((match) => (match[1] ?? '').replace(/<[^>]+>/g, ''));
+  expect(ssrCrumbs).toEqual(['Customers', id, 'Edit']);
+
   await page.goto(`${showUrl}/edit`);
   await expect(breadcrumbs(page)).toHaveText(['Customers', 'Ada Lovelace', 'Edit']);
 
@@ -158,4 +179,9 @@ test('the edit page breadcrumb names the record, and back/forward keep the right
   await crumbs.getByRole('link', { name: 'Customers' }).click();
   await expect(page).toHaveURL(/\/panel\/customers$/);
   await expect(breadcrumbs(page)).toHaveText(['Customers']);
+
+  // A 404 route never highlights Dashboard as current, and still shows its "Not found" breadcrumb.
+  await page.goto('/panel/nope');
+  await expect(current(page)).toHaveCount(0);
+  await expect(breadcrumbs(page)).toHaveText(['Not found']);
 });
