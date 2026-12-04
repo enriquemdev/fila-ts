@@ -10,6 +10,7 @@ import {
   getModelMeta,
   type ModelMeta,
   type ModelMetadata,
+  ResourceDefinitionError,
   type ResourceWhitelist,
 } from '@fila-ts/core';
 
@@ -24,14 +25,18 @@ export function createRecordSerializer(
   whitelist: ResourceWhitelist,
   metadata: ModelMetadata,
 ): RecordSerializer {
+  // Startup errors use the same format as the whitelist and the compiler (WP1.1 review I7).
   const model = getModelMeta(metadata, whitelist.model);
-  if (!model) throw new Error(`Model ${whitelist.model} is not in the Prisma metadata`);
-  const own = converters(model, whitelist.select);
-  const relations = [...whitelist.relations.values()].map((relation) => {
+  const issues: string[] = [];
+  if (!model) issues.push(`model ${whitelist.model} is not in the Prisma metadata`);
+  const relations: { name: string; fields: [string, Converter][] }[] = [];
+  for (const relation of whitelist.relations.values()) {
     const target = getModelMeta(metadata, relation.model);
-    if (!target) throw new Error(`Model ${relation.model} is not in the Prisma metadata`);
-    return { name: relation.name, fields: converters(target, relation.select) };
-  });
+    if (!target) issues.push(`model ${relation.model} is not in the Prisma metadata`);
+    else relations.push({ name: relation.name, fields: converters(target, relation.select) });
+  }
+  if (!model || issues.length > 0) throw new ResourceDefinitionError(whitelist.resource, issues);
+  const own = converters(model, whitelist.select);
 
   return (row: unknown): JsonRecord => {
     if (typeof row !== 'object' || row === null) throw new Error('Expected a database row');

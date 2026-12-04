@@ -535,7 +535,7 @@ describe('sort and pagination', () => {
 
 describe('select', () => {
   it('is the record schema plus each belongsTo with its select', () => {
-    expect(compileSelect(whitelists.people)).toEqual({
+    expect(compileSelect(whitelists.people, fixtureMetadata)).toEqual({
       id: true,
       name: true,
       nickname: true,
@@ -549,14 +549,16 @@ describe('select', () => {
       teamId: true,
       team: { select: { id: true, name: true, code: true } },
     });
-    expect(compileSelect(whitelists.tickets)).toEqual({
+    expect(compileSelect(whitelists.tickets, fixtureMetadata)).toEqual({
       id: true,
       title: true,
       assigneeId: true,
       createdAt: true,
       assignee: { select: { id: true, name: true, nickname: true } },
     });
-    expect(compile('tickets', {}).findMany.select).toEqual(compileSelect(whitelists.tickets));
+    expect(compile('tickets', {}).findMany.select).toEqual(
+      compileSelect(whitelists.tickets, fixtureMetadata),
+    );
   });
 });
 

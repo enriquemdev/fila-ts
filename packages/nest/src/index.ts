@@ -16,6 +16,7 @@ export {
   primaryKeyName,
 } from './prisma/dmmf-metadata.ts';
 export {
+  DATA_ERROR_MESSAGES,
   isPrismaError,
   prismaErrorToFilaError,
   UNIQUE_MESSAGE,
@@ -33,15 +34,19 @@ export {
   andWhere,
   assertWhere,
   compileListQuery,
+  compileOptionsQuery,
   compileSearchWhere,
   compileSelect,
   createListQueryCompiler,
   type ListQueryCompiler,
   type ListQueryOptions,
   QueryCompileError,
+  toOption,
+  uniqueWhere,
 } from './query/compile.ts';
 export type {
   CompiledListQuery,
+  CompiledOptionsQuery,
   FindManyArgs,
   OrderByInput,
   SelectInput,

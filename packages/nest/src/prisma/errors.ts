@@ -13,9 +13,22 @@ import {
   getModelMeta,
   type ModelMetadata,
   notFoundError,
+  validationError,
 } from '@fila-ts/core';
 
 export const UNIQUE_MESSAGE = 'Has already been taken';
+
+/**
+ * Data errors of the database (WP1.1 review I5): a body the resource's zod schema did not bound
+ * tightly enough. They are 422 under `_form` with a generic message — the driver adapter does not
+ * name the column (P2000 says "Column: (not available)"), and Prisma's text is never forwarded.
+ */
+export const DATA_ERROR_MESSAGES: Readonly<Record<string, string>> = Object.freeze({
+  P2000: 'A value is too long for its database column',
+  P2007: 'A value has an invalid format for its database column',
+  P2011: 'A required value is missing',
+  P2020: 'A value is out of range for its database column',
+});
 
 const PRISMA_ERROR_NAMES = new Set([
   'PrismaClientKnownRequestError',
@@ -50,6 +63,9 @@ export function isPrismaError(error: unknown): error is PrismaErrorLike {
  *   the constraint name). Unknown constraint → under `_form`.
  * - P2025 (record not found, e.g. update/delete of a missing id) → 404 `not_found`.
  * - P2003 (foreign key) → 409 `conflict`, generic message.
+ * - P2000 (too long), P2007 (invalid format, e.g. not a uuid), P2011 (NOT NULL), P2020 (out of
+ *   range) → 422 `validation` under `_form`, generic message (`DATA_ERROR_MESSAGES`).
+ * - P2034 (serialization failure or deadlock) → 409 `conflict`: the client may retry.
  * - Anything else (validation errors included: they mean the server built a bad query) → 500
  *   `internal`. Log the original error server-side; never send it.
  */
@@ -77,6 +93,15 @@ export function prismaErrorToFilaError(
         'conflict',
         'The operation conflicts with related records (the record is in use or references a missing record)',
       );
+    case 'P2000':
+    case 'P2007':
+    case 'P2011':
+    case 'P2020':
+      return validationError({
+        [FORM_ERROR_KEY]: [DATA_ERROR_MESSAGES[error.code] ?? 'Invalid value'],
+      });
+    case 'P2034':
+      return filaError('conflict', 'The operation conflicted with a concurrent change; try again');
     default:
       return filaError('internal', 'Internal server error');
   }

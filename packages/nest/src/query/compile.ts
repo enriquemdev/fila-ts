@@ -9,28 +9,46 @@
  */
 import {
   escapeLike,
+  type FieldMeta,
   getFieldMeta,
   getModelMeta,
   isParsedGroup,
+  MAX_IN_VALUES,
+  MAX_OPTIONS,
   MAX_PAGE,
   MAX_PER_PAGE,
   MAX_STRING_LENGTH,
+  type ModelMeta,
   type ModelMetadata,
   type ParsedCondition,
   type ParsedFilter,
   type ParsedListQuery,
+  type ParsedOptionsQuery,
   parseTemporal,
   protocolDate,
   protocolString,
+  type RecordId,
+  type RelationOption,
+  ResourceDefinitionError,
   type ResourceWhitelist,
   type ScalarValue,
   type Sort,
   type TemporalValue,
   type WhitelistField,
+  type WhitelistRelation,
 } from '@fila-ts/core';
-import type { CompiledListQuery, OrderByInput, SelectInput, WhereInput } from './types.ts';
+import type {
+  CompiledListQuery,
+  CompiledOptionsQuery,
+  OrderByInput,
+  SelectInput,
+  WhereInput,
+} from './types.ts';
 
-/** The input broke an invariant `parseListQuery` guarantees: a bug, answer 500. */
+/**
+ * The input broke an invariant `parseListQuery` guarantees: a bug, answer 500 (never sent to the
+ * client). Startup problems are `ResourceDefinitionError`s instead (WP1.1 review I7).
+ */
 export class QueryCompileError extends Error {
   override readonly name = 'QueryCompileError';
 }
@@ -58,7 +76,9 @@ export interface ListQueryOptions {
 
 /**
  * Compiles list queries for one resource. Create it once per resource at startup: it cross-checks
- * the whitelist with the Prisma metadata and throws `QueryCompileError` on any mismatch.
+ * the whitelist with the Prisma metadata and throws one `ResourceDefinitionError` listing every
+ * mismatch (unknown or non-scalar fields, nullability, `select` keys that are not columns, string
+ * operators on non-text native types…).
  */
 export interface ListQueryCompiler {
   readonly whitelist: ResourceWhitelist;
@@ -79,8 +99,11 @@ export function createListQueryCompiler(
   whitelist: ResourceWhitelist,
   metadata: ModelMetadata,
 ): ListQueryCompiler {
-  const paths = resolvePaths(whitelist, metadata);
-  const select = compileSelect(whitelist);
+  const issues: string[] = [];
+  const paths = resolvePaths(whitelist, metadata, issues);
+  const select = selectFor(whitelist, metadata, issues);
+  if (issues.length > 0)
+    throw new ResourceDefinitionError(whitelist.resource, [...new Set(issues)]);
 
   const info = (path: string): PathInfo => {
     const found = paths.get(path);
@@ -163,20 +186,135 @@ export function compileListQuery(
 /**
  * `select` for a resource's records (docs/protocol.md §2): exactly the record schema's keys
  * (`whitelist.select`), plus each `belongsTo` relation with its `select` (`id`, title and the
- * attributes columns show).
+ * attributes columns show). Every key is checked against the metadata (WP1.1 review I4): a record
+ * key must be a column of the model and a relation key a column of the target, never a relation
+ * (which would select a whole to-many relation) nor `_count`. Throws `ResourceDefinitionError`.
  */
-export function compileSelect(whitelist: ResourceWhitelist): SelectInput {
+export function compileSelect(whitelist: ResourceWhitelist, metadata: ModelMetadata): SelectInput {
+  const issues: string[] = [];
+  const select = selectFor(whitelist, metadata, issues);
+  if (issues.length > 0)
+    throw new ResourceDefinitionError(whitelist.resource, [...new Set(issues)]);
+  return select;
+}
+
+function selectFor(
+  whitelist: ResourceWhitelist,
+  metadata: ModelMetadata,
+  issues: string[],
+): SelectInput {
+  const model = getModelMeta(metadata, whitelist.model);
   const select: Record<string, true | { select: SelectInput }> = {};
-  for (const key of whitelist.select) define(select, key, true);
+  for (const key of whitelist.select) {
+    if (model) checkColumn(model, key, `select: "${key}"`, issues);
+    define(select, key, true);
+  }
   for (const [name, relation] of whitelist.relations) {
     if (Object.hasOwn(select, name)) {
-      throw new QueryCompileError(`Relation "${name}" collides with a record field`);
+      issues.push(`relation "${name}" collides with a record field`);
+      continue;
     }
+    const target = getModelMeta(metadata, relation.model);
+    if (!target) issues.push(`relation "${name}": model ${relation.model} is not in the metadata`);
     const nested: Record<string, true> = {};
-    for (const key of relation.select) define(nested, key, true);
+    for (const key of relation.select) {
+      if (target) checkColumn(target, key, `relation "${name}" select: "${key}"`, issues);
+      define(nested, key, true);
+    }
     define(select, name, { select: nested });
   }
   return select;
+}
+
+/** A selectable key: a scalar or enum column (lists of scalars too), never a relation. */
+function checkColumn(model: ModelMeta, key: string, where: string, issues: string[]): void {
+  const meta = getFieldMeta(model, key);
+  if (!meta) issues.push(`${where} is not a field of model ${model.name}`);
+  else if (meta.kind !== 'scalar' && meta.kind !== 'enum') {
+    issues.push(
+      `${where} is a ${meta.kind === 'object' ? 'relation' : meta.kind} field of ${model.name}, not a column`,
+    );
+  }
+}
+
+/**
+ * Unique `where` for `update`/`delete`/`findUnique` of one record inside a scope (WP1.1 review I1):
+ * `{ id, AND: [scope] }`. Prisma rejects a plain `andWhere(scope, { id })` there (it needs a unique
+ * input: 500), and with this form a record outside the scope is P2025 → 404 (docs/protocol.md
+ * §11.2). The scope is checked with `assertWhere`, so a bad scope fails closed.
+ */
+export function uniqueWhere(
+  scope: WhereInput | undefined,
+  id: RecordId,
+  idField = 'id',
+): WhereInput {
+  if (typeof id !== 'string' && typeof id !== 'number') {
+    throw new QueryCompileError('A record id must be a string or a number');
+  }
+  const where: Record<string, unknown> = {};
+  define(where, idField, id);
+  if (scope === undefined) return where;
+  assertWhere(scope, 'scope');
+  if (Object.keys(scope).length > 0) where.AND = [scope];
+  return where;
+}
+
+/**
+ * `GET /:resource/options/:relation` (docs/protocol.md §10.4, WP1.1 review I7) on the target
+ * model: `search` with §6 semantics on `relation.searchFields`, or the records of `ids`, ANDed with
+ * the target's scope; ordered by `titleAttribute` then `id`; at most `MAX_OPTIONS` (all the `ids`).
+ * `query` comes from core's `parseOptionsQuery`; anything it cannot produce throws
+ * `QueryCompileError`. Map each row with `toOption(relation, row)`.
+ */
+export function compileOptionsQuery(
+  relation: WhitelistRelation,
+  query: ParsedOptionsQuery,
+  scope?: WhereInput,
+): CompiledOptionsQuery {
+  if (scope !== undefined) assertWhere(scope, 'scope');
+  const parts: WhereInput[] = scope ? [scope] : [];
+  let take = MAX_OPTIONS;
+  if (query.ids !== undefined) {
+    if (query.searchTerms.length > 0) {
+      throw new QueryCompileError('`search` and `ids` cannot be combined');
+    }
+    if (query.ids.length > MAX_IN_VALUES) throw new QueryCompileError('Too many ids');
+    for (const id of query.ids) {
+      if (!relation.idCodec.schema.safeParse(id).success) {
+        throw new QueryCompileError(`Invalid id for relation "${relation.name}"`);
+      }
+    }
+    parts.push({ id: { in: [...query.ids] } });
+    take = Math.max(query.ids.length, 1);
+  } else {
+    const search = compileSearchWhere(query.searchTerms, relation.searchFields);
+    if (search) parts.push(search);
+  }
+  const title = relation.titleAttribute;
+  const orderBy: OrderByInput[] =
+    title === 'id' ? [{ id: 'asc' }] : [{ [title]: 'asc' }, { id: 'asc' }];
+  const select: Record<string, true> = { id: true };
+  define(select, title, true);
+  return { where: and(parts), orderBy, take, select };
+}
+
+/**
+ * A row of `compileOptionsQuery` → `{ value, label }`. The label is `String(title)`; a `null` or
+ * empty title reads `#<id>` (WP1.0 review N8), so an option is never labelled "null".
+ */
+export function toOption(relation: WhitelistRelation, row: unknown): RelationOption {
+  if (typeof row !== 'object' || row === null) throw new QueryCompileError('Expected a row');
+  const record = row as Record<string, unknown>;
+  const id = record.id;
+  const value = typeof id === 'bigint' ? id.toString() : id;
+  if (typeof value !== 'string' && typeof value !== 'number') {
+    throw new QueryCompileError('An option row has no id');
+  }
+  const title = Object.hasOwn(record, relation.titleAttribute)
+    ? record[relation.titleAttribute]
+    : undefined;
+  const label = title === null || title === undefined ? '' : String(title);
+  return { value, label: label === '' ? `#${value}` : label };
 }
 
 /**
@@ -276,21 +414,61 @@ export function compileSearchWhere(
 
 // ── internals ──
 
+/**
+ * `@db.*` types a `string` field may have: Prisma compiles string operators and search to
+ * `ILIKE`/`LOWER(…)`, which Postgres only defines on text types. `@db.Uuid`, `@db.Inet`… would fail
+ * at runtime (500), so they are a startup error (WP1.1 review I3).
+ */
+const TEXT_NATIVE_TYPES = new Set(['Text', 'VarChar', 'Char', 'Citext']);
+/** `@db.*` types where a `date`/`datetime` filter (whole UTC days, instants) has no meaning. */
+const NON_TEMPORAL_NATIVE_TYPES = new Set(['Time', 'Timetz']);
+
+function nativeTypeIssue(
+  field: WhitelistField,
+  meta: FieldMeta,
+  where: string,
+): string | undefined {
+  const native = meta.nativeType?.[0];
+  if (native === undefined) return undefined;
+  const filtered = field.filterable || field.searchable;
+  if (field.type === 'string' && filtered && !TEXT_NATIVE_TYPES.has(native)) {
+    return `${where} is String @db.${native}: string filters and search compile to ILIKE, which fails on ${native} columns (use an id codec such as uuidId() for keys, or drop the filter/search)`;
+  }
+  if (
+    (field.type === 'date' || field.type === 'datetime') &&
+    field.filterable &&
+    NON_TEMPORAL_NATIVE_TYPES.has(native)
+  ) {
+    return `${where} is DateTime @db.${native}: date filters work on whole days and instants, not on times of day (drop the filter)`;
+  }
+  return undefined;
+}
+
 function resolvePaths(
   whitelist: ResourceWhitelist,
   metadata: ModelMetadata,
+  issues: string[],
 ): Map<string, PathInfo> {
-  const model = getModelMeta(metadata, whitelist.model);
-  if (!model) throw new QueryCompileError(`Model ${whitelist.model} is not in the metadata`);
   const paths = new Map<string, PathInfo>();
+  const model = getModelMeta(metadata, whitelist.model);
+  if (!model) {
+    issues.push(`model ${whitelist.model} is not in the metadata`);
+    return paths;
+  }
   for (const [path, field] of whitelist.fields) {
-    if (field.path !== path) throw new QueryCompileError(`Whitelist key "${path}" ≠ field path`);
+    const where = `"${path}"`;
+    if (field.path !== path) {
+      issues.push(`whitelist key ${where} ≠ field path "${field.path}"`);
+      continue;
+    }
     const dot = path.indexOf('.');
     let info: PathInfo;
+    let meta: FieldMeta | undefined;
     if (dot < 0) {
-      const meta = getFieldMeta(model, path);
+      meta = getFieldMeta(model, path);
       if (!meta || (meta.kind !== 'scalar' && meta.kind !== 'enum') || meta.isList) {
-        throw new QueryCompileError(`${whitelist.model}.${path} is not a scalar field`);
+        issues.push(`${whitelist.model}.${path} is not a scalar field`);
+        continue;
       }
       info = {
         field,
@@ -303,20 +481,23 @@ function resolvePaths(
       const attribute = path.slice(dot + 1);
       const relation = whitelist.relations.get(relationName);
       if (!relation || field.relation !== relationName) {
-        throw new QueryCompileError(`"${path}" goes through an unknown relation`);
+        issues.push(`${where} goes through an unknown relation`);
+        continue;
       }
       const relationMeta = getFieldMeta(model, relationName);
       const target = getModelMeta(metadata, relation.model);
-      const meta = target ? getFieldMeta(target, attribute) : undefined;
+      meta = target ? getFieldMeta(target, attribute) : undefined;
       if (
         relationMeta?.kind !== 'object' ||
         relationMeta.isList ||
         relationMeta.type !== relation.model
       ) {
-        throw new QueryCompileError(`${whitelist.model}.${relationName} is not a to-one relation`);
+        issues.push(`${whitelist.model}.${relationName} is not a to-one relation`);
+        continue;
       }
       if (!meta || (meta.kind !== 'scalar' && meta.kind !== 'enum') || meta.isList) {
-        throw new QueryCompileError(`${relation.model}.${attribute} is not a scalar field`);
+        issues.push(`${relation.model}.${attribute} is not a scalar field`);
+        continue;
       }
       info = {
         field,
@@ -327,16 +508,40 @@ function resolvePaths(
       };
     }
     if (field.nullable !== (info.relationOptional || info.attributeNullable)) {
-      throw new QueryCompileError(
-        `"${path}": the whitelist says ${field.nullable ? '' : 'not '}nullable, the metadata disagrees`,
+      issues.push(
+        `${where}: the whitelist says ${field.nullable ? '' : 'not '}nullable, the metadata disagrees`,
       );
     }
+    const native = nativeTypeIssue(field, meta, where);
+    if (native) issues.push(native);
     paths.set(path, info);
   }
   for (const path of whitelist.search.fields) {
     const info = paths.get(path);
-    if (!info?.field.searchable || info.field.type !== 'string') {
-      throw new QueryCompileError(`Search field "${path}" is not a searchable string`);
+    if (info && (!info.field.searchable || info.field.type !== 'string')) {
+      issues.push(`search field "${path}" is not a searchable string`);
+    } else if (!info && !whitelist.fields.has(path)) {
+      issues.push(`search field "${path}" is not in the whitelist`);
+    }
+  }
+  // `options/:relation` searches and sorts the target's own columns (compileOptionsQuery).
+  for (const [name, relation] of whitelist.relations) {
+    const target = getModelMeta(metadata, relation.model);
+    if (!target) continue;
+    for (const attribute of new Set([relation.titleAttribute, ...relation.searchFields])) {
+      const where = `relation "${name}": "${relation.model}.${attribute}"`;
+      const meta = getFieldMeta(target, attribute);
+      if (meta?.kind !== 'scalar' || meta.isList || meta.type !== 'String') {
+        issues.push(`${where} must be a String column (option title / search)`);
+        continue;
+      }
+      const searched = relation.searchFields.includes(attribute);
+      const native = meta.nativeType?.[0];
+      if (searched && native !== undefined && !TEXT_NATIVE_TYPES.has(native)) {
+        issues.push(
+          `${where} is String @db.${native}: option search compiles to ILIKE, which fails on ${native} columns`,
+        );
+      }
     }
   }
   return paths;
