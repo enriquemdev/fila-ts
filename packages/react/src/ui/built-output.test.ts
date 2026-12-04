@@ -132,7 +132,9 @@ describe('built output (tsdown)', () => {
     const generated = compiler.build(candidates);
     // The utility selectors generated (one per rule), e.g. `.data-empty\:text-muted-foreground`.
     const selectors = new Set(
-      [...generated.matchAll(/^\s*(\.[^\s{,]+)[^{]*\{/gm)].map(([, selector]) => selector),
+      [...generated.matchAll(/^\s*(\.[^\s{,]+)[^{]*\{/gm)].flatMap(([, selector]) =>
+        selector ? [selector] : [],
+      ),
     );
     return { sources: compiler.sources, selectors };
   }
