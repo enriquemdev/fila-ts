@@ -110,24 +110,44 @@ A Refine `DataProvider` for the admin protocol ([docs/protocol.md](../../docs/pr
 
 | Method | Request |
 |---|---|
-| `getList` | `GET {api}/{resource}?page&perPage&sort&search&filters` (`serializeListQuery`). The `$search` pseudo-filter becomes `search=`. `page`/`perPage` are clamped to `MAX_PAGE`/`MAX_PER_PAGE`, `search` to `MAX_STRING_LENGTH` and `MAX_SEARCH_TERMS`, duplicate sorters dropped. |
+| `getList` | `GET {api}/{resource}?page&perPage&sort&search&filters` (`serializeListQuery`). The `$search` pseudo-filter becomes `search=`: NUL characters (`\u0000`) are stripped, length is bounded to `MAX_STRING_LENGTH` Unicode code points (never splitting surrogate pairs) and `MAX_SEARCH_TERMS` terms (when `splitSearchTerms` is true), and `search` is omitted when the resource has no searchable fields. `page`/`perPage` are clamped to `MAX_PAGE`/`MAX_PER_PAGE` (views must still clamp their own state, review I2). Sorters are deduplicated, filtered to sortable fields when `resources` is passed, and capped at `MAX_SORTERS` (first ones win). Filter conditions without a string `field` (and `$search` nested inside `and`/`or`) are dropped. |
 | | `pagination.mode` `off`/`client`: `page=1&perPage=MAX_PER_PAGE`, and the call **fails** (`too_many_records`) if `total` is larger (no silent truncation, N7). |
-| `getMany` | `getList` with `filters=[{"field":"id","operator":"in",…}]`, chunked by `MAX_IN_VALUES` ids and 4 KB of encoded URL, in parallel; reordered as requested, missing ids omitted. |
-| `getOne`, `create`, `update`, `deleteOne` | `GET`/`POST`/`PATCH`/`DELETE` `{api}/{resource}[/{id}]` (ids URL-encoded). |
-| `deleteMany` | `POST {api}/{resource}/bulk/delete { ids }` (one request, all or nothing). |
-| `custom` | Any method on a URL **relative to `apiUrl`** (or absolute inside it; anything else is refused, as the headers may carry credentials). `query` values are stringified, arrays joined with `,`; `sorters`/`filters` use the protocol format. |
+| `getMany` | `getList` with `filters=[{"field":"id","operator":"in",…}]`, chunked by `MAX_IN_VALUES` ids and 4 KB of encoded URL, at most `GET_MANY_MAX_CONCURRENCY` (4) requests in flight; reordered as requested (canonicalized via `resource.id.filterSchema` when `resources` is passed, e.g. uppercase UUIDs), missing ids omitted. |
+| `getOne`, `create`, `update`, `deleteOne` | `GET`/`POST`/`PATCH`/`DELETE` `{api}/{resource}[/{id}]` (ids URL-encoded; empty, `.` and `..` segments are rejected as `invalid_request`). |
+| `deleteMany` | `POST {api}/{resource}/bulk/delete { ids }` (one request, all or nothing). Returns `{ data, count }` where `count` is the server's actual deleted count (may be less than `ids.length`). |
+| `custom` | Any method on a URL **relative to `apiUrl`** (or absolute inside it; anything else is refused, as the headers may carry credentials). `GET`/`HEAD` requests with a `payload` are rejected as `invalid_request` before `fetch`. `query` values are stringified, arrays joined with `,`; `sorters`/`filters` use the protocol format (with the same client bounds). |
 
-Options: `apiUrl`, `resources` (bounds search per resource, enables `validateQueries`), `fetch`,
-`headers` (object or `() => HeadersInit | Promise<HeadersInit>`, e.g. a fresh token; `meta.headers` is
-ignored on purpose, because Refine fills `meta` from the page's query string and a crafted link could
-otherwise set `Authorization`), `credentials` (`'include'` for cookie auth on another origin), and
-`validateQueries` (dev aid: `console.warn` what the server would reject, using the client whitelist).
-React Query's abort signal is passed to `fetch`.
+Options: `apiUrl`, `resources` (recommended: lets the provider drop non-sortable sorters and
+unsupported `$search`, respect `splitSearchTerms: false` — without `resources`, `search` is split
+and capped at `MAX_SEARCH_TERMS`, the protocol default — canonicalize `getMany` ids, and enable
+`validateQueries`), `fetch`, `headers` (object or `() => HeadersInit | Promise<HeadersInit>`, e.g.
+a fresh token; rejections are wrapped as `FilaHttpError` unless already one or an `AbortError`;
+`meta.headers` is ignored on purpose, because Refine fills `meta` from the page's query string and
+a crafted link could otherwise set `Authorization`), `credentials` (`'include'` for cookie auth on
+another origin), and `validateQueries` (dev aid, defaults to `true` when `NODE_ENV === 'development'`:
+`console.warn` **once** per issue about anything dropped/bounded on the client or anything
+`parseListQuery` would reject). React Query's abort signal is passed to `fetch`.
 
-Relation options (`GET {api}/{resource}/options/{relation}`, §10.4): `relationOptionsParams({ resource,
-relation, search | ids })` builds the `custom` params (for `useCustom`), and
-`fetchRelationOptions(dataProvider, request)` fetches them, chunking `ids` by `MAX_OPTIONS` and keeping
-their order.
+Relation options (`GET {api}/{resource}/options/{relation}`, §10.4):
+- `relationOptionsParams({ resource, relation, search | ids })` returns `RelationOptionsParams | null`:
+  - returns `null` when `ids` is empty (`ids: []`), so callers never send `?ids=` (which the server
+    would treat as absent and answer with the first `MAX_OPTIONS` records);
+  - strips NUL characters from `search` and bounds it to `MAX_STRING_LENGTH` Unicode code points;
+  - rejects `ids` + `search` together, `ids.length > MAX_OPTIONS`, and empty/`.`/`..` segments.
+- Usage with Refine 5's `useCustom` (note that `useCustom` reads `config.query` and `queryOptions.enabled`):
+
+```tsx
+const params = relationOptionsParams({ resource: 'orders', relation: 'customer', ids });
+const { result, query } = useCustom<OptionsResponse, FilaHttpError>({
+  url: params?.url ?? '',
+  method: 'get',
+  config: params ? { query: params.query } : undefined,
+  queryOptions: { enabled: params !== null },
+});
+```
+
+- `fetchRelationOptions(dataProvider, request)` fetches them directly, returning `[]` without
+  requesting when `ids: []`, chunking `ids` by `MAX_OPTIONS` and keeping their order.
 
 ### Errors
 
