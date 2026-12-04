@@ -4,7 +4,9 @@ export {
   createFilaDataProvider,
   type FilaDataProvider,
   type FilaDataProviderOptions,
+  type FilaDeleteManyResponse,
   type FilaHeaders,
+  GET_MANY_MAX_CONCURRENCY,
   GET_MANY_MAX_ENCODED_FILTER_LENGTH,
 } from './data/data-provider.ts';
 export {
@@ -15,10 +17,16 @@ export {
   shouldRetryRequest,
   toFilaHttpError,
 } from './data/errors.ts';
-export { type ResolvedListQuery, type ToListQueryParams, toListQuery } from './data/list-query.ts';
+export {
+  type ListQueryWarning,
+  type ResolvedListQuery,
+  type ToListQueryParams,
+  toListQuery,
+} from './data/list-query.ts';
 export { createFilaQueryClient, filaQueryClientConfig } from './data/query-client.ts';
 export {
   fetchRelationOptions,
+  type RelationOptionsParams,
   type RelationOptionsRequest,
   relationOptionsParams,
 } from './data/relation-options.ts';

@@ -207,15 +207,17 @@ describe('getList', () => {
     await search('customers', words.join(' '));
     await search('notes', words.join(' ')); // splitSearchTerms: false → one term, kept whole
     await search('customers', 'x'.repeat(MAX_STRING_LENGTH + 20));
-    await search('customers', `${'x'.repeat(MAX_STRING_LENGTH - 1)}😀`); // never half an emoji
+    await search('customers', `${'x'.repeat(MAX_STRING_LENGTH - 1)}😀`); // 255 code points: fits
+    await search('customers', `${'x'.repeat(MAX_STRING_LENGTH)}😀`); // 256 code points: never half an emoji
     await search('customers', '   ');
 
     expect(query(fake.calls[0]).get('search')).toBe(words.slice(0, MAX_SEARCH_TERMS).join(' '));
     expect(query(fake.calls[1]).get('search')).toBe(words.join(' '));
     expect(query(fake.calls[2]).get('search')).toBe('x'.repeat(MAX_STRING_LENGTH));
-    expect(query(fake.calls[3]).get('search')).toBe('x'.repeat(MAX_STRING_LENGTH - 1));
-    expect(query(fake.calls[4]).has('search')).toBe(false);
-    for (const call of [fake.calls[0], fake.calls[2], fake.calls[3]]) {
+    expect(query(fake.calls[3]).get('search')).toBe(`${'x'.repeat(MAX_STRING_LENGTH - 1)}😀`);
+    expect(query(fake.calls[4]).get('search')).toBe('x'.repeat(MAX_STRING_LENGTH));
+    expect(query(fake.calls[5]).has('search')).toBe(false);
+    for (const call of [fake.calls[0], fake.calls[2], fake.calls[3], fake.calls[4]]) {
       expect(parseListQuery(query(call), deriveWhitelist(customers)).ok).toBe(true);
     }
     expect(parseListQuery(query(fake.calls[1]), deriveWhitelist(notes)).ok).toBe(true);
@@ -265,7 +267,16 @@ describe('getList', () => {
     await dp.getList({ resource: 'customers', sorters: [{ field: 'email', order: 'asc' }] });
     expect(warn).toHaveBeenCalledTimes(1);
     expect(String(warn.mock.calls[0]?.[0])).toContain('Sorting by "email" is not allowed');
-    expect(fake.calls).toHaveLength(1); // sent anyway
+    expect(query(fake.calls[0]).has('sort')).toBe(false);
+    expect(fake.calls).toHaveLength(1);
+
+    // Non-filterable field still reaches `parseListQuery` validation and warns once.
+    await dp.getList({
+      resource: 'customers',
+      filters: [{ field: 'name', operator: 'eq', value: 'Ada' }],
+    });
+    expect(warn).toHaveBeenCalledTimes(2);
+    expect(String(warn.mock.calls[1]?.[0])).toContain('Filtering by "name" is not allowed');
   });
 });
 
