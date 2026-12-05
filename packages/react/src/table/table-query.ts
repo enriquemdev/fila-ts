@@ -159,17 +159,33 @@ export function toCrudSorters(sort: readonly Sort[]): CrudSort[] {
   return sort.map(({ field, order }) => ({ field, order }));
 }
 
-/** Next sort when a column header is clicked: asc → desc → back to the resource's default. */
+function sameSort(a: readonly Sort[], b: readonly Sort[]): boolean {
+  return (
+    a.length === b.length && a.every((s, i) => s.field === b[i]?.field && s.order === b[i]?.order)
+  );
+}
+
+/**
+ * Next sort when a column header is clicked: asc → desc → back to the resource's default (a column
+ * that sorts descending by default goes asc → default). Landing on the default sort is no explicit
+ * sort: a `?sort=` equal to the default would look the same and refetch for nothing.
+ */
 export function nextSort(
   field: string,
   explicit: readonly Sort[],
   defaults: readonly Sort[],
 ): Sort[] {
-  const current = explicit.find((sort) => sort.field === field);
-  if (current) return current.order === 'asc' ? [{ field, order: 'desc' }] : [];
-  if (explicit.length === 0) {
+  // A sort that is the default one (hand-written link) is "no explicit sort".
+  const current = sameSort(explicit, defaults) ? [] : explicit;
+  const own = current.find((sort) => sort.field === field);
+  let next: Sort[];
+  if (own) {
+    next = own.order === 'asc' ? [{ field, order: 'desc' }] : [];
+  } else if (current.length === 0) {
     const byDefault = defaults.find((sort) => sort.field === field);
-    if (byDefault) return [{ field, order: byDefault.order === 'asc' ? 'desc' : 'asc' }];
+    next = [{ field, order: byDefault && byDefault.order === 'asc' ? 'desc' : 'asc' }];
+  } else {
+    next = [{ field, order: 'asc' }];
   }
-  return [{ field, order: 'asc' }];
+  return sameSort(next, defaults) ? [] : next;
 }
