@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
 import { render, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
+import axe from 'axe-core';
 import { describe, expect, it, vi } from 'vitest';
 import {
   Combobox,
+  ComboboxChip,
+  ComboboxChips,
   ComboboxContent,
   ComboboxEmpty,
   ComboboxInput,
@@ -122,5 +125,22 @@ describe('Combobox keyboard', () => {
     await user.click(screen.getByRole('button', { name: 'Borrar' }));
     expect(onValueChange).toHaveBeenLastCalledWith(null, expect.anything());
     expect(input.value).toBe('');
+  });
+
+  it('names the chip remove button (removeLabel) and passes axe', async () => {
+    const { container } = render(
+      <Combobox multiple defaultValue={['Apple', 'Pear']}>
+        <ComboboxChips>
+          <ComboboxChip removeLabel="Quitar">Apple</ComboboxChip>
+          <ComboboxChip>Pear</ComboboxChip>
+        </ComboboxChips>
+      </Combobox>,
+    );
+    expect(screen.getByRole('button', { name: 'Quitar' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Remove' })).toBeTruthy();
+    const results = await axe.run(container as unknown as axe.ElementContext, {
+      rules: { 'color-contrast': { enabled: false } },
+    });
+    expect(results.violations.map((v) => `${v.id}: ${v.help}`)).toEqual([]);
   });
 });
