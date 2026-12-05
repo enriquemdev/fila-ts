@@ -14,11 +14,11 @@ import { useDataProvider } from '@refinedev/core';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { cn } from 'cn';
 import { ChevronDownIcon, FilterXIcon, SearchIcon, XIcon } from 'lucide-react';
-import { useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Badge } from '../ui/badge.tsx';
 import { Button } from '../ui/button.tsx';
 import { Checkbox } from '../ui/checkbox.tsx';
-import type { DateOnlyRange } from '../ui/date-only.ts';
+import { createDateOnlyFormatter, type DateOnly, type DateOnlyRange } from '../ui/date-only.ts';
 import { DateRangePicker } from '../ui/date-picker.tsx';
 import { Input } from '../ui/input.tsx';
 import {
@@ -30,6 +30,7 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover.tsx';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select.tsx';
 import { Spinner } from '../ui/spinner.tsx';
+import { boundSearchInput } from './bound-input.ts';
 import {
   filterKey,
   filterLabel,
@@ -38,8 +39,12 @@ import {
   type TableFilterValue,
   type TableFilterValues,
 } from './filters.ts';
+import { DEFAULT_TABLE_LOCALE } from './format.ts';
 import { fetchFilterOptions } from './relation-options.ts';
+import { boundTableSearch } from './table-query.ts';
 import { useDebouncedInput } from './use-debounced-input.ts';
+
+type DateRangeFilterType = TableFilter & { type: 'dateRange' };
 
 export interface TableToolbarProps {
   resource: AnyResource;
@@ -49,6 +54,8 @@ export interface TableToolbarProps {
   filters: TableFilterValues;
   onFilterChange: (key: string, value: TableFilterValue | undefined) => void;
   onReset: () => void;
+  /** Locale of the date range filters (default `en-US`). */
+  locale?: string;
 }
 
 /** Search box and the resource's filters (select, ternary, date range, text), all in one row. */
@@ -60,7 +67,14 @@ export function TableToolbar({
   filters,
   onFilterChange,
   onReset,
+  locale = DEFAULT_TABLE_LOCALE,
 }: TableToolbarProps) {
+  // Reset also discards what was typed and not yet committed (review WP1.5 I4).
+  const [resetToken, setResetToken] = useState(0);
+  const resetAll = () => {
+    setResetToken((token) => token + 1);
+    onReset();
+  };
   const active = Object.values(filters).some((value) => !isEmptyFilterUiValue(value));
   const searchable = resource.table.search.length > 0;
   if (!searchable && resource.table.filters.length === 0) return null;
@@ -74,6 +88,8 @@ export function TableToolbar({
           label={`Search ${resource.pluralLabel.toLowerCase()}`}
           value={search}
           onChange={onSearchChange}
+          splitTerms={resource.table.splitSearchTerms}
+          resetToken={resetToken}
         />
       )}
       {resource.table.filters.map((filter) => {
@@ -86,11 +102,13 @@ export function TableToolbar({
             filter={filter}
             value={filters[key]}
             onChange={(value) => onFilterChange(key, value)}
+            locale={locale}
+            resetToken={resetToken}
           />
         );
       })}
       {(active || search.trim() !== '') && (
-        <Button variant="ghost" onClick={onReset}>
+        <Button variant="ghost" onClick={resetAll}>
           <FilterXIcon data-icon="inline-start" aria-hidden />
           Reset
         </Button>
@@ -103,12 +121,19 @@ function SearchBox({
   label,
   value,
   onChange,
+  splitTerms,
+  resetToken,
 }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
+  splitTerms: boolean;
+  resetToken: number;
 }) {
-  const { draft, setDraft, flush } = useDebouncedInput(value, onChange);
+  // What reaches the table (and the URL) is what the server accepts: trimmed, bounded, at most
+  // MAX_SEARCH_TERMS terms (review WP1.5 I2).
+  const normalize = useCallback((raw: string) => boundTableSearch(raw, splitTerms), [splitTerms]);
+  const { draft, setDraft, flush } = useDebouncedInput(value, onChange, { normalize, resetToken });
   const inputRef = useRef<HTMLInputElement>(null);
   return (
     <InputGroup className="w-full sm:w-64">
@@ -121,7 +146,7 @@ function SearchBox({
         aria-label={label}
         placeholder="Search…"
         value={draft}
-        onChange={(event) => setDraft(event.target.value)}
+        onChange={(event) => setDraft(boundSearchInput(event.target.value))}
         onKeyDown={(event) => {
           if (event.key === 'Enter') flush(draft);
         }}
@@ -150,6 +175,8 @@ interface FilterControlProps<F extends TableFilter = TableFilter> {
   filter: F;
   value: TableFilterValue | undefined;
   onChange: (value: TableFilterValue | undefined) => void;
+  locale: string;
+  resetToken: number;
 }
 
 function FilterControl(props: FilterControlProps) {
@@ -166,44 +193,71 @@ function FilterControl(props: FilterControlProps) {
     case 'ternary':
       return <TernaryFilterControl {...(props as FilterControlProps<TernaryFilter>)} />;
     case 'dateRange':
-      return (
-        <DateRangePicker
-          aria-label={filterLabel(filter)}
-          placeholder={filterLabel(filter)}
-          calendarLabel={`${filterLabel(filter)}: choose a date range`}
-          className="w-auto min-w-40"
-          value={(props.value as DateOnlyRange | null | undefined) ?? null}
-          onValueChange={(range) => props.onChange(range ?? undefined)}
-        />
-      );
+      return <DateRangeFilter {...(props as FilterControlProps<DateRangeFilterType>)} />;
     case 'text':
       return (
         <TextFilterInput
           label={filterLabel(filter)}
           value={(props.value as string | undefined) ?? ''}
           onChange={(text) => props.onChange(text === '' ? undefined : text)}
+          resetToken={props.resetToken}
         />
       );
   }
+}
+
+/** The range as the picker's trigger shows it (its text is part of the accessible name). */
+function rangeText(range: DateOnlyRange, format: (value: DateOnly) => string): string {
+  return range.to ? `${format(range.from)} – ${format(range.to)}` : format(range.from);
+}
+
+function DateRangeFilter({
+  filter,
+  value,
+  onChange,
+  locale,
+}: FilterControlProps<DateRangeFilterType>) {
+  const label = filterLabel(filter);
+  const format = useMemo(() => createDateOnlyFormatter(locale), [locale]);
+  const range = (value as DateOnlyRange | null | undefined) ?? null;
+  return (
+    <DateRangePicker
+      // WCAG 2.5.3: with a range selected the button's text is the range, so the name starts
+      // with the filter's label and still contains that text.
+      aria-label={range ? `${label}: ${rangeText(range, format)}` : label}
+      placeholder={label}
+      calendarLabel={`${label}: choose a date range`}
+      className="w-auto min-w-40"
+      formatDate={format}
+      value={range}
+      onValueChange={(next) => onChange(next ?? undefined)}
+    />
+  );
 }
 
 function TextFilterInput({
   label,
   value,
   onChange,
+  resetToken,
 }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
+  resetToken: number;
 }) {
-  const { draft, setDraft, flush } = useDebouncedInput(value, onChange);
+  // Spaces are part of a text filter ("Ada " is not "Adaline"): only NUL and the length are bounded.
+  const { draft, setDraft, flush } = useDebouncedInput(value, onChange, {
+    normalize: boundSearchInput,
+    resetToken,
+  });
   return (
     <Input
       aria-label={label}
       placeholder={label}
       className="w-40"
       value={draft}
-      onChange={(event) => setDraft(event.target.value)}
+      onChange={(event) => setDraft(boundSearchInput(event.target.value))}
       onKeyDown={(event) => {
         if (event.key === 'Enter') flush(draft);
       }}
@@ -388,7 +442,13 @@ function MultiSelectFilter({
 }
 
 /** Select filter on a `belongsTo` foreign key: options searched through `options/:relation`. */
-function RelationFilter({ resource, filter, value, onChange }: FilterControlProps<SelectFilter>) {
+function RelationFilter({
+  resource,
+  filter,
+  value,
+  onChange,
+  resetToken,
+}: FilterControlProps<SelectFilter>) {
   const relation = filter.relation as string;
   const label = filterLabel(filter);
   const values = (Array.isArray(value) ? value : []) as readonly ScalarValue[];
@@ -396,27 +456,43 @@ function RelationFilter({ resource, filter, value, onChange }: FilterControlProp
   const dataProvider = useDataProvider()();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
-  const { draft, setDraft } = useDebouncedInput(query, setQuery);
+  const { draft, setDraft } = useDebouncedInput(query, setQuery, { resetToken });
 
-  // Labels of what is selected (from the URL or picked here); remembered once known.
+  // Labels of what is selected (from the URL or picked here), remembered once known. Filled from
+  // effects, never while rendering: two answers that disagree on a label would overwrite each
+  // other on every render (review WP1.5 I1).
   const [known, setKnown] = useState<ReadonlyMap<string, string>>(new Map());
-  const remember = (options: readonly RelationOption[]) => {
-    if (options.every((o) => known.get(String(o.value)) === o.label)) return;
+  const [asked, setAsked] = useState<ReadonlySet<string>>(new Set());
+  const remember = useCallback((options: readonly RelationOption[]) => {
     setKnown((previous) => {
-      const next = new Map(previous);
-      for (const option of options) next.set(String(option.value), option.label);
-      return next;
+      let next: Map<string, string> | undefined;
+      for (const option of options) {
+        const key = String(option.value);
+        if (previous.get(key) === option.label) continue;
+        next ??= new Map(previous);
+        next.set(key, option.label);
+      }
+      return next ?? previous;
     });
-  };
-  const missing = values.filter((v) => !known.has(String(v)));
+  }, []);
+  // Ids the API was already asked about are not asked again, found or not (an id that is gone or
+  // out of scope would otherwise be requested after every answer).
+  const missing = values.filter((v) => !known.has(String(v)) && !asked.has(String(v)));
   const labels = useQuery({
     queryKey: ['fila-ts', 'filter-options', resource.name, relation, 'ids', missing.map(String)],
-    queryFn: ({ signal }) =>
-      fetchFilterOptions(dataProvider, { resource, relation, ids: missing, signal }),
+    queryFn: async ({ signal }) => ({
+      ids: missing.map(String),
+      options: await fetchFilterOptions(dataProvider, { resource, relation, ids: missing, signal }),
+    }),
     enabled: missing.length > 0,
     staleTime: 60_000,
   });
-  if (labels.data) remember(labels.data);
+  const labelsData = labels.data;
+  useEffect(() => {
+    if (!labelsData) return;
+    remember(labelsData.options);
+    setAsked((previous) => new Set([...previous, ...labelsData.ids]));
+  }, [labelsData, remember]);
 
   const results = useQuery({
     queryKey: ['fila-ts', 'filter-options', resource.name, relation, 'search', query],
@@ -426,7 +502,10 @@ function RelationFilter({ resource, filter, value, onChange }: FilterControlProp
     placeholderData: keepPreviousData,
     staleTime: 30_000,
   });
-  if (results.data) remember(results.data);
+  const resultsData = results.data;
+  useEffect(() => {
+    if (resultsData) remember(resultsData);
+  }, [resultsData, remember]);
 
   const options = useMemo<SelectOption[]>(() => {
     const list: SelectOption[] = [];

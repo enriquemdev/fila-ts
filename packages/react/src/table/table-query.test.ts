@@ -161,6 +161,40 @@ describe('readTableQuery / writeTableQuery', () => {
   });
 });
 
+describe('search and text bounds in the URL and the request (review WP1.5 I2)', () => {
+  const nine = 'w1 w2 w3 w4 w5 w6 w7 w8 w9';
+  it('the URL always passes parseListQuery and carries what the request sends', () => {
+    const state = { ...defaultTableQuery(orders), search: `${'é'.repeat(300)}\u0000` };
+    const written = writeTableQuery(state, orders);
+    expect(Array.from(written.get('search') ?? '')).toHaveLength(255);
+    expect(parseListQuery(written, whitelist).ok).toBe(true);
+
+    const many = { ...defaultTableQuery(orders), search: nine };
+    const manyWritten = writeTableQuery(many, orders);
+    expect(manyWritten.get('search')).toBe('w1 w2 w3 w4 w5 w6 w7 w8');
+    expect(parseListQuery(manyWritten, whitelist).ok).toBe(true);
+    expect(toCrudFilters(many, orders)).toEqual([
+      { field: '$search', operator: 'contains', value: 'w1 w2 w3 w4 w5 w6 w7 w8' },
+    ]);
+  });
+
+  it('reads a hand-written search with too many terms as the server would take it', () => {
+    expect(read(`search=${encodeURIComponent(nine)}`).search).toBe('w1 w2 w3 w4 w5 w6 w7 w8');
+  });
+
+  it('bounds a text filter value', () => {
+    const reference = orders.table.filters[6] as TableFilter;
+    expect(toFilterCondition(reference, `${'a'.repeat(300)}\u0000`)).toEqual({
+      field: 'reference',
+      operator: 'startswith',
+      value: 'a'.repeat(255),
+    });
+    expect(toFilterCondition(reference, '\u0000')).toBeUndefined();
+    // Spaces are part of the value.
+    expect(toFilterCondition(reference, 'ORD ')?.value).toBe('ORD ');
+  });
+});
+
 describe('toCrudFilters', () => {
   it('gives null/nnull a dummy value (Refine drops conditions without one) and adds $search', () => {
     const filters = toCrudFilters(

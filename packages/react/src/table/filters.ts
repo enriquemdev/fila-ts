@@ -14,6 +14,7 @@ import {
   type WhitelistField,
 } from '@fila-ts/core';
 import { type DateOnlyRange, isDateOnly } from '../ui/date-only.ts';
+import { boundSearchInput } from './bound-input.ts';
 
 /** A condition (never a group): what a table filter produces. */
 export interface FilterCondition {
@@ -95,8 +96,12 @@ export function toFilterCondition(
       const range = value as DateOnlyRange;
       return { field, operator: 'between', value: [range.from || null, range.to || null] };
     }
-    case 'text':
-      return { field, operator: filter.operator ?? 'contains', value: value as string };
+    case 'text': {
+      // Never longer than the server accepts, and no NUL (a paste cannot turn the table into a 400).
+      const text = boundSearchInput(value as string);
+      if (text === '') return undefined;
+      return { field, operator: filter.operator ?? 'contains', value: text };
+    }
   }
 }
 

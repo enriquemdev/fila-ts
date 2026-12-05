@@ -14,7 +14,6 @@ import {
   MAX_PAGE,
   MAX_PER_PAGE,
   MAX_SORTERS,
-  MAX_STRING_LENGTH,
   parseListQuery,
   type ResourceWhitelist,
   SEARCH_FILTER_FIELD,
@@ -22,12 +21,15 @@ import {
   serializeListQuery,
 } from '@fila-ts/core';
 import type { CrudFilter, CrudSort } from '@refinedev/core';
+import { boundSearch } from '../data/list-query.ts';
 import {
   type FilterCondition,
   fromFilterConditions,
   type TableFilterValues,
   toFilterConditions,
 } from './filters.ts';
+
+export { boundSearchInput } from './bound-input.ts';
 
 export interface TableQueryState {
   /** 1-based. */
@@ -58,11 +60,13 @@ function readInt(raw: string | undefined, max: number): number | undefined {
   return value >= 1 ? Math.min(value, max) : undefined;
 }
 
-/** Strips NUL and bounds to `MAX_STRING_LENGTH` code points (never splitting a pair). */
-export function boundSearchInput(value: string): string {
-  const clean = value.replaceAll('\u0000', '');
-  const points = Array.from(clean);
-  return points.length > MAX_STRING_LENGTH ? points.slice(0, MAX_STRING_LENGTH).join('') : clean;
+/**
+ * The search as the server accepts it (docs/protocol.md §6) and the data provider sends it:
+ * trimmed, no NUL, at most `MAX_STRING_LENGTH` code points and `MAX_SEARCH_TERMS` terms. The URL
+ * and the request are written from this, so they never disagree (review WP1.5 I2).
+ */
+export function boundTableSearch(value: string, splitTerms: boolean): string {
+  return boundSearch(value, splitTerms) ?? '';
 }
 
 export function defaultTableQuery(resource: AnyResource): TableQueryState {
@@ -89,7 +93,9 @@ export function readTableQuery(
 
   const rawSearch = readParam(params, 'search');
   const search =
-    rawSearch !== undefined && resource.table.search.length > 0 ? boundSearchInput(rawSearch) : '';
+    rawSearch !== undefined && resource.table.search.length > 0
+      ? boundTableSearch(rawSearch, resource.table.splitSearchTerms)
+      : '';
 
   const conditions: Filter[] = [];
   const rawFilters = readParam(params, 'filters');
@@ -122,7 +128,7 @@ export function readTableQuery(
  * resource's page size, no sort, no search, no filters): a table in its default state has no query.
  */
 export function writeTableQuery(state: TableQueryState, resource: AnyResource): URLSearchParams {
-  const search = state.search.trim();
+  const search = boundTableSearch(state.search, resource.table.splitSearchTerms);
   const filters = toFilterConditions(resource.table.filters, state.filters) as Filter[];
   return serializeListQuery({
     ...(state.page !== 1 ? { page: state.page } : {}),
@@ -150,7 +156,7 @@ export function toCrudFilters(state: TableQueryState, resource: AnyResource): Cr
         ? { ...condition, value: true }
         : condition) as CrudFilter,
   );
-  const search = state.search.trim();
+  const search = boundTableSearch(state.search, resource.table.splitSearchTerms);
   if (search) filters.push({ field: SEARCH_FILTER_FIELD, operator: 'contains', value: search });
   return filters;
 }

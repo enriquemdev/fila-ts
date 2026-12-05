@@ -311,6 +311,7 @@ export function ResourceTable({
         filters={state.filters}
         onFilterChange={setFilter}
         onReset={reset}
+        locale={locale}
       />
       {selectedIds.length > 0 && (
         <BulkActionsBar
