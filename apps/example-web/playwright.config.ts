@@ -3,7 +3,8 @@ import { defineConfig, devices } from '@playwright/test';
 
 /**
  * Playwright e2e for the admin. Starts its own API (port 4100, database fila_test) and a production
- * build of this app (port 3100, built into .next-e2e with the test API URL), so it never touches
+ * build of this app (port 3100, built into .next-e2e with the test API URL; ports and dir are
+ * overridable, see below), so it never touches
  * fila_dev nor a running `pnpm dev`. The database is migrated and seeded in global-setup.ts.
  *
  *   pnpm --filter @fila-ts/example-web test:e2e      (Postgres must be up: `pnpm db:up`)
@@ -16,8 +17,12 @@ try {
   process.loadEnvFile(new URL('../example-api/.env', import.meta.url));
 } catch {}
 
-const API_PORT = 4100;
-const WEB_PORT = 3100;
+// Lanes and busy machines override the ports and the build dir: E2E_API_PORT, E2E_WEB_PORT,
+// E2E_NEXT_DIST_DIR. Specs read E2E_API_PORT too, so it is written back for them.
+const API_PORT = Number(process.env.E2E_API_PORT ?? 4100);
+const WEB_PORT = Number(process.env.E2E_WEB_PORT ?? 3100);
+const NEXT_DIST_DIR = process.env.E2E_NEXT_DIST_DIR ?? '.next-e2e';
+process.env.E2E_API_PORT = String(API_PORT);
 const API_URL = `http://localhost:${API_PORT}/api/admin`;
 const WEB_URL = `http://localhost:${WEB_PORT}`;
 export const TEST_DATABASE_URL =
@@ -68,10 +73,11 @@ export default defineConfig({
       name: 'web',
       cwd: root,
       command:
-        'pnpm turbo run build --filter=@fila-ts/react --output-logs=errors-only && pnpm --filter @fila-ts/example-web exec next build && pnpm --filter @fila-ts/example-web exec next start --port 3100',
+        'pnpm turbo run build --filter=@fila-ts/react --output-logs=errors-only && pnpm --filter @fila-ts/example-web exec next build && pnpm --filter @fila-ts/example-web exec next start --port ' +
+        WEB_PORT,
       url: `${WEB_URL}/admin`,
       env: {
-        NEXT_DIST_DIR: '.next-e2e',
+        NEXT_DIST_DIR,
         NEXT_PUBLIC_API_URL: API_URL,
         NEXT_TELEMETRY_DISABLED: '1',
       },

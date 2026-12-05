@@ -7,7 +7,8 @@ source-projects/
 # Build output and caches
 dist/
 .next/
-.next-e2e/
+.next-e2e*/
+.next-dev*/
 next-env.d.ts
 *.tsbuildinfo
 .turbo/
