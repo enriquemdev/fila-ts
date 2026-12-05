@@ -207,6 +207,25 @@ describe('ResourceTable mounted in FilaPanel', () => {
     ).toBe('none');
   });
 
+  it('ignores the query of another page and canonicalizes a dirty URL it navigates to (review WP1.5 I6)', async () => {
+    renderTable();
+    const grid = await table();
+    await within(grid).findByRole('link', { name: 'Product 1' });
+    await waitFor(() => expect(listRequests).toHaveLength(1));
+
+    // Another page's parameters are not this table's state (no `Activity` hiding it here).
+    act(() => window.history.replaceState(null, '', '/admin/customers?search=ada&page=2'));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(listRequests).toHaveLength(1);
+    expect(window.location.search).toBe('?search=ada&page=2');
+
+    // A dirty link to this list is applied and rewritten to what the table shows.
+    act(() => window.history.replaceState(null, '', '/admin/products?perPage=500&sort=-nope'));
+    await waitFor(() => expect(window.location.search).toBe('?perPage=100'));
+    await waitFor(() => expect(listRequests.at(-1)?.searchParams.get('perPage')).toBe('100'));
+    expect(listRequests.at(-1)?.searchParams.has('sort')).toBe(false);
+  });
+
   it('resets the selection when the query changes, and bulk deletes the selection', async () => {
     renderTable();
     const grid = await table();

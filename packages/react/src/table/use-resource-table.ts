@@ -182,6 +182,9 @@ export function useResourceTable(resource: AnyResource) {
       // The router may still report a URL written before the latest change (fast typing): only a
       // URL that is the browser's current one is navigation.
       if (typeof window !== 'undefined') {
+        // Another page's query parameters (a table reused outside its own route, or one that
+        // is not hidden) are not this table's state (review WP1.5 I6).
+        if (!sameListPath(window.location.pathname, listPath)) return;
         const live = readTableQuery(
           new URLSearchParams(window.location.search),
           resource,
@@ -191,8 +194,10 @@ export function useResourceTable(resource: AnyResource) {
       }
       synced.current = urlKey;
       setState(urlState);
+      // A dirty link (page size past the maximum, unknown sort) shows the clamped state: rewrite it.
+      writeUrl(urlState);
     }
-  }, [stateKey, urlKey, state, urlState, writeUrl, setState, resource, whitelist]);
+  }, [stateKey, urlKey, state, urlState, writeUrl, setState, resource, whitelist, listPath]);
 
   // Selection: valid only for the query it was made in (page, size, sort, search, filters).
   const [selection, setSelectionState] = useState<{ key: string; rows: RowSelection }>({
