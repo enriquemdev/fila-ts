@@ -302,6 +302,8 @@ test('non-decimal number input preserves typed decimals and intermediate values 
   await expect(stock).toHaveValue('-');
   await page.getByRole('button', { name: 'Create' }).click();
   await expect(page.getByText('Stock must be a number')).toBeVisible();
+  await expect(stock).toBeFocused();
+  await stock.press('End');
   await stock.pressSequentially('5');
   await expect(stock).toHaveValue('-5');
   await page.getByRole('button', { name: 'Create' }).click();

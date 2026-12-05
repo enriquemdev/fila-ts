@@ -20,6 +20,60 @@ function currentHistoryIndex(): number | null {
   return typeof index === 'number' && Number.isFinite(index) ? index : null;
 }
 
+interface ActivePopStateGuard {
+  readonly token: symbol;
+  readonly stayPathname: string;
+  readonly staySearch: string;
+  readonly stayIndex: number | null;
+  readonly message: string;
+  readonly setWarnWhen: (value: boolean) => void;
+  readonly onDiscard: () => void;
+}
+
+let activePopStateGuard: ActivePopStateGuard | null = null;
+let popStateListenerAttached = false;
+
+function handleGlobalPopState(): void {
+  const guard = activePopStateGuard;
+  if (!guard) return;
+  // Ignore hash-only changes and our own `history.go(delta)` returning to the guarded URL.
+  if (
+    window.location.pathname === guard.stayPathname &&
+    window.location.search === guard.staySearch
+  ) {
+    return;
+  }
+  if (window.confirm(guard.message)) {
+    clearPopStateGuard(guard.token);
+    guard.setWarnWhen(false);
+    guard.onDiscard();
+  } else {
+    const nextIndex = currentHistoryIndex();
+    const delta =
+      guard.stayIndex !== null && nextIndex !== null && nextIndex !== guard.stayIndex
+        ? guard.stayIndex - nextIndex
+        : 1;
+    window.history.go(delta);
+  }
+}
+
+function setPopStateGuard(guard: ActivePopStateGuard): void {
+  activePopStateGuard = guard;
+  if (!popStateListenerAttached) {
+    window.addEventListener('popstate', handleGlobalPopState);
+    popStateListenerAttached = true;
+  }
+}
+
+function clearPopStateGuard(token: symbol): void {
+  if (activePopStateGuard?.token !== token) return;
+  activePopStateGuard = null;
+  if (popStateListenerAttached) {
+    window.removeEventListener('popstate', handleGlobalPopState);
+    popStateListenerAttached = false;
+  }
+}
+
 /**
  * Warns before closing/reloading the tab (`beforeunload`), following an in-app `<a>` link, or
  * traversing browser history (`popstate` back/forward) while `dirty` is true, and keeps Refine's
@@ -27,11 +81,14 @@ function currentHistoryIndex(): number | null {
  * do not survive React `<Activity mode="hidden">` caching.
  *
  * Known Next.js App Router limits (Next exposes no pre-navigation blocker API):
- * - On cancelled Back/Forward, `popstate` fires after the browser moves the history entry, so we
- *   restore the guarded entry with `history.go(delta)` (using `window.navigation.currentEntry.index`
- *   for exact Back/Forward/multi-step direction). Without the Navigation API, undo falls back to
- *   `history.go(1)` (handles Back; on Forward, keeping dirty state across `<Activity>` still lets
- *   returning via Back recover the draft).
+ * - Next's App Router registers its `popstate` listener before page components mount and hides
+ *   the outgoing page under `<Activity mode="hidden">` synchronously during `popstate`, tearing
+ *   down effects before a component-scoped `popstate` listener would run. Keeping the `popstate`
+ *   guard at module scope and deferring its teardown to the next macrotask lets it run in the same
+ *   `popstate` dispatch, prompt, and either call `onDiscard` or reverse the traversal with
+ *   `history.go(delta)` (using `window.navigation.currentEntry.index` for exact Back/Forward
+ *   direction). Without the Navigation API, undo falls back to `history.go(1)` (handles Back;
+ *   on Forward, keeping dirty state across `<Activity>` still lets returning via Back recover it).
  * - Imperative navigation (`router.push` / Refine `go()`) outside `<a>` clicks is not intercepted.
  */
 export function useUnsavedChangesGuard(
@@ -44,14 +101,30 @@ export function useUnsavedChangesGuard(
   const active = enabled && dirty;
   const onDiscardRef = useRef(onDiscard);
   onDiscardRef.current = onDiscard;
+  const tokenRef = useRef<symbol | null>(null);
 
   useEffect(() => {
     setWarnWhen(active);
-    if (!active) return;
+    if (!active) {
+      if (tokenRef.current) {
+        clearPopStateGuard(tokenRef.current);
+        tokenRef.current = null;
+      }
+      return;
+    }
 
-    const stayPathname = window.location.pathname;
-    const staySearch = window.location.search;
-    const stayIndex = currentHistoryIndex();
+    const token = Symbol('fila-unsaved-guard');
+    tokenRef.current = token;
+
+    setPopStateGuard({
+      token,
+      stayPathname: window.location.pathname,
+      staySearch: window.location.search,
+      stayIndex: currentHistoryIndex(),
+      message,
+      setWarnWhen,
+      onDiscard: () => onDiscardRef.current?.(),
+    });
 
     const onBeforeUnload = (event: BeforeUnloadEvent) => {
       event.preventDefault();
@@ -82,6 +155,7 @@ export function useUnsavedChangesGuard(
         return;
       }
       if (window.confirm(message)) {
+        clearPopStateGuard(token);
         setWarnWhen(false);
         onDiscardRef.current?.();
       } else {
@@ -90,32 +164,16 @@ export function useUnsavedChangesGuard(
       }
     };
 
-    const onPopState = () => {
-      // Ignore hash-only changes and our own `history.go(delta)` returning to the guarded URL.
-      if (window.location.pathname === stayPathname && window.location.search === staySearch) {
-        return;
-      }
-      if (window.confirm(message)) {
-        setWarnWhen(false);
-        onDiscardRef.current?.();
-      } else {
-        const nextIndex = currentHistoryIndex();
-        const delta =
-          stayIndex !== null && nextIndex !== null && nextIndex !== stayIndex
-            ? stayIndex - nextIndex
-            : 1;
-        window.history.go(delta);
-      }
-    };
-
     window.addEventListener('beforeunload', onBeforeUnload);
     window.addEventListener('click', onClick, true);
-    window.addEventListener('popstate', onPopState);
     return () => {
       window.removeEventListener('beforeunload', onBeforeUnload);
       window.removeEventListener('click', onClick, true);
-      window.removeEventListener('popstate', onPopState);
       setWarnWhen(false);
+      // Defer clearing the popstate guard to the next macrotask: browsers run a microtask
+      // checkpoint between individual event listeners, so a microtask would still fire between
+      // Next's earlier `popstate` listener (which hides `<Activity>`) and our `popstate` handler.
+      setTimeout(() => clearPopStateGuard(token), 0);
     };
   }, [active, message, setWarnWhen]);
 }
