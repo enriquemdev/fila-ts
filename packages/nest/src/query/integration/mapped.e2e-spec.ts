@@ -291,6 +291,25 @@ describe('relational scope with an or group', () => {
   });
 });
 
+describe('scope value objects (WP1.2 review I2)', () => {
+  it('a real Prisma Decimal and a Date are valid scope values', async () => {
+    const sprocket = await prisma.gadget.findUniqueOrThrow({ where: { id: idOf('Sprocket/SPR') } });
+    const scope = { price: { gte: sprocket.price }, madeOn: { lte: new Date('2026-03-02') } };
+    const scoped = await list(gadgets, { sort: 'code' }, scope);
+    expect(scoped.map((g) => g.code)).toEqual(['SPR']);
+  });
+
+  it('a Map or a class instance in AND is rejected: Postgres would have returned every row', async () => {
+    expect((await list(gadgets, {})).length).toBe(5);
+    class Active {
+      readonly code = 'SPR';
+    }
+    for (const scope of [{ AND: [new Map([['code', 'SPR']])] }, { AND: [new Active()] }]) {
+      await expect(list(gadgets, {}, scope as never)).rejects.toThrow(/plain object/);
+    }
+  });
+});
+
 describe('uniqueWhere (WP1.1 review I1)', () => {
   const scope = { workshop: { city: 'Madrid' } };
 

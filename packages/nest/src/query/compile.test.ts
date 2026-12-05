@@ -13,6 +13,7 @@ import {
 import { describe, expect, it } from 'vitest';
 import {
   andWhere,
+  assertWhere,
   compileListQuery,
   compileSearchWhere,
   compileSelect,
@@ -633,6 +634,52 @@ describe('scope and count', () => {
   it('a scope may hold dates, nulls, bigints and arrays of scalars', () => {
     const scope = { createdAt: { gte: new Date(0) }, deletedAt: null, id: { in: [1n, 2n] } };
     expect(() => compilers.people.list(parsedQuery(), { scope })).not.toThrow();
+  });
+
+  // WP1.2 review I2: Prisma reads a Map, a Set or a class instance as `{}` inside AND/OR or a
+  // relation, so a scope holding one matched every row.
+  class FilterObj {
+    get active() {
+      return true;
+    }
+  }
+  it.each([
+    ['a Map in AND', { AND: [new Map([['active', true]])] }],
+    ['a Set in AND', { AND: [new Set([1])] }],
+    ['a class instance in AND', { AND: [new FilterObj()] }],
+    ['a class instance in a relation', { team: { is: new FilterObj() } }],
+    ['a RegExp as a value', { name: { contains: /a/ } }],
+    ['a Map in OR', { OR: [new Map()] }],
+    ['an object without a Decimal tag but with toFixed', { id: { gt: { toFixed: () => '1' } } }],
+  ])('rejects %s nested in a scope', (_label, scope) => {
+    expect(() => assertWhere(scope, 'scope')).toThrow(QueryCompileError);
+    expect(() => compilers.people.list(parsedQuery(), { scope: scope as never })).toThrow(
+      QueryCompileError,
+    );
+  });
+
+  it('accepts the value objects Prisma takes: Date, Uint8Array and Decimal', () => {
+    // decimal.js tags its instances: that is how Prisma's `Decimal` is told apart.
+    class Decimal {
+      get [Symbol.toStringTag]() {
+        return 'Decimal';
+      }
+      toFixed() {
+        return '1.5';
+      }
+    }
+    expect(() =>
+      assertWhere(
+        {
+          AND: [
+            { createdAt: { gte: new Date(0) } },
+            { blob: new Uint8Array([1]) },
+            { price: { gt: new Decimal() } },
+          ],
+        },
+        'scope',
+      ),
+    ).not.toThrow();
   });
 });
 

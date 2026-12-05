@@ -333,11 +333,12 @@ export function andWhere(...parts: readonly (WhereInput | undefined)[]): WhereIn
  * that Prisma would silently widen (WP1.1 review B1):
  * - an `undefined` value at any depth: Prisma drops the key, so `{ tenantId: user.tenantId }` with
  *   no tenant matches every row;
- * - anything but a plain object at the top or as a nested object: a Promise (a forgotten `await`)
- *   or a class instance has no enumerable keys and would match everything;
+ * - anything but a plain object at the top or as a nested object: a Promise (a forgotten `await`),
+ *   a `Map`, a `Set` or a class instance has no enumerable keys and would match everything
+ *   (WP1.2 review I2);
  * - functions and symbols.
- * Leaves may be strings, numbers, booleans, `null`, bigints and value objects Prisma accepts
- * (`Date`, `Decimal`, `Uint8Array`); arrays are checked element by element.
+ * Leaves may be strings, numbers, booleans, `null`, bigints and the value objects Prisma accepts
+ * (`Date`, `Decimal`, `Uint8Array`) and nothing else; arrays are checked element by element.
  */
 export function assertWhere(where: unknown, what = 'scope'): asserts where is WhereInput {
   if (!isPlainObject(where)) {
@@ -366,13 +367,28 @@ function checkWhereValue(value: unknown, path: string, seen: Set<object>): void 
     seen.delete(value);
     return;
   }
-  if (!isPlainObject(value)) return; // Date, Decimal, Uint8Array…: a scalar for Prisma.
+  if (!isPlainObject(value)) {
+    if (isPrismaScalar(value)) return;
+    throw new QueryCompileError(
+      `${path} is ${describeValue(value)}, not a plain object (Prisma would read it as {} and widen the query)`,
+    );
+  }
   seen.add(value);
   for (const key of Reflect.ownKeys(value)) {
     if (typeof key === 'symbol') throw new QueryCompileError(`${path} has a symbol key`);
     checkWhereValue((value as Record<string, unknown>)[key], `${path}.${key}`, seen);
   }
   seen.delete(value);
+}
+
+/** The non-primitive values Prisma takes as scalars: `Date`, `Uint8Array` (Bytes) and `Decimal`. */
+function isPrismaScalar(value: object): boolean {
+  if (value instanceof Date || value instanceof Uint8Array) return true;
+  // decimal.js (what Prisma's `Decimal` is) tags its instances, also across copies of the package.
+  return (
+    Object.prototype.toString.call(value) === '[object Decimal]' &&
+    typeof (value as { toFixed?: unknown }).toFixed === 'function'
+  );
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
