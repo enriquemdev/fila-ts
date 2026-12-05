@@ -5,7 +5,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { type BaseRecord, type RedirectAction, useForm as useRefineForm } from '@refinedev/core';
 import { cn } from 'cn';
 import { CircleAlertIcon } from 'lucide-react';
-import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { type Resolver, useForm as useHookForm } from 'react-hook-form';
 import { type FilaHttpError, getFormErrors, isFilaHttpError } from '../data/errors.ts';
 import { PageHeader } from '../layout/page-header.tsx';
@@ -281,22 +281,34 @@ export function ResourceForm({
     }
   }, [isDirty, serverUpdated]);
 
-  // Reset discarded edits when the form unmounts or Next hides it under React `<Activity>`.
+  const discardDraft = useCallback(() => {
+    const saved = latestServerValuesRef.current;
+    reset(action === 'edit' && saved ? saved : createDefaultValues(resource), FULL_RESET);
+    setServerFormErrors([]);
+    setServerUpdated(false);
+    setSavedRedirecting(false);
+  }, [action, reset, resource]);
+
+  // When Next hides the page under React `<Activity>`, only reset automatically if the unsaved
+  // changes guard is disabled; otherwise confirmed leaves call `discardDraft`, and unconfirmed
+  // leaves (e.g. a cancelled `popstate` round-trip or browser without Navigation API) keep the
+  // dirty draft intact rather than discarding it silently (WP1.6 review I1).
   useEffect(
     () => () => {
-      const saved = latestServerValuesRef.current;
-      reset(action === 'edit' && saved ? saved : createDefaultValues(resource), FULL_RESET);
-      setServerFormErrors([]);
-      setServerUpdated(false);
-      setSavedRedirecting(false);
+      if (!warnWhenUnsavedChanges) {
+        discardDraft();
+      } else {
+        setSavedRedirecting(false);
+      }
     },
-    [action, reset, resource],
+    [discardDraft, warnWhenUnsavedChanges],
   );
 
   useUnsavedChangesGuard(
     isDirty && !savedRedirecting,
     warnWhenUnsavedChanges,
     labels?.unsavedChanges ?? DEFAULT_UNSAVED_CHANGES_MESSAGE,
+    discardDraft,
   );
 
   const title =

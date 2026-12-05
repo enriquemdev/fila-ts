@@ -772,4 +772,62 @@ describe('ResourceForm (mounted in <FilaPanel> / <Refine>)', () => {
       expect(document.activeElement).toBe(banner);
     });
   });
+
+  it('prompts on popstate back/forward while dirty, reverses navigation on cancel, and discards on confirm (I1)', async () => {
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    const goSpy = vi.spyOn(window.history, 'go').mockImplementation(() => {});
+
+    // Simulate Navigation API with mutable currentEntry.index so we can test both Back and Forward.
+    const navState = { currentEntry: { index: 1 } };
+    Object.defineProperty(window, 'navigation', {
+      configurable: true,
+      value: navState,
+    });
+
+    try {
+      window.history.replaceState({}, '', '/admin/customers/create');
+      renderRoute(['customers', 'create']);
+
+      const name = screen.getByLabelText('Name') as HTMLInputElement;
+      await user.type(name, 'Ada Draft');
+      expect(name.value).toBe('Ada Draft');
+
+      // 1. Browser Back (index 1 -> 0) dismissed → restores via history.go(+1) and keeps draft.
+      window.history.replaceState({}, '', '/admin/customers');
+      navState.currentEntry = { index: 0 };
+      window.dispatchEvent(new PopStateEvent('popstate'));
+      expect(confirmSpy).toHaveBeenCalledTimes(1);
+      expect(goSpy).toHaveBeenCalledWith(1);
+      expect(name.value).toBe('Ada Draft');
+
+      // Return to guarded URL (simulates history.go(+1)): same-URL popstate must not re-prompt.
+      window.history.replaceState({}, '', '/admin/customers/create');
+      navState.currentEntry = { index: 1 };
+      window.dispatchEvent(new PopStateEvent('popstate'));
+      expect(confirmSpy).toHaveBeenCalledTimes(1);
+
+      // 2. Browser Forward (index 1 -> 2) dismissed → restores via history.go(-1) and keeps draft.
+      goSpy.mockClear();
+      window.history.replaceState({}, '', '/admin/orders');
+      navState.currentEntry = { index: 2 };
+      window.dispatchEvent(new PopStateEvent('popstate'));
+      expect(confirmSpy).toHaveBeenCalledTimes(2);
+      expect(goSpy).toHaveBeenCalledWith(-1);
+      expect(name.value).toBe('Ada Draft');
+
+      // 3. Browser Back accepted → does not reverse history and resets the discarded draft.
+      goSpy.mockClear();
+      confirmSpy.mockReturnValueOnce(true);
+      window.history.replaceState({}, '', '/admin/customers');
+      navState.currentEntry = { index: 0 };
+      window.dispatchEvent(new PopStateEvent('popstate'));
+      expect(confirmSpy).toHaveBeenCalledTimes(3);
+      expect(goSpy).not.toHaveBeenCalled();
+      await waitFor(() => expect(name.value).toBe(''));
+    } finally {
+      Reflect.deleteProperty(window, 'navigation');
+      window.history.replaceState({}, '', '/');
+    }
+  });
 });

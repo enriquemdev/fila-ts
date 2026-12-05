@@ -220,6 +220,43 @@ test('unsaved changes warning blocks leaving when dismissed and resets discarded
   await expect(page.getByLabel('Notes')).toHaveValue('Express shipment');
   await page.getByRole('link', { name: 'Cancel' }).click();
   await expect(page).toHaveURL(/\/panel\/orders$/);
+
+  // Browser Back/Forward while dirty prompts, restores the draft if dismissed, and discards if accepted (I1).
+  // Reproduces the exact review probe: edit → Cancel → Back (returns to edit) → edit Notes → Forward.
+  await page.goBack();
+  await expect(page).toHaveURL(new RegExp(`/panel/orders/${createdOrderId}/edit$`));
+  await expect(page.getByLabel('Notes')).toHaveValue('Express shipment');
+
+  await page.getByLabel('Notes').fill('Forward draft');
+  page.once('dialog', (dialog) => dialog.dismiss());
+  await page.goForward();
+  await expect(page).toHaveURL(new RegExp(`/panel/orders/${createdOrderId}/edit$`));
+  await expect(page.getByLabel('Notes')).toHaveValue('Forward draft');
+
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.goForward();
+  await expect(page).toHaveURL(/\/panel\/orders$/);
+
+  // Returning to edit via Back shows the clean saved value (discarded draft did not survive).
+  await page.goBack();
+  await expect(page).toHaveURL(new RegExp(`/panel/orders/${createdOrderId}/edit$`));
+  await expect(page.getByLabel('Notes')).toHaveValue('Express shipment');
+
+  // Now test browser Back within the SPA (edit → View → Edit → dirty → Back).
+  await page.getByRole('banner').getByRole('link', { name: 'View' }).click();
+  await expect(page).toHaveURL(new RegExp(`/panel/orders/${createdOrderId}$`));
+  await page.getByRole('link', { name: 'Edit' }).click();
+  await expect(page).toHaveURL(new RegExp(`/panel/orders/${createdOrderId}/edit$`));
+
+  await page.getByLabel('Notes').fill('Back draft');
+  page.once('dialog', (dialog) => dialog.dismiss());
+  await page.goBack();
+  await expect(page).toHaveURL(new RegExp(`/panel/orders/${createdOrderId}/edit$`));
+  await expect(page.getByLabel('Notes')).toHaveValue('Back draft');
+
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.goBack();
+  await expect(page).toHaveURL(new RegExp(`/panel/orders/${createdOrderId}$`));
 });
 
 test('edit of a non-existent id renders a not-found state after one request (F0 gate N1)', async ({

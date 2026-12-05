@@ -205,9 +205,15 @@ import { orders } from '@my-app/resources';
 - **Not found & header**: a 404 in `edit` renders a dedicated `"<Resource> not found"` state without
   retrying (F0 gate N1). Edit publishes `recordTitle` via `useFilaPageHeader` and renders a top-bar
   "View" link (or custom `headerActions`) through `<FilaPageHeaderActions>`.
-- **Unsaved changes & `<Activity>`**: `useUnsavedChangesGuard` prompts before closing the tab or
-  following an in-app link while dirty, stays active after failed submits, and resets discarded
-  edits when Next hides the page under React `<Activity>`.
+- **Unsaved changes & `<Activity>`**: `useUnsavedChangesGuard` prompts before closing the tab
+  (`beforeunload`), following an in-app `<a>` link, or traversing browser history (`popstate`
+  back/forward) while dirty; it stays active after failed submits and resets discarded drafts only
+  when the user confirms leaving (or saves). Limits imposed by Next.js App Router (no pre-navigation
+  blocker hook): cancelled back/forward briefly traverses and restores the guarded entry via
+  `history.go(delta)` using `window.navigation.currentEntry.index` (in browsers without the
+  Navigation API, undo falls back to `history.go(1)` for Back, while `<Activity>` preserves the
+  dirty draft across unconfirmed hides so navigating back recovers it); imperative `router.push`
+  calls outside `<a>` clicks are not intercepted.
 
 ## Panel layout
 
