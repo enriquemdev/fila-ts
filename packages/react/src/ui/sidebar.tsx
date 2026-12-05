@@ -85,7 +85,13 @@ function SidebarProvider({
       // fila-ts: ignored while typing (Ctrl+B moves the caret on macOS, ⌘B is bold in rich text) and
       // when another handler already took the key (WP1.4 review N1).
       if (event.defaultPrevented || isEditableTarget(event.target)) return;
-      if (event.key === SIDEBAR_KEYBOARD_SHORTCUT && (event.metaKey || event.ctrlKey)) {
+      // fila-ts: case-insensitive (CapsLock) and not with Alt/Shift (WP1.4c review N2).
+      if (
+        event.key.toLowerCase() === SIDEBAR_KEYBOARD_SHORTCUT &&
+        (event.metaKey || event.ctrlKey) &&
+        !event.altKey &&
+        !event.shiftKey
+      ) {
         event.preventDefault();
         toggleSidebar();
       }

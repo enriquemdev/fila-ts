@@ -152,6 +152,20 @@ describe('Sidebar keyboard shortcut (Ctrl/⌘+B)', () => {
     expect(event.defaultPrevented).toBe(true);
   });
 
+  it('works with CapsLock (key "B") and ignores Ctrl+Alt+B and Ctrl+Shift+B (review N2)', () => {
+    const { container } = render(<Shell />);
+    const aside = desktopSidebar(container);
+    const press = (init: KeyboardEventInit) =>
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { ctrlKey: true, ...init }));
+      });
+    press({ key: 'b', altKey: true });
+    press({ key: 'B', shiftKey: true });
+    expect(aside.dataset.state).toBe('expanded');
+    press({ key: 'B' });
+    expect(aside.dataset.state).toBe('collapsed');
+  });
+
   it('is ignored while typing in a field and when another handler already took the key', async () => {
     const user = userEvent.setup();
     const { container } = render(<Shell />);

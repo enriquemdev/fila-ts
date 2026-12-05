@@ -259,14 +259,17 @@ const [range, setRange] = useState<DateOnlyRange | null>(null); // { from, to? }
 
 - **Value**: controlled (`value`, `null` = empty) or uncontrolled (`defaultValue`).
   `onValueChange(DateOnly | null)` / `onValueChange(DateOnlyRange | null)`; a range is `{ from }` after
-  the first click and `{ from, to }` after the second. Invalid or out-of-range strings show as empty.
+  the first click and `{ from, to }` after the second. A string that is not a real day within
+  `MIN_DATE`–`MAX_DATE` shows as empty; a valid day outside `minDate`/`maxDate` is still shown (old
+  records stay editable). A range with an invalid or earlier `to` shows as empty.
 - **Bounds**: `minDate` / `maxDate` (`YYYY-MM-DD`) default to, and are clamped to, core's
   `MIN_DATE` / `MAX_DATE`; days outside are disabled. Explicit bounds also limit month navigation.
 - **Label**: formatted from the string with `Intl.DateTimeFormat(locale, { dateStyle: 'medium',
   timeZone: 'UTC' })`, memoized. `locale` (date-fns) defaults to `en-US`, never the runtime's, so the
   server and the browser render the same text (no hydration mismatch). Override with `formatDate`.
-- **Forms**: `ref` and `onBlur` go to the trigger (react-hook-form's `field.ref` / `field.onBlur`), as
-  do `id`/`aria-*`; `DatePicker`'s `name` adds a hidden input with the value. `calendarProps` reach
+- **Forms**: `ref` goes to the trigger (react-hook-form's `field.ref`), as do `id`/`aria-*`; `onBlur`
+  (`field.onBlur`) fires when focus leaves the trigger *and* its popup, not when the calendar opens;
+  the popup is named by `calendarLabel`; `DatePicker`'s `name` adds a hidden input with the value. `calendarProps` reach
   the `Calendar` (its `disabled` is merged with the bounds).
 - **Helpers** (server-safe): `isDateOnly(v)` (what `protocolDate()` accepts), `fromDateOnly(s)` →
   local-midnight `Date` for calendar widgets, `toDateOnly(date)` → `YYYY-MM-DD` from local
@@ -280,7 +283,7 @@ react-day-picker's context; the desktop `Sidebar` is an `<aside>`; `SidebarInset
 `SidebarProvider` with only `onOpenChange` stays uncontrolled; the sidebar cookie is
 `fila_sidebar_state`; `Ctrl/⌘+B` is ignored inside inputs, textareas, selects and contenteditable;
 `SidebarMenuSkeleton`'s width comes from `useId` (hydration-safe); combobox trigger/clear buttons have
-accessible names. i18n props for the built-in English strings: `Sidebar` `mobileTitle` /
+accessible names (`ComboboxChip` `removeLabel`). i18n props for the built-in English strings: `Sidebar` `mobileTitle` /
 `mobileDescription`, `SidebarTrigger` / `SidebarRail` `label`, `ComboboxInput` `triggerLabel` /
 `clearLabel`. The toaster is `FilaToaster` (not `Toaster`).
 
