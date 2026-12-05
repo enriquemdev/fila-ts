@@ -2,6 +2,7 @@
 
 import { type ReactNode, useMemo } from 'react';
 import { FilaRouteContext, useFilaPanel } from '../panel/context.ts';
+import { FilaPageScope } from '../panel/page-scope.tsx';
 import { resolveFilaRoute, routeKey } from './routes.ts';
 
 export interface FilaViewProps {
@@ -49,7 +50,8 @@ export function FilaView({ slug }: FilaViewProps) {
   return (
     // Keyed by route: a new route never reuses the previous view's state.
     <FilaRouteContext.Provider key={routeKey(route)} value={route}>
-      {content}
+      {/* Registers this page's header (breadcrumbs, actions) while it is the visible one. */}
+      <FilaPageScope route={route}>{content}</FilaPageScope>
     </FilaRouteContext.Provider>
   );
 }

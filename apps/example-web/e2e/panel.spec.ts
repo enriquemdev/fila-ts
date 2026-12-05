@@ -43,7 +43,7 @@ test('home lists the resources and the layout links to them', async ({ page }) =
   for (const name of ['Customers', 'Products', 'Orders']) {
     await expect(main.getByRole('link', { name })).toBeVisible();
   }
-  const nav = page.getByRole('navigation', { name: 'Panel' });
+  const nav = page.getByRole('navigation', { name: 'Main navigation' });
   await nav.getByRole('link', { name: 'Customers' }).click();
   await expect(page).toHaveURL(/\/panel\/customers$/);
   await expect(nav.getByRole('link', { name: 'Customers' })).toHaveAttribute(
@@ -83,7 +83,8 @@ test('client-side navigation resolves show, edit and create from the route param
 
   await page.getByRole('link', { name: 'Edit', exact: true }).click();
   await expect(page).toHaveURL(`${showUrl}/edit`);
-  await expect(heading(page)).toHaveText(`Edit customer ${id}`);
+  await expect(heading(page)).toHaveText('Edit Ada Lovelace');
+  expect(id).toMatch(/^\d+$/);
   await expect(page.getByRole('main')).toContainText('"email": "ada@example.org"');
 
   // Back to a page Next kept mounted (hidden): it must show its own view, not the current one.

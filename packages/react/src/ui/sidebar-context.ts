@@ -2,13 +2,16 @@
 
 import * as React from 'react';
 
-// Context, constants and hook live apart from sidebar.tsx so that module only exports components (Fast Refresh).
-export const SIDEBAR_COOKIE_NAME = 'fila_sidebar_state';
-export const SIDEBAR_COOKIE_MAX_AGE = 60 * 60 * 24 * 7;
-export const SIDEBAR_WIDTH = '16rem';
-export const SIDEBAR_WIDTH_MOBILE = '18rem';
-export const SIDEBAR_WIDTH_ICON = '3rem';
-export const SIDEBAR_KEYBOARD_SHORTCUT = 'b';
+// Context and hook live apart from sidebar.tsx so that module only exports components (Fast Refresh).
+// Plain constants live in directive-free sidebar-constants.ts so Server Components can import them too.
+export {
+  SIDEBAR_COOKIE_MAX_AGE,
+  SIDEBAR_COOKIE_NAME,
+  SIDEBAR_KEYBOARD_SHORTCUT,
+  SIDEBAR_WIDTH,
+  SIDEBAR_WIDTH_ICON,
+  SIDEBAR_WIDTH_MOBILE,
+} from './sidebar-constants.ts';
 
 export type SidebarContextProps = {
   state: 'expanded' | 'collapsed';

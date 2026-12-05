@@ -7,7 +7,10 @@
  */
 import { type BaseRecord, type HttpError, useList, useOne } from '@refinedev/core';
 import { type ReactNode, useId, useState } from 'react';
+import { PageHeader } from '../layout/page-header.tsx';
+import { recordTitleOf } from './breadcrumbs.ts';
 import { useFilaUrls } from './context.ts';
+import { useFilaPageHeader } from './page-header.ts';
 import { PanelLink } from './panel-link.tsx';
 import { columnLabel, describeError, displayValue, readPath } from './placeholder-utils.ts';
 import type {
@@ -20,15 +23,6 @@ import type {
 const linkClass = 'font-medium text-primary underline-offset-4 hover:underline';
 const buttonClass =
   'inline-flex h-8 items-center justify-center rounded-md border border-border bg-background px-3 text-sm font-medium shadow-xs hover:bg-muted disabled:pointer-events-none disabled:opacity-50';
-
-function PageHeader({ title, actions }: { title: string; actions?: ReactNode }) {
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-3">
-      <h1 className="font-semibold text-2xl tracking-tight">{title}</h1>
-      {actions ? <div className="flex items-center gap-2">{actions}</div> : null}
-    </div>
-  );
-}
 
 function Notice({ children }: { children: ReactNode }) {
   return (
@@ -237,15 +231,22 @@ function FieldList({ resource }: FilaResourceViewProps) {
   );
 }
 
+/** Loads the record and names it in the shell breadcrumbs ("Customers / Ada Lovelace / Edit"). */
 function useRecord({ resource, id }: FilaRecordViewProps) {
-  return useOne<BaseRecord, HttpError>({ resource: resource.name, id, errorNotification: false });
+  const one = useOne<BaseRecord, HttpError>({
+    resource: resource.name,
+    id,
+    errorNotification: false,
+  });
+  const title = recordTitleOf(resource, one.result);
+  useFilaPageHeader({ recordTitle: title });
+  return { ...one, title };
 }
 
 export function PlaceholderShow(props: FilaRecordViewProps) {
   const { resource, id } = props;
   const urls = useFilaUrls();
-  const { result, query } = useRecord(props);
-  const title = resource.recordTitle && result ? displayValue(result[resource.recordTitle]) : null;
+  const { result, query, title } = useRecord(props);
   const keys = Object.keys(resource.schema.shape);
 
   return (
@@ -282,10 +283,10 @@ export function PlaceholderShow(props: FilaRecordViewProps) {
 export function PlaceholderEdit(props: FilaRecordViewProps) {
   const { resource, id } = props;
   const urls = useFilaUrls();
-  const { result, query } = useRecord(props);
+  const { result, query, title } = useRecord(props);
   return (
     <div className="flex flex-col gap-4">
-      <PageHeader title={`Edit ${resource.label.toLowerCase()} ${String(id)}`} />
+      <PageHeader title={`Edit ${title ?? `${resource.label.toLowerCase()} ${String(id)}`}`} />
       <Notice>Placeholder: register an edit view (ResourceForm, WP1.6) to render the form.</Notice>
       {query.isError ? (
         <ErrorState error={query.error} recordLabel={resource.label} />
@@ -308,10 +309,10 @@ export function DefaultNotFound({ resource }: FilaNotFoundViewProps) {
   const urls = useFilaUrls();
   return (
     <div className="flex flex-col items-start gap-3">
-      <h1 className="font-semibold text-2xl tracking-tight">Page not found</h1>
-      <p className="text-muted-foreground text-sm">
-        This address does not match any page of the panel.
-      </p>
+      <PageHeader
+        title="Page not found"
+        description="This address does not match any page of the panel."
+      />
       <PanelLink href={resource ? urls.list(resource) : urls.home()} className={buttonClass}>
         {resource ? `Back to ${resource.pluralLabel.toLowerCase()}` : 'Back to the dashboard'}
       </PanelLink>
