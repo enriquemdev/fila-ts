@@ -37,8 +37,8 @@ export function clientWhitelist(resource: AnyResource): ResourceWhitelist {
 
 /**
  * Refine merges every query parameter of the page into `meta` (`useMeta`), and `meta` is part of
- * the list's React Query key: the table's own URL parameters there would refetch the same list
- * each time the URL catches up with the state. `undefined` values are left out of the key.
+ * the list's React Query key: without this, the key would depend on the URL as well as on the
+ * table state. `undefined` values are left out of the key.
  */
 const NEUTRAL_META = Object.fromEntries(TABLE_QUERY_PARAMS.map((param) => [param, undefined]));
 

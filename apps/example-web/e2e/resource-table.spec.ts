@@ -153,9 +153,17 @@ test('filters: ternary, select and text, then reset', async ({ page }) => {
 
 test('paginates, changes the page size and clamps it from the URL', async ({ page }) => {
   await page.goto(`/panel/products?search=${TAG}`);
+  await expect(pagination(page)).toContainText('Showing 1–10 of 12');
+  const listRequests: string[] = [];
+  page.on('request', (r) => {
+    if (new URL(r.url()).pathname === '/api/admin/products') listRequests.push(r.url());
+  });
   await pagination(page).getByRole('button', { name: 'Next page' }).click();
   await expect(pagination(page)).toContainText('Showing 11–12 of 12');
   await expect(page).toHaveURL(/page=2/);
+  // One request per change: the URL catching up with the state does not refetch.
+  await page.waitForTimeout(500);
+  expect(listRequests).toHaveLength(1);
   await expect(rows(page, 'Products')).toHaveCount(2);
 
   // A new page size goes back to page 1.
