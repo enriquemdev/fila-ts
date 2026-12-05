@@ -270,3 +270,37 @@ No hay hallazgos bloqueantes (**B**).
 5. **I7**: permitir valores `undefined` en `server.hooks` dentro de `buildRegistry` (`registry.ts:97`).
 6. Recomendado en este commit o en WP1.7: **I4** (anclar el prefijo global en `FilaExceptionFilter`), **I6** (`RepeatableRead` / comprobación de `count` en `bulkDelete` con hooks) y los nits N1–N5.
 7. En WP1.6: alinear `relationOptionsParams` con WP1.2 (`serializeOptionsQuery`, `MAX_IN_VALUES`, acotado de `search` a `MAX_SEARCH_TERMS` usando `splitSearchTerms` del destino, y test de contrato cliente ↔ `FilaModule`).
+
+## 7. Correcciones
+
+Rama `wp/1.2-review-fixes` (sobre `review/wp1.2`), un commit por hallazgo; cada uno con un test que falla sin
+el arreglo (comprobado revirtiendo el código).
+
+| Hallazgo | Estado | Commit | Cómo |
+|---|---|---|---|
+| I7 | ✅ | `9914c79` | `buildRegistry` ignora hooks `undefined`; `defineResourceServer` los descarta. Test unitario |
+| N5 | ✅ | `9914c79` | Una clave de `hooks` desconocida es `ResourceDefinitionError` |
+| I3 | ✅ | `bc99fff` (+ e2e en `392ecea`) | `normalizeHttpException` conserva el status 5xx con el mensaje genérico y `code: 'internal'`; §9.1 lo documenta. Tests: `toFilaErrorBody` y e2e con 503 desde `getUser` y desde un hook |
+| I2 | ✅ | `740062b`, `e8ef663` | `assertWhere` solo acepta objetos planos; hojas permitidas `Date`, `Uint8Array` y `Decimal` (`isDecimalLike` del serializador). `Map`/`Set`/`RegExp`/instancias de clase anidados → `QueryCompileError`. Tests unitarios y contra Postgres (con un `Decimal` real) |
+| I5 | ✅ | `0d753fd` | Se eligió la vía 2 (coherente con la invariante "`searchFields` nunca vacío" que `compileSearchWhere` asume): `belongsTo(…, { searchable: [] })` es `ResourceDefinitionError` al arrancar. Documentado en §10.4 |
+| N1 | ✅ | `6472b6f` | Un `search` en blanco junto a `ids` no es conflicto |
+| I1 | ✅ | `392ecea` | `checkForeignKeys` evalúa el scope del destino con `operation: 'options'`; §11.2 lo precisa. e2e con un destino cuyo scope bloquea todo salvo `options` (antes: 422) |
+| N4 | ✅ | `392ecea` | La clave foránea se consulta con `parsed.data` del codec |
+| I4 | ✅ | `db59c4d` | El filtro lee el prefijo global real (`ApplicationConfig`, por petición), ancla `^/{globalPrefix}/{path}(?:/\|$)`, decodifica percent-encoding y no distingue mayúsculas. Con `path: ''` solo cubre `/{globalPrefix}/{resource}` de los resources con controlador, no el resto de la app. Tests unitarios (`adminPrefixPattern`) y e2e (`fila-prefix.e2e-spec.ts`); §11.4 y README |
+| I6 | ✅ | `1699715` | `bulkDelete` con hooks corre en `RepeatableRead` (cambio concurrente → P2034 → 409) y `afterDelete` solo recibe los registros realmente borrados (si `count < records.length` se relee qué sigue vivo). e2e de ambos casos; §11.3 |
+| N3 | ✅ | `ba7dab7` | README: `ResourceDefinitionError` y `compileSelect(whitelist, metadata)` |
+| §3 | ✅ | `ba7dab7` | §10.4: `?search=` usa el `splitSearchTerms` del resource destino y responde 400 con más de `MAX_SEARCH_TERMS`; el servidor sigue estricto y el cliente se alinea en WP1.6 |
+
+**Verificación** (BD aislada `fila_test_wp12fix`, `.env`, config de Playwright, `.next-e2e-wp12fix` y la BD
+borrados al terminar): `pnpm turbo build typecheck lint test --force` 25/25 (core 463, nest 290, react 127,
+example-api 73, example-resources 26, example-web 11); e2e `@fila-ts/nest` 68/68; e2e `@fila-ts/example-api`
+110/110; Playwright (API :4600, web :3600) 17/17.
+
+**Pendiente**
+- **N2** (P2002 de otro modelo en un hook reporta el campo ajeno): no es barato (hay que pasar modelo/input
+  a `prismaErrorToFilaError`); a WP1.7.
+- **N6**: `@prisma/dmmf` sin uso y `sideEffects: false` junto al generador, guard `fila_test*` del
+  `global-setup` de nest y regex sin anclar de `fila-fixtures.ts`: deudas de WP1.1/WP1.3 sin tocar aquí.
+- **WP1.6**: alinear `relationOptionsParams` con `serializeOptionsQuery`/`MAX_IN_VALUES`, acotar `search` a
+  `MAX_SEARCH_TERMS` con el `splitSearchTerms` del destino y el test de contrato cliente ↔ `FilaModule`.
+- `getGlobalPrefix().exclude` (rutas excluidas del prefijo global) no se tiene en cuenta en el filtro global.
