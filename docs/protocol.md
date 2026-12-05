@@ -436,8 +436,15 @@ páginas de Filament). Se ejecutan dentro de la transacción de la escritura, de
   `getUser` y `transaction?` (`{ maxWait?, timeout? }` de las transacciones de escritura; WP1.2).
 - `FilaModuleExtras` (estáticas, también en `forRootAsync`): `resources` (cada uno una vez, suelto o envuelto
   en `defineResourceServer`), `metadata` (salida del generador de Prisma), `path` (por defecto `'admin'`;
-  `''` monta en la raíz del prefijo global), `isGlobal`. Las whitelists se derivan al definir el módulo, así
+  `''` monta en la raíz del prefijo global; ver el filtro global abajo), `isGlobal`. Las whitelists se derivan al definir el módulo, así
   que un resource inconsistente impide arrancar: todos los problemas salen juntos en un
   `ResourceDefinitionError`.
+- `FilaExceptionFilter` registrado como filtro **global** (`APP_FILTER`) responde con el cuerpo del
+  protocolo (§9) a lo que pasa bajo `/{globalPrefix}/{path}` fuera de un controlador generado (rutas
+  desconocidas, JSON mal formado, cuerpos demasiado grandes). El prefijo se lee de la aplicación
+  (`setGlobalPrefix`) en cada petición y se ancla al inicio de la ruta (se decodifica el percent-encoding
+  y no distingue mayúsculas, como el router de Express): `/api/users/admin/…` NO es del panel. Con
+  `path: ''` solo cubre `/{globalPrefix}/{resource}` de los resources con controlador generado, nunca el
+  resto de la app (WP1.2 I4). Todo lo demás conserva el manejo por defecto de Nest.
 - `defineResourceServer(resource, { controller: false })` registra el resource sin generar sus rutas; sigue
   siendo destino de `belongsTo` (su `scope` filtra `options/:relation` y las claves foráneas) (WP1.2).

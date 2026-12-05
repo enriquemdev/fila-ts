@@ -13,8 +13,9 @@ import {
   Inject,
   Injectable,
   Logger,
+  Optional,
 } from '@nestjs/common';
-import { BaseExceptionFilter, HttpAdapterHost } from '@nestjs/core';
+import { ApplicationConfig, BaseExceptionFilter, HttpAdapterHost } from '@nestjs/core';
 import { isPrismaError, prismaErrorToFilaError } from '../prisma/errors.ts';
 import { QueryCompileError } from '../query/compile.ts';
 import { FILA_REGISTRY } from './constants.ts';
@@ -91,6 +92,35 @@ function normalizeHttpException(status: number, response: unknown): FilaErrorBod
 }
 
 /**
+ * The paths the global `FilaExceptionFilter` answers with the protocol body, anchored at the start
+ * (WP1.2 review I4): `/{globalPrefix}/{path}` followed by `/` or the end, never a lookalike such as
+ * `/api/users/admin/…`. With `path: ''` (resources at the root of the global prefix) it is
+ * `/{globalPrefix}/{resource}` for each resource that has a generated controller, so the rest of the
+ * app (`/api/health`…) keeps Nest's default handling. Case-insensitive, like Express routing.
+ */
+export function adminPrefixPattern(
+  globalPrefix: string,
+  path: string,
+  resources: readonly string[],
+): RegExp {
+  const escapeRegex = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const segments = (text: string) => text.split('/').filter(Boolean).map(escapeRegex);
+  const base = ['', ...segments(globalPrefix), ...segments(path)].join('/');
+  if (path.split('/').some(Boolean)) return new RegExp(`^${base}(?:/|$)`, 'i');
+  if (resources.length === 0) return /(?!)/;
+  return new RegExp(`^${base}/(?:${resources.map(escapeRegex).join('|')})(?:/|$)`, 'i');
+}
+
+/** The path as the router sees it (`/%61dmin` is `/admin`); malformed escapes stay as they are. */
+function decodePath(path: string): string {
+  try {
+    return decodeURIComponent(path);
+  } catch {
+    return path;
+  }
+}
+
+/**
  * Exception filter of the admin protocol. `FilaModule` applies it to every generated controller.
  * It is also safe to register **globally** (`{ provide: APP_FILTER, useClass: FilaExceptionFilter }`),
  * which additionally covers what happens outside a controller under the admin prefix — unknown
@@ -104,15 +134,26 @@ function normalizeHttpException(status: number, response: unknown): FilaErrorBod
 export class FilaExceptionFilter implements ExceptionFilter {
   private readonly logger = new Logger('FilaExceptionFilter');
   private fallbackFilter: BaseExceptionFilter | undefined;
-  private readonly prefix: RegExp;
+  private readonly resourcePrefixes: readonly string[];
 
   constructor(
     @Inject(FILA_REGISTRY) private readonly registry: FilaRegistry,
     private readonly adapterHost: HttpAdapterHost,
+    // The global prefix (`app.setGlobalPrefix`) is set after the providers exist: read per request.
+    @Optional() private readonly config?: ApplicationConfig,
   ) {
-    const path = registry.path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    // `/{globalPrefix…}/{path}` followed by `/` or the end; the global prefix is not injectable.
-    this.prefix = path ? new RegExp(`^(?:/[^/]+)*?/${path}(?:/|$)`) : /^\//;
+    this.resourcePrefixes = [...registry.runtimes.values()]
+      .filter((runtime) => runtime.controller)
+      .map((runtime) => runtime.name);
+  }
+
+  /** Whether a request path is under the admin prefix (see `adminPrefixPattern`). */
+  private underPrefix(path: string): boolean {
+    return adminPrefixPattern(
+      this.config?.getGlobalPrefix() ?? '',
+      this.registry.path,
+      this.resourcePrefixes,
+    ).test(decodePath(path));
   }
 
   catch(exception: unknown, host: ArgumentsHost): void {
@@ -122,7 +163,7 @@ export class FilaExceptionFilter implements ExceptionFilter {
     }
     const http = host.switchToHttp();
     const request = http.getRequest<FilaRequest>();
-    if (!isFilaRequest(request) && !this.prefix.test(requestPath(request))) {
+    if (!isFilaRequest(request) && !this.underPrefix(requestPath(request))) {
       this.fallback.catch(exception, host);
       return;
     }

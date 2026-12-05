@@ -50,7 +50,9 @@ export const filaOptions: FilaModuleForRootAsyncOptions = {
   imports: [PrismaModule, FilaModule.forRootAsync(filaOptions)],
   providers: [
     // Optional: also answer unknown routes, malformed JSON and too-large bodies under the admin
-    // prefix with the protocol body (other routes keep Nest's default handling).
+    // prefix with the protocol body (other routes keep Nest's default handling). The prefix is
+    // `/{globalPrefix}/{path}` read from the app (`app.setGlobalPrefix`), anchored at the start.
+    // With `path: ''` it covers only the routes of your generated resources, not the whole app.
     { provide: APP_FILTER, useExisting: FilaExceptionFilter },
   ],
 })
