@@ -12,7 +12,7 @@ import {
 } from '@tanstack/react-table';
 import { cn } from 'cn';
 import { ArrowDownIcon, ArrowUpDownIcon, ArrowUpIcon, PencilIcon, PlusIcon } from 'lucide-react';
-import { type ReactNode, useCallback, useMemo } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { isFilaHttpError } from '../data/errors.ts';
 import { PageHeader } from '../layout/page-header.tsx';
 import { EmptyState, ErrorState } from '../layout/states.tsx';
@@ -25,7 +25,12 @@ import { Checkbox } from '../ui/checkbox.tsx';
 import { Skeleton } from '../ui/skeleton.tsx';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../ui/table.tsx';
 import { ColumnCell } from './column-cell.tsx';
-import { BulkActionsBar, DeleteRecordButton } from './delete-actions.tsx';
+import {
+  BulkActionsBar,
+  DeleteRecordDialog,
+  DeleteRowButton,
+  type DeleteTarget,
+} from './delete-actions.tsx';
 import { isEmptyFilterUiValue, setFilterValue, type TableFilterValue } from './filters.ts';
 import { columnAlignment, columnLabel, DEFAULT_TABLE_LOCALE } from './format.ts';
 import { TablePagination } from './table-pagination.tsx';
@@ -105,16 +110,27 @@ export function ResourceTable({
   const numberFormat = useMemo(() => new Intl.NumberFormat(locale), [locale]);
   const formatNumber = useCallback((value: number) => numberFormat.format(value), [numberFormat]);
 
-  const effectiveSort = state.sort.length ? state.sort : resource.table.defaultSort;
+  const effectiveSortNow = state.sort.length ? state.sort : resource.table.defaultSort;
+  // A new array on every state change: keyed by its content so `columns` only follows real sorts.
+  const sortKey = effectiveSortNow.map((sort) => `${sort.field}:${sort.order}`).join(',');
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `sortKey` is the identity of `effectiveSortNow`.
+  const effectiveSort = useMemo(() => effectiveSortNow, [sortKey]);
   const titleColumn =
     resource.table.columns.find((column) => column.field === resource.recordTitle) ??
     resource.table.columns[0];
 
+  // Callbacks read the latest state through a ref, so they (and `columns`) keep their identity
+  // while the state changes (review WP1.5 I7).
+  const stateRef = useRef(state);
+  useEffect(() => {
+    stateRef.current = state;
+  });
   const update = useCallback(
     (patch: Partial<typeof state>, resetPage = true) =>
-      setState({ ...state, ...patch, ...(resetPage ? { page: 1 } : {}) }),
-    [state, setState],
+      setState({ ...stateRef.current, ...patch, ...(resetPage ? { page: 1 } : {}) }),
+    [setState],
   );
+  const [deleting, setDeleting] = useState<DeleteTarget | null>(null);
   const setFilter = useCallback(
     (key: string, value: TableFilterValue | undefined) => {
       const filters = { ...state.filters };
@@ -146,7 +162,9 @@ export function ResourceTable({
               order={order}
               align={align}
               onSort={() =>
-                update({ sort: nextSort(column.field, state.sort, resource.table.defaultSort) })
+                update({
+                  sort: nextSort(column.field, stateRef.current.sort, resource.table.defaultSort),
+                })
               }
             />
           ) : (
@@ -208,28 +226,14 @@ export function ResourceTable({
                 <PencilIcon data-icon="inline-start" aria-hidden />
                 Edit
               </PanelLink>
-              <DeleteRecordButton
-                resource={resource}
-                id={id}
-                title={title}
-                onDeleted={controller.clearSelection}
-              />
+              <DeleteRowButton title={title} onRequest={() => setDeleting({ id, title })} />
             </div>
           );
         },
         meta: { align: 'end' },
       },
     ];
-  }, [
-    resource,
-    effectiveSort,
-    state.sort,
-    update,
-    locale,
-    titleColumn,
-    urls,
-    controller.clearSelection,
-  ]);
+  }, [resource, effectiveSort, update, locale, titleColumn, urls]);
 
   const onRowSelectionChange = useCallback(
     (updater: Updater<RowSelectionState>) =>
@@ -321,6 +325,12 @@ export function ResourceTable({
           onDeleted={controller.clearSelection}
         />
       )}
+      <DeleteRecordDialog
+        resource={resource}
+        target={deleting}
+        onClose={() => setDeleting(null)}
+        onDeleted={controller.clearSelection}
+      />
       {initialLoading && (
         <span role="status" className="sr-only">
           Loading {resource.pluralLabel.toLowerCase()}…

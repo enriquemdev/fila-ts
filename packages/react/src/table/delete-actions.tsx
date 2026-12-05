@@ -39,20 +39,61 @@ function deleteErrorMessage(resource: AnyResource, error: unknown, bulk: boolean
   return isFilaHttpError(error) ? error.message : 'Unexpected error';
 }
 
-export interface DeleteRecordButtonProps {
-  resource: AnyResource;
+/** The record a row's delete button asked to delete. */
+export interface DeleteTarget {
   id: RecordId;
-  /** Shown in the confirmation and the button's accessible name. */
+  /** Shown in the confirmation. */
   title: string;
+}
+
+export interface DeleteRowButtonProps {
+  /** The record's title: part of the button's accessible name. */
+  title: string;
+  onRequest: () => void;
+}
+
+/** Row action. A plain button: the confirmation is the table's single `DeleteRecordDialog`. */
+export function DeleteRowButton({ title, onRequest }: DeleteRowButtonProps) {
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+      aria-label={`Delete ${title}`}
+      onClick={onRequest}
+    >
+      <Trash2Icon data-icon="inline-start" aria-hidden />
+      <span aria-hidden>Delete</span>
+    </Button>
+  );
+}
+
+export interface DeleteRecordDialogProps {
+  resource: AnyResource;
+  /** The record to confirm; `null` closes the dialog. */
+  target: DeleteTarget | null;
+  onClose: () => void;
   onDeleted?: () => void;
 }
 
-/** Row action: confirms, then `DELETE /:resource/:id`. */
-export function DeleteRecordButton({ resource, id, title, onDeleted }: DeleteRecordButtonProps) {
-  const [open, setOpen] = useState(false);
+/**
+ * Confirms, then `DELETE /:resource/:id`. One per table, shared by every row (a dialog and a
+ * mutation hook per row would mount hundreds of them at `perPage` 100, review WP1.5 I7).
+ */
+export function DeleteRecordDialog({
+  resource,
+  target,
+  onClose,
+  onDeleted,
+}: DeleteRecordDialogProps) {
   const { mutate, mutation } = useDelete<Record<string, unknown>, FilaHttpError>();
   const pending = mutation.isPending;
+  // Keeps the text while the dialog animates out (`target` is already null then).
+  const [shown, setShown] = useState(target);
+  if (target !== null && target !== shown) setShown(target);
   const confirm = () => {
+    if (!target) return;
+    const { id, title } = target;
     mutate(
       {
         resource: resource.name,
@@ -70,25 +111,15 @@ export function DeleteRecordButton({ resource, id, title, onDeleted }: DeleteRec
       },
       {
         onSuccess: () => onDeleted?.(),
-        onSettled: () => setOpen(false),
+        onSettled: () => onClose(),
       },
     );
   };
   return (
-    <AlertDialog open={open} onOpenChange={(next) => !pending && setOpen(next)}>
-      <Button
-        variant="ghost"
-        size="sm"
-        className="text-destructive hover:bg-destructive/10 hover:text-destructive"
-        aria-label={`Delete ${title}`}
-        onClick={() => setOpen(true)}
-      >
-        <Trash2Icon data-icon="inline-start" aria-hidden />
-        <span aria-hidden>Delete</span>
-      </Button>
+    <AlertDialog open={target !== null} onOpenChange={(next) => !next && !pending && onClose()}>
       <AlertDialogContent size="sm">
         <AlertDialogHeader>
-          <AlertDialogTitle>Delete {title}?</AlertDialogTitle>
+          <AlertDialogTitle>Delete {shown?.title}?</AlertDialogTitle>
           <AlertDialogDescription>
             This {lower(resource.label)} will be permanently deleted.
           </AlertDialogDescription>

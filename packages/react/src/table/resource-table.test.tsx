@@ -29,6 +29,18 @@ const locationStore = vi.hoisted(() => {
     },
   };
 });
+/** Counts the mounted `useDelete` instances (review WP1.5 I7). */
+const deleteInstances = vi.hoisted(() => new Set<symbol>());
+vi.mock('@refinedev/core', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@refinedev/core')>();
+  const { useRef } = await import('react');
+  const useDelete = ((...args: Parameters<typeof actual.useDelete>) => {
+    const id = useRef(Symbol('useDelete'));
+    deleteInstances.add(id.current);
+    return actual.useDelete(...args);
+  }) as typeof actual.useDelete;
+  return { ...actual, useDelete };
+});
 vi.mock('@refinedev/nextjs-router/app', async () => {
   const { useSyncExternalStore: useStore } = await import('react');
   const snapshot = () => window.location.pathname + window.location.search;
@@ -96,6 +108,7 @@ const ALL = Array.from({ length: 5 }, (_, i) => ({
 let listRequests: URL[] = [];
 let failList: { status: number; body: unknown } | undefined;
 let bulkBodies: unknown[] = [];
+let deletedIds: string[] = [];
 
 const server = setupServer(
   http.get(`${API}/products`, ({ request }) => {
@@ -112,6 +125,10 @@ const server = setupServer(
       total: rows.length,
     });
   }),
+  http.delete(`${API}/products/:id`, ({ params }) => {
+    deletedIds.push(String(params.id));
+    return HttpResponse.json({ data: { id: Number(params.id) } });
+  }),
   http.post(`${API}/products/bulk/delete`, async ({ request }) => {
     bulkBodies.push(await request.json());
     return HttpResponse.json({ count: 1 });
@@ -123,6 +140,8 @@ afterAll(() => server.close());
 beforeEach(() => {
   listRequests = [];
   bulkBodies = [];
+  deletedIds = [];
+  deleteInstances.clear();
   failList = undefined;
 });
 afterEach(() => server.resetHandlers());
@@ -254,6 +273,22 @@ describe('ResourceTable mounted in FilaPanel', () => {
     );
     await waitFor(() => expect(bulkBodies).toEqual([{ ids: [1, 2] }]));
     await waitFor(() => expect(screen.queryByRole('region', { name: 'Bulk actions' })).toBeNull());
+  });
+
+  it('shares one delete dialog and one mutation hook between all rows (review WP1.5 I7)', async () => {
+    renderTable('?perPage=10');
+    const grid = await table();
+    await within(grid).findByRole('link', { name: 'Product 5' });
+    expect(within(grid).getAllByRole('button', { name: /^Delete Product/ })).toHaveLength(5);
+    expect(deleteInstances.size).toBe(1);
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+
+    await user().click(within(grid).getByRole('button', { name: 'Delete Product 3' }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog.textContent).toContain('Delete Product 3?');
+    await user().click(within(dialog).getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(deletedIds).toEqual(['3']));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
   });
 
   it('shows an error state, not "no results", and retries', { timeout: 15_000 }, async () => {
