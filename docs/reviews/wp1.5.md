@@ -329,3 +329,36 @@ No hay hallazgos bloqueantes (**B**).
 6. **I6**: comprobar `sameListPath` en la rama de navegación externa de `useResourceTable` y llamar `writeUrl` cuando la URL navegada no sea canónica.
 7. **I8**: arreglar el nombre accesible de `DateRangePicker` en `TableToolbar` (pasar `wcag21a` con rango activo) y propagar `locale` al picker.
 8. **Recomendado (en este commit o antes de WP1.7)**: **I7** (elevar un solo `<AlertDialog>` + `useDelete()` por tabla para no montar 100 instancias con `perPage=100`) y nits N1–N2.
+
+## 6. Correcciones
+
+Rama `wp/1.5-review-fixes` (sobre `origin/review/wp1.5` @1c99ad8). Cada arreglo lleva un test que falla
+sin él (comprobado devolviendo el código anterior; ver «Tests»).
+
+| Hallazgo | Commit | Qué se hizo | Tests |
+|---|---|---|---|
+| **I3** | `e00be42` | `badgeColor`/`badgeLabel` solo leen claves propias (`Object.hasOwn`), `ColumnCell` cae a `gray` si el color no existe, `fromFilterConditions` usa `Object.hasOwn` y escribe con `setFilterValue` (propiedad propia: `__proto__` ya no cambia el prototipo; también en `setFilter` de `ResourceTable`) | `column-cell.test.tsx` (`toString`, `constructor`, `__proto__`, `valueOf`, `hasOwnProperty`), `table-query.test.ts` |
+| **I5** | `1628510` | `nextSort`: un sort explícito igual al default cuenta como «sin sort», y si el siguiente sort coincide con el default devuelve `[]`. `desc` por defecto: asc → default en 2 clics | `next-sort.test.ts`, e2e `resource-table.spec.ts` (orders/Created) |
+| **I1, I2, I4, I8** | `f0e4015` | **I1** `RelationFilter`: `known`/`asked` se rellenan desde `useEffect` (nunca durante el render) y un id consultado no se vuelve a pedir aunque la API no lo devuelva. **I2** nuevo `boundTableSearch` (= `boundSearch` del data provider: NUL, 255 code points, `MAX_SEARCH_TERMS` con `splitSearchTerms` del resource) usado en `readTableQuery`, `writeTableQuery`, `toCrudFilters` y `SearchBox`; `toFilterCondition` (text) acota sin recortar espacios; el draft de ambos inputs se acota al teclear/pegar y, tras confirmar, muestra lo confirmado si se recortó contenido. **I4** `useDebouncedInput` con `normalize` (sustituye al `.trim()` fijo) y `resetToken` (Reset en el toolbar descarta draft y timer, también de `RelationFilter`). **I8** `DateRangeFilter`: nombre accesible `«Created at: <rango visible>»` cuando hay rango (contiene el texto visible, WCAG 2.5.3) y `formatDate` memoizado con `locale`, que `ResourceTable` pasa al toolbar | `table-toolbar.test.tsx` (8 tests; el de axe activa `label-content-name-mismatch`, experimental por defecto), `table-query.test.ts`, e2e axe con `wcag21a` y rango activo |
+| **I6** | `9be645f` | La rama de navegación externa comprueba `sameListPath` y, tras aplicar una URL sucia, llama a `writeUrl(urlState)` para canonicalizarla | `resource-table.test.tsx` (otra ruta no dispara peticiones; `?perPage=500&sort=-nope` → `?perPage=100`) |
+| **I7** | `9d4283e` | Un único `DeleteRecordDialog` (+ un `useDelete`) por tabla; cada fila solo tiene `DeleteRowButton` sin hooks. `update` lee el estado por ref y `effectiveSort` se memoiza por contenido, de modo que `columns` ya no se recrea con cada cambio de estado | `resource-table.test.tsx` (1 instancia de `useDelete` con 5 filas + flujo de borrado de fila) |
+| N1, N5, N8 | `9cee8c8` | N1 texto del toast de bulk delete parcial; N5 `clearSelection` conserva la clave (sin render extra) y es estable; N8 comentario de `panel.spec.ts` y e2e axe con `wcag21a` + estado con filtros | e2e |
+
+**Verificación** (BD aislada `fila_test_wp15fix` en el Postgres nativo `:5432`, borrada al terminar):
+`pnpm turbo build typecheck lint test --force` 25/25 (core 463, nest 290, react 345, example-api 73,
+example-resources 26, example-web 11); `test:e2e` de nest 68/68 y de example-api 110/110; Playwright
+(API `:4670`, web `:3670`) 33/33 (los 32 anteriores + el ciclo de sort de `orders`).
+
+**Pendiente / no cambiado**
+- N2 (cotas baratas en `readTableQuery` para URLs hostiles), N3 (`labels` i18n de `ResourceTable`), N4
+  (frame con `page > pages`), N7 (`datetime` en SSR y `locale` inválido) y el resto de N6 (sentinel
+  `__all__`, Enter en `RelationFilter`, selección única y tope de `MAX_IN_VALUES`): sin tocar; ninguno
+  bloquea el merge. N5 solo en lo de `clearSelection`: el tipo de Refine sigue expuesto en
+  `useResourceTable` y `ResourceTableController`/`RowSelection` no se exportan.
+- `DateRangePicker` recibe el `locale` de `ResourceTable` solo para el texto del botón
+  (`formatDate`); el calendario (nombres de mes) sigue en inglés porque el picker espera un `Locale` de
+  date-fns y la tabla solo tiene un string BCP 47.
+- Los ids cuyo label no se pudo resolver se muestran como `#id` hasta que aparezcan en una búsqueda del
+  popover (no se reintenta la petición `?ids=`).
+- `src/ui/date-picker.test.tsx` («DatePicker in Asia/Tokyo … shows the value’s day») falló una vez de
+  tres con `turbo` en paralelo (carga); es de WP1.4c, pasa en aislamiento y no se ha tocado.
