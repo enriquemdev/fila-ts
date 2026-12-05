@@ -363,10 +363,27 @@ Data provider, `FilaPanel` y routing en `@fila-ts/react`; API pública en [`pack
   - **I1**: `resolveCustomUrl` comprueba la URL ya resuelta (mismo origen y path bajo el de `apiUrl` tras normalizar `.`/`..`/`%2e`, sin `\`). Antes, con `apiUrl` `''` o `'/'` dejaba pasar `//otro-host`, y con cualquier `apiUrl` dejaba salir con `../`.
 - **Pendiente de la revisión, asignado a las siguientes lanes**:
   - **I2 → WP1.5**: `ResourceTable` debe acotar su `pageSize` a `MAX_PER_PAGE`. Hoy `?pageSize=500` muestra 100 de 200 filas sin paginación.
-  - **I3 → WP1.5**: acotar en el cliente lo que `parseListQuery` rechaza: máximo 3 sorters, quitar NUL de `$search`, no enviar `$search` si el resource no tiene búsqueda, descartar condiciones sin `field`.
-  - **I4 → WP1.6**: `relationOptionsParams({ ids: [] })` no debe pedir nada (hoy pide las 50 primeras opciones) y debe recortar `search` a `MAX_STRING_LENGTH`.
-  - **I5 → WP1.5/WP1.6**: tests con MSW y con `<Refine>` montado contra la API real (search, filtros, mutaciones, `custom`, invalidación de caché). Hoy los tests del provider usan un `fetch` falso.
-  - Nits N1–N12: ver la revisión.
+  - **I3 → WP1.3c (resuelto)**: acotado en el cliente (ver "Desviación WP1.3c").
+  - **I4 → WP1.3c (resuelto)**: `relationOptionsParams({ ids: [] })` devuelve `null` y `search` se acota en code points sin NUL (ver "Desviación WP1.3c").
+  - **I5 → WP1.3c (MSW hecho) / WP1.5–WP1.6 (Refine montado)**: tests con MSW en WP1.3c; los tests con `<Refine>` montado contra la API real quedan para WP1.5/WP1.6.
+  - Nits N1–N12: N1–N6, N7 (doc) y N9 resueltos en WP1.3c; N8, N10, N11 y N12 fuera de `src/data/**`.
+
+#### Desviación WP1.3c (2026-12-04)
+Endurecimiento del data provider en `@fila-ts/react` (`src/data/**`): resuelve I3, I4, parte de I5 (MSW) y los nits de datos de la revisión WP1.3.
+- **I3 (acotado en cliente y avisos dev)**:
+  - `toSort` elimina campos inválidos, campos no ordenables (cuando se pasan `resources`), duplicados y sorters por encima de `MAX_SORTERS` (los primeros ganan).
+  - `toListQuery` / `boundSearch` quitan `\u0000` de `$search`, truncan por **code points Unicode** (`MAX_STRING_LENGTH`, alineado con `protocolString()` en Zod 4) en vez de unidades UTF-16, y omiten `$search` si el resource no tiene `table.search`.
+  - `toFilters` descarta condiciones sin `field` string no vacío (en raíz y dentro de grupos `and`/`or`) y `$search` anidado dentro de grupos lógicos; los operadores fuera del protocolo siguen lanzando `invalid_request`.
+  - `validateQueries` pasa a ser `true` por defecto cuando `NODE_ENV === 'development'` (y `false` en test/prod salvo que se active), deduplicando cada aviso con `console.warn` **una sola vez** por clave y provider.
+  - Test estilo propiedad (`list-query.property.test.ts`): generador determinista con semilla propia (Mulberry32, sin nuevas dependencias) de 250 combinaciones aleatorias de `getList` sobre 3 resources (con relaciones, `splitSearchTerms: false` y sin búsqueda), verificando que toda URL generada pasa `parseListQuery`.
+- **I4 (`relationOptionsParams`)**:
+  - `relationOptionsParams({ ids: [] })` devuelve `null` (`RelationOptionsParams | null`) en vez de `{ query: { ids: '' } }`, obligando en tipos a no disparar la petición. En Refine 5, `useCustom` lee `config.query` y `queryOptions.enabled` (no `query`/`enabled` en raíz), así que WP1.6 debe pasar `url: params?.url ?? ''`, `config: params ? { query: params.query } : undefined` y `queryOptions: { enabled: params !== null }` (documentado en `packages/react/README.md` y comprobado en tipos con `UseCustomProps`).
+  - `search` quita `\u0000` y se recorta a `MAX_STRING_LENGTH` code points (compartido con `boundSearch`). `fetchRelationOptions` sigue devolviendo `[]` sin llamadas y rechaza `ids` + `search` incluso cuando `ids` es `[]`.
+- **I5 (tests MSW)**:
+  - Se añade `msw@3.0.8` como `devDependency` de `@fila-ts/react` (`data-provider.msw.test.ts`, `onUnhandledFrame: 'error'`), probando todos los métodos (`getList`, `getOne`, `getMany`, `create`, `update`, `deleteOne`, `deleteMany`, `custom`, `relationOptions` y mapeo de errores/red/abort) a través del `fetch` global real (`Request`/`Response`). Se mantienen los tests existentes con `fetch` falso.
+  - **Queda para WP1.5/WP1.6**: los tests con `<Refine>` / `FilaPanel` montado contra la API real (invalidación de caché, `useMeta`, `meta.signal` en React Query, forms y tablas completos).
+- **Nits de `src/data/**` resueltos**: N1 (`headers()` que lanza se envuelve en `FilaHttpError`, preservando `FilaHttpError` y `AbortError`), N2 (concurrencia máxima de `getMany` = `GET_MANY_MAX_CONCURRENCY = 4`), N3 (rechazar segmentos `''`, `.`, `..` en URLs del provider y de `relationOptionsParams`), N4 (rechazar `GET`/`HEAD` con body como `invalid_request` antes de `fetch`), N5 (fallo de lectura de cuerpo en 2xx → `network` reintentable; en non-2xx conserva el status HTTP), N6 (canonizar ids en `getMany` con `resource.id.filterSchema`, p. ej. UUID en mayúsculas), N7 (documentado en JSDoc y README), N9 (`deleteMany` devuelve `{ data, count }`, tipado en `FilaDeleteManyResponse`).
+- **Propuesta para `@fila-ts/core`** (no tocado en esta lane): que `stringId()` rechace `.` y `..` directamente en core (WP1.3 review N3).
 
 #### Desviación WP1.1 (2026-12-04)
 Generador de metadata + query compiler en `@fila-ts/nest` (README del paquete). Verificado con `pnpm turbo build typecheck lint test --force`, `pnpm test:e2e` de `packages/nest` (47 tests contra Postgres) y `pnpm e2e` sobre `fila_test_wp11`.

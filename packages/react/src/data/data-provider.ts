@@ -28,10 +28,12 @@ import type {
   BaseRecord,
   CustomParams,
   DataProvider,
+  DeleteManyParams,
+  DeleteManyResponse,
   GetListParams,
   MetaQuery,
 } from '@refinedev/core';
-import { clientError, toFilaHttpError } from './errors.ts';
+import { clientError, isFilaHttpError, toFilaHttpError } from './errors.ts';
 import { toFilters, toListQuery, toSort } from './list-query.ts';
 
 /** Headers sent with every request: static, or computed per request (e.g. a fresh access token). */
@@ -41,8 +43,10 @@ export interface FilaDataProviderOptions {
   /** Base URL of the admin API, e.g. `https://api.example.com/api/admin` or `/api/admin`. */
   apiUrl: string;
   /**
-   * The panel's resources. Optional; with them the provider bounds search by each resource's
-   * `splitSearchTerms` and can validate queries (`validateQueries`).
+   * The panel's resources. Optional, but recommended: with them the provider drops non-sortable
+   * sorters and unsupported `$search`, respects `splitSearchTerms: false` (otherwise search is
+   * split and capped at `MAX_SEARCH_TERMS`, the protocol default), canonicalizes ids in `getMany`
+   * (e.g. uppercase UUIDs), and can validate queries (`validateQueries`).
    */
   resources?: readonly AnyResource[];
   /** `fetch` implementation (tests, SSR, instrumentation). Default: the global `fetch`. */
@@ -58,8 +62,10 @@ export interface FilaDataProviderOptions {
    */
   credentials?: RequestCredentials;
   /**
-   * Development aid: check every list query against the resource's client-side whitelist
-   * (`parseListQuery`) and `console.warn` what the server would reject. The request is sent anyway.
+   * Development aid: warn once via `console.warn` when the provider drops/bounds list parameters
+   * (extra/invalid sorters, NUL/unsupported `$search`, fieldless filters) or when `parseListQuery`
+   * would reject the resulting query. Defaults to `true` when `NODE_ENV === 'development'`, `false`
+   * otherwise.
    */
   validateQueries?: boolean;
 }
@@ -69,6 +75,9 @@ export interface FilaDataProviderOptions {
  * proxy limits (8 KB) and the raw `MAX_FILTERS_PARAM_LENGTH` (WP1.0 review §7.6).
  */
 export const GET_MANY_MAX_ENCODED_FILTER_LENGTH = 4096;
+
+/** Maximum concurrent chunk requests issued by one `getMany` call (WP1.3 review N2). */
+export const GET_MANY_MAX_CONCURRENCY = 4;
 
 const ABSOLUTE_URL = /^[a-z][a-z\d+.-]*:|^\/\//i;
 /** Stand-in origin to resolve a relative `apiUrl` (same-origin API) for the `custom` URL check. */
@@ -96,9 +105,24 @@ function isAbortError(error: unknown): boolean {
   );
 }
 
+function isDevEnvironment(): boolean {
+  return typeof process !== 'undefined' && process.env?.NODE_ENV === 'development';
+}
+
+/** `deleteMany` response: Refine's `data` plus the server's actual deleted `count` (review N9). */
+export type FilaDeleteManyResponse<TData extends BaseRecord = BaseRecord> =
+  DeleteManyResponse<TData> & {
+    /** Actual number of records deleted by the server (may be less than `ids.length`). */
+    count: number;
+  };
+
 /** A Refine `DataProvider` whose optional methods used by fila-ts are always present. */
-export type FilaDataProvider = DataProvider &
-  Required<Pick<DataProvider, 'getMany' | 'deleteMany' | 'custom'>>;
+export type FilaDataProvider = Omit<DataProvider, 'getMany' | 'deleteMany' | 'custom'> &
+  Required<Pick<DataProvider, 'getMany' | 'custom'>> & {
+    deleteMany: <TData extends BaseRecord = BaseRecord, TVariables = Record<string, never>>(
+      params: DeleteManyParams<TVariables>,
+    ) => Promise<FilaDeleteManyResponse<TData>>;
+  };
 
 /** Creates the data provider. One instance per panel (it holds no state besides its options). */
 export function createFilaDataProvider(options: FilaDataProviderOptions): FilaDataProvider {
@@ -106,28 +130,63 @@ export function createFilaDataProvider(options: FilaDataProviderOptions): FilaDa
   const fetcher = options.fetch ?? ((input, init) => fetch(input, init));
   const resources = new Map((options.resources ?? []).map((r) => [r.name, r]));
   const whitelists = new Map<string, ResourceWhitelist>();
+  const warnQueries = options.validateQueries ?? isDevEnvironment();
+  const warned = new Set<string>();
 
-  const segment = (part: BaseKey) => encodeURIComponent(String(part));
+  function warnOnce(key: string, message: string, details?: unknown): void {
+    if (!warnQueries || warned.has(key)) return;
+    warned.add(key);
+    if (details !== undefined) console.warn(message, details);
+    else console.warn(message);
+  }
+
+  const segment = (part: BaseKey) => {
+    const raw = String(part);
+    if (raw === '' || raw === '.' || raw === '..') {
+      throw clientError('invalid_request', `Invalid URL path segment "${raw}"`);
+    }
+    return encodeURIComponent(raw);
+  };
   const resourceUrl = (resource: string, ...path: BaseKey[]) =>
     [base, segment(resource), ...path.map(segment)].join('/');
 
   async function request(url: string, init: RequestOptions = {}): Promise<unknown> {
-    const headers = new Headers({ accept: 'application/json' });
-    if (init.body !== undefined) headers.set('content-type', 'application/json');
-    const extra = typeof options.headers === 'function' ? await options.headers() : options.headers;
-    for (const source of [extra, init.headers]) {
-      if (source) {
-        new Headers(source).forEach((value, key) => {
-          headers.set(key, value);
-        });
-      }
+    const method = init.method ?? 'GET';
+    if (init.body !== undefined && (method === 'GET' || method === 'HEAD')) {
+      throw clientError('invalid_request', `${method} requests cannot have a body`);
     }
     const signal = abortSignalOf(init.meta);
+    const headers = new Headers({ accept: 'application/json' });
+    if (init.body !== undefined) headers.set('content-type', 'application/json');
+
+    let extra: HeadersInit | undefined;
+    if (typeof options.headers === 'function') {
+      try {
+        extra = await options.headers();
+      } catch (error) {
+        if (isFilaHttpError(error) || isAbortError(error) || signal?.aborted) throw error;
+        throw clientError('network', 'Request headers could not be prepared');
+      }
+    } else {
+      extra = options.headers;
+    }
+
+    for (const source of [extra, init.headers]) {
+      if (source) {
+        try {
+          new Headers(source).forEach((value, key) => {
+            headers.set(key, value);
+          });
+        } catch {
+          throw clientError('invalid_request', 'Invalid request headers');
+        }
+      }
+    }
 
     let response: Response;
     try {
       response = await fetcher(url, {
-        method: init.method ?? 'GET',
+        method,
         headers,
         ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
         ...(options.credentials ? { credentials: options.credentials } : {}),
@@ -139,7 +198,16 @@ export function createFilaDataProvider(options: FilaDataProviderOptions): FilaDa
       throw clientError('network', 'Network error: the API could not be reached');
     }
 
-    const text = response.status === 204 ? '' : await response.text().catch(() => '');
+    let text = '';
+    if (response.status !== 204) {
+      try {
+        text = await response.text();
+      } catch (error) {
+        if (isAbortError(error) || signal?.aborted) throw error;
+        if (!response.ok) throw toFilaHttpError(response.status, null, response.statusText);
+        throw clientError('network', 'Network error: the response body could not be read');
+      }
+    }
     let body: unknown = null;
     let parsed = true;
     if (text) {
@@ -170,7 +238,7 @@ export function createFilaDataProvider(options: FilaDataProviderOptions): FilaDa
 
   function validate(resource: string, params: URLSearchParams): void {
     const definition = resources.get(resource);
-    if (!options.validateQueries || !definition) return;
+    if (!warnQueries || !definition) return;
     let whitelist = whitelists.get(resource);
     if (!whitelist) {
       whitelist = deriveWhitelist(definition);
@@ -178,7 +246,11 @@ export function createFilaDataProvider(options: FilaDataProviderOptions): FilaDa
     }
     const result = parseListQuery(params, whitelist);
     if (!result.ok) {
-      console.warn(`[fila-ts] ${resource}: ${result.error.message}`, result.error.errors);
+      warnOnce(
+        `${resource}:invalid-query:${result.error.message}`,
+        `[fila-ts] ${resource}: ${result.error.message}`,
+        result.error.errors,
+      );
     }
   }
 
@@ -193,7 +265,10 @@ export function createFilaDataProvider(options: FilaDataProviderOptions): FilaDa
 
     async getList<TData extends BaseRecord = BaseRecord>(params: GetListParams) {
       const { resource, meta } = params;
-      const { query, unpaginated } = toListQuery(params, resources.get(resource));
+      const { query, unpaginated, warnings } = toListQuery(params, resources.get(resource));
+      for (const warning of warnings) {
+        warnOnce(`${resource}:${warning.key}`, `[fila-ts] ${resource}: ${warning.message}`);
+      }
       const result = await list<TData>(resource, serializeListQuery(query), meta);
       if (unpaginated && result.total > result.data.length) {
         throw clientError(
@@ -213,29 +288,35 @@ export function createFilaDataProvider(options: FilaDataProviderOptions): FilaDa
       ids: BaseKey[];
       meta?: MetaQuery;
     }) {
-      const unique = uniqueIds(ids);
+      const codec = resources.get(resource)?.id;
+      const keyOf = (value: unknown): string => {
+        if (codec) {
+          const parsed = codec.filterSchema.safeParse(value);
+          if (parsed.success) return String(parsed.data);
+        }
+        return String(value);
+      };
+      const unique = uniqueIds(ids, keyOf);
       if (unique.length === 0) return { data: [] };
       const chunks = chunkIds(unique);
-      const pages = await Promise.all(
-        chunks.map((chunk) =>
-          list<TData>(
-            resource,
-            serializeListQuery({
-              page: 1,
-              perPage: MAX_PER_PAGE,
-              filters: [{ field: 'id', operator: 'in', value: chunk }],
-            }),
-            meta,
-          ),
+      const pages = await mapWithConcurrency(chunks, GET_MANY_MAX_CONCURRENCY, (chunk) =>
+        list<TData>(
+          resource,
+          serializeListQuery({
+            page: 1,
+            perPage: MAX_PER_PAGE,
+            filters: [{ field: 'id', operator: 'in', value: chunk }],
+          }),
+          meta,
         ),
       );
       // The order of a list response is not the order of `ids`: reorder, omit missing records.
       const byId = new Map<string, TData>();
       for (const page of pages) {
-        for (const record of page.data) byId.set(String(record.id), record);
+        for (const record of page.data) byId.set(keyOf(record.id), record);
       }
       const data = unique.flatMap((id) => {
-        const record = byId.get(String(id));
+        const record = byId.get(keyOf(id));
         return record ? [record] : [];
       });
       return { data };
@@ -316,8 +397,9 @@ export function createFilaDataProvider(options: FilaDataProviderOptions): FilaDa
       if (!isRecordObject(body) || typeof body.count !== 'number') {
         throw clientError('invalid_response', 'The API returned an invalid bulk response');
       }
-      // The protocol answers `{ count }`; Refine only needs the ids to update its cache.
-      return { data: ids.map((id) => ({ id }) as TData) };
+      // The protocol answers `{ count }`; Refine needs `data` for its cache, and `count` lets views
+      // report when fewer records were deleted than requested (out of scope or already gone).
+      return { data: ids.map((id) => ({ id }) as TData), count: body.count };
     },
 
     async custom<TData extends BaseRecord = BaseRecord, TQuery = unknown, TPayload = unknown>(
@@ -325,7 +407,10 @@ export function createFilaDataProvider(options: FilaDataProviderOptions): FilaDa
     ) {
       const url = resolveCustomUrl(base, params.url);
       const query = toSearchParams(params.query);
-      if (params.sorters?.length) query.set('sort', formatSort(toSort(params.sorters)));
+      if (params.sorters?.length) {
+        const sort = toSort(params.sorters);
+        if (sort.length) query.set('sort', formatSort(sort));
+      }
       if (params.filters?.length) {
         const filters = normalizeFilters(toFilters(params.filters));
         if (filters.length) query.set('filters', JSON.stringify(filters));
@@ -404,14 +489,32 @@ export function toSearchParams(query: unknown): URLSearchParams {
   return params;
 }
 
-function uniqueIds(ids: readonly BaseKey[]): BaseKey[] {
+function uniqueIds(ids: readonly BaseKey[], keyOf: (id: BaseKey) => string): BaseKey[] {
   const seen = new Set<string>();
   return ids.filter((id) => {
-    const key = String(id);
+    const key = keyOf(id);
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
   });
+}
+
+async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  limit: number,
+  fn: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let nextIndex = 0;
+  const worker = async () => {
+    while (nextIndex < items.length) {
+      const current = nextIndex++;
+      results[current] = await fn(items[current] as T, current);
+    }
+  };
+  const workers = Array.from({ length: Math.min(limit, items.length) }, () => worker());
+  await Promise.all(workers);
+  return results;
 }
 
 function encodedFilterLength(ids: readonly BaseKey[]): number {
