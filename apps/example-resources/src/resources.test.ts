@@ -1,4 +1,7 @@
-import { readFileSync } from 'node:fs';
+/**
+ * The example resources against the metadata fila-prisma-generator writes for the example schema
+ * (apps/example-api/src/generated/fila/metadata.ts; turbo runs `example-api#generate` first).
+ */
 import {
   type AnyResource,
   deriveWhitelist,
@@ -6,15 +9,31 @@ import {
   type InferId,
   type InferRecord,
   type InferUpdateData,
+  type ModelMetadata,
   parseListQuery,
   type ResourceWhitelist,
 } from '@fila-ts/core';
 import { describe, expect, expectTypeOf, it } from 'vitest';
-import { customers, exampleResources, ORDER_STATUSES, orders, products } from './index.ts';
-import { parsePrismaSchema } from './test/prisma-schema.ts';
+import {
+  customers,
+  exampleResources,
+  ORDER_STATUSES,
+  orders,
+  products,
+  USER_ROLES,
+  users,
+} from './index.ts';
 
-const schemaPath = new URL('../../example-api/prisma/schema.prisma', import.meta.url);
-const metadata = parsePrismaSchema(readFileSync(schemaPath, 'utf8'));
+const generatedUrl = new URL('../../example-api/src/generated/fila/metadata.ts', import.meta.url);
+const metadata = await import(generatedUrl.href).then(
+  (module: { filaMetadata: ModelMetadata }) => module.filaMetadata,
+  (error: unknown) => {
+    throw new Error(
+      `Generated metadata not found (${generatedUrl.pathname}): run \`pnpm db:generate\` first`,
+      { cause: error },
+    );
+  },
+);
 
 const summary = (whitelist: ResourceWhitelist) =>
   Object.fromEntries(
@@ -32,8 +51,8 @@ const summary = (whitelist: ResourceWhitelist) =>
     ]),
   );
 
-describe('the schema.prisma reader (test stand-in for the WP1.1 generator)', () => {
-  it('reads models, enums, relations and constraints', () => {
+describe('generated metadata of the example schema', () => {
+  it('has the models, enums, relations and constraints the resources rely on', () => {
     expect(Object.keys(metadata.models)).toEqual([
       'User',
       'Customer',
@@ -42,6 +61,7 @@ describe('the schema.prisma reader (test stand-in for the WP1.1 generator)', () 
       'OrderItem',
     ]);
     expect(metadata.enums.OrderStatus).toEqual(ORDER_STATUSES);
+    expect(metadata.enums.Role).toEqual(USER_ROLES);
     expect(metadata.models.Order?.fields.customer).toMatchObject({
       kind: 'object',
       type: 'Customer',
@@ -50,14 +70,14 @@ describe('the schema.prisma reader (test stand-in for the WP1.1 generator)', () 
     });
     expect(metadata.models.Order?.fields.customerId?.isReadOnly).toBe(true);
     expect(metadata.models.Product?.fields.price?.nativeType).toEqual(['Decimal', ['10', '2']]);
+    // P2002 → 422 under the field, for every unique constraint.
     expect(metadata.constraints).toMatchObject({
+      User_email_key: { model: 'User', kind: 'unique', fields: ['email'] },
       Customer_email_key: { model: 'Customer', kind: 'unique', fields: ['email'] },
+      Product_sku_key: { model: 'Product', kind: 'unique', fields: ['sku'] },
+      Order_reference_key: { model: 'Order', kind: 'unique', fields: ['reference'] },
       Order_customerId_fkey: { model: 'Order', kind: 'foreignKey', fields: ['customerId'] },
     });
-  });
-
-  it('fails loudly on syntax it does not understand', () => {
-    expect(() => parsePrismaSchema('model A {\n  id Int @id @custom\n}')).toThrow(/unsupported/);
   });
 });
 
@@ -119,6 +139,18 @@ describe('example resources against the real schema', () => {
     });
   });
 
+  it('users', () => {
+    const whitelist = deriveWhitelist(users, metadata);
+    expect(summary(whitelist)).toEqual({
+      id: 'id filter',
+      name: 'string sort search',
+      email: 'string sort search',
+      role: 'enum filter',
+      createdAt: 'datetime sort',
+    });
+    expect(whitelist.fields.get('role')?.values).toEqual(USER_ROLES);
+  });
+
   it('accept a real list query (orders)', () => {
     const whitelist = deriveWhitelist(orders, metadata);
     const filters = JSON.stringify([
@@ -165,8 +197,22 @@ describe('input schemas', () => {
     expect(result.success ? result.data : undefined).toEqual(expected);
   });
 
+  it.each([
+    [
+      'trims, lowercases and defaults the role',
+      { name: ' Grace ', email: ' Grace@Example.ORG ' },
+      { name: 'Grace', email: 'grace@example.org', role: 'editor' },
+    ],
+    ['invalid emails', { name: 'Grace', email: 'grace' }, undefined],
+    ['unknown roles', { name: 'Grace', email: 'g@example.org', role: 'root' }, undefined],
+  ])('users: %s', (_label, input, expected) => {
+    const result = users.input.safeParse(input);
+    expect(result.success ? result.data : undefined).toEqual(expected);
+  });
+
   it('updates never reset defaults', () => {
     expect(products.update.parse({})).toEqual({});
+    expect(users.update.parse({})).toEqual({});
     expect(orders.update.parse({ notes: '' })).toEqual({ notes: null });
     expect(customers.update.parse({ name: ' Bob ' })).toEqual({ name: 'Bob' });
   });
