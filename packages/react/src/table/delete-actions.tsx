@@ -166,7 +166,7 @@ export function BulkActionsBar({ resource, ids, onClear, onDeleted }: BulkAction
             message: `Deleted ${deleted} ${plural(resource, deleted)}`,
             ...(deleted < count
               ? {
-                  description: `${count - deleted} of the selected ${plural(resource, count - deleted)} no longer existed.`,
+                  description: `${count - deleted} of the selected ${lower(resource.pluralLabel)} no longer existed or could not be deleted.`,
                 }
               : {}),
           };

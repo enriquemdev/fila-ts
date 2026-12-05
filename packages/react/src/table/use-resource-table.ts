@@ -253,7 +253,11 @@ export function useResourceTable(resource: AnyResource) {
     rowSelection,
     setRowSelection,
     selectedIds,
-    clearSelection: useCallback(() => setSelectionState({ key: '', rows: {} }), []),
+    // Keeps the key: an empty selection of the current query, not a reset of the render.
+    clearSelection: useCallback(
+      () => setSelectionState((previous) => ({ key: previous.key, rows: {} })),
+      [],
+    ),
   };
 }
 

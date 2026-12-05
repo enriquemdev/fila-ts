@@ -2,8 +2,8 @@ import { expect, type Page, type Request, test } from '@playwright/test';
 
 /**
  * The generic panel at /panel (WP1.3): `FilaPanel` + `FilaPage` with the shared example resources
- * and the default (placeholder) views. Runs after customers.spec.ts against the same fila_test
- * data; it only reads, and only relies on "Ada Lovelace" (never modified by the other suite).
+ * and the default views (the list is `ResourceTable`, WP1.5). Runs after customers.spec.ts against
+ * the same fila_test data; it only reads, and only relies on "Ada Lovelace" (never modified by the other suite).
  * products and orders are served by FilaModule's generated controllers (WP1.2); the Playwright seed
  * does not reset products, so their test only checks that the list loads.
  *

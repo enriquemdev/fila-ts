@@ -132,6 +132,23 @@ test('sorts by a column: asc, desc, then back to the default', async ({ page }) 
   );
 });
 
+test('a column that sorts descending by default goes asc, then back to the default (WP1.5 review I5)', async ({
+  page,
+}) => {
+  await page.goto('/panel/orders');
+  const created = table(page, 'Orders').getByRole('columnheader', { name: 'Created' });
+  await expect(created).toHaveAttribute('aria-sort', 'descending');
+
+  await created.getByRole('button').click();
+  await expect(created).toHaveAttribute('aria-sort', 'ascending');
+  await expect(page).toHaveURL(/sort=createdAt/);
+
+  // Back to the default in one click: no `?sort=-createdAt`, no extra request.
+  await created.getByRole('button').click();
+  await expect(created).toHaveAttribute('aria-sort', 'descending');
+  await expect(page).not.toHaveURL(/sort=/);
+});
+
 test('filters: ternary, select and text, then reset', async ({ page }) => {
   await page.goto(`/panel/products?search=${TAG}`);
   await page.getByRole('combobox', { name: 'Active' }).click();
@@ -304,24 +321,38 @@ test('a failed list shows an error state (not "no results") and can retry', asyn
   await expect(table(page, 'Products')).toBeVisible();
 });
 
-test('no axe violations on the table, light and dark', async ({ page }) => {
+test('no axe violations on the table, with and without filters, light and dark', async ({
+  page,
+}) => {
+  const dateRange = encodeURIComponent(
+    JSON.stringify([
+      { field: 'createdAt', operator: 'between', value: ['2026-12-01', '2026-12-04'] },
+    ]),
+  );
   for (const scheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: scheme });
-    await page.goto(`/panel/orders`);
-    await expect(table(page, 'Orders')).toBeVisible();
-    await page.addScriptTag({ content: axeSource });
-    const violations = await page.evaluate(async () => {
-      // biome-ignore lint/suspicious/noExplicitAny: axe is injected as a global.
-      const axe = (window as any).axe;
-      const result = await axe.run(document.querySelector('main'), {
-        runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21aa', 'best-practice'] },
+    for (const url of ['/panel/orders', `/panel/orders?filters=${dateRange}`]) {
+      await page.goto(url);
+      await expect(page.getByRole('search')).toBeVisible();
+      await page.addScriptTag({ content: axeSource });
+      const violations = await page.evaluate(async () => {
+        // biome-ignore lint/suspicious/noExplicitAny: axe is injected as a global.
+        const axe = (window as any).axe;
+        const result = await axe.run(document.querySelector('main'), {
+          runOnly: {
+            type: 'tag',
+            values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'best-practice'],
+          },
+          // Experimental in axe's defaults, but WCAG 2.5.3 (Label in Name) is a level A criterion.
+          rules: { 'label-content-name-mismatch': { enabled: true } },
+        });
+        return result.violations.map(
+          (v: { id: string; nodes: { target: string[] }[] }) =>
+            `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`,
+        );
       });
-      return result.violations.map(
-        (v: { id: string; nodes: { target: string[] }[] }) =>
-          `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`,
-      );
-    });
-    expect(violations, scheme).toEqual([]);
+      expect(violations, `${scheme} ${url}`).toEqual([]);
+    }
   }
 });
 
