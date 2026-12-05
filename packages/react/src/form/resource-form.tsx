@@ -2,12 +2,11 @@
 
 import type { AnyResource, RecordId } from '@fila-ts/core';
 import { zodResolver } from '@hookform/resolvers/zod';
-import type { BaseRecord, RedirectAction } from '@refinedev/core';
-import { useForm } from '@refinedev/react-hook-form';
+import { type BaseRecord, type RedirectAction, useForm as useRefineForm } from '@refinedev/core';
 import { cn } from 'cn';
 import { CircleAlertIcon } from 'lucide-react';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
-import type { Resolver } from 'react-hook-form';
+import { type Resolver, useForm as useHookForm } from 'react-hook-form';
 import { type FilaHttpError, getFormErrors, isFilaHttpError } from '../data/errors.ts';
 import { PageHeader } from '../layout/page-header.tsx';
 import { ErrorState, LoadingState } from '../layout/states.tsx';
@@ -32,6 +31,12 @@ import {
 } from './form-values.ts';
 import { DEFAULT_UNSAVED_CHANGES_MESSAGE, useUnsavedChangesGuard } from './use-unsaved-changes.ts';
 
+const FULL_RESET = {
+  keepDirtyValues: false,
+  keepDirty: false,
+  keepErrors: false,
+} as const;
+
 export interface ResourceFormLabels {
   /** Heading for `create`. Default: `Create <resource>`. */
   readonly createTitle?: string;
@@ -47,6 +52,10 @@ export interface ResourceFormLabels {
   readonly unsavedChanges?: string;
   /** Top-bar link to the show page in `edit` mode. Default: `View`. */
   readonly viewRecord?: string;
+  /** Notice shown when a background refetch updates a dirty edit form. */
+  readonly serverUpdated?: string;
+  /** Button label inside the server-updated notice. Default: `Reload latest`. */
+  readonly reloadLatest?: string;
 }
 
 export interface ResourceFormProps {
@@ -106,119 +115,143 @@ export function ResourceForm({
 
   const [serverFormErrors, setServerFormErrors] = useState<readonly string[]>([]);
   const [savedRedirecting, setSavedRedirecting] = useState(false);
+  const [serverUpdated, setServerUpdated] = useState(false);
 
-  const form = useForm<BaseRecord, FilaHttpError, FormValues>({
-    resolver,
-    defaultValues: initialCreateValues,
-    // Handled explicitly in `onMutationError` via `getFormErrors` so `_form`, composite unique
-    // fields absent from a partial PATCH, and 403 `forbidden` are never dropped (F0 gate I7).
-    disableServerSideValidation: true,
-    // Managed by `useUnsavedChangesGuard` so failed submits keep the guard active.
-    warnWhenUnsavedChanges: false,
-    refineCoreProps: {
-      resource: resource.name,
-      action,
-      ...(action === 'edit' && id !== undefined ? { id } : {}),
-      redirect,
-      queryOptions: {
-        enabled: action === 'edit' && id !== undefined,
-      },
-      successNotification: (data) => ({
-        type: 'success',
-        message: action === 'create' ? `${resource.label} created` : `${resource.label} saved`,
-        description: recordTitleOf(resource, data?.data as Record<string, unknown> | undefined),
-      }),
-      errorNotification: (error) => {
-        if (isFilaHttpError(error) && error.statusCode === 422) {
-          return { type: 'error', message: 'Please fix the highlighted fields' };
-        }
-        if (isFilaHttpError(error) && error.statusCode === 403) {
-          return {
-            type: 'error',
-            message: 'Action not allowed',
-            description: error.message,
-          };
-        }
+  const onMutationErrorRef = useRef<(error: FilaHttpError) => void>(() => {});
+  const onMutationSuccessRef = useRef<(data: { data?: BaseRecord } | undefined) => void>(() => {});
+
+  // Use headless Refine `useForm` for query/mutation only (never `@refinedev/react-hook-form`,
+  // which calls `setValue` with `respectDirty = false` on every refetch and clobbers drafts, I2).
+  const { onFinish, formLoading, query } = useRefineForm<BaseRecord, FilaHttpError, FormValues>({
+    resource: resource.name,
+    action,
+    ...(action === 'edit' && id !== undefined ? { id } : {}),
+    redirect,
+    queryOptions: {
+      enabled: action === 'edit' && id !== undefined,
+    },
+    successNotification: (data) => ({
+      type: 'success',
+      message: action === 'create' ? `${resource.label} created` : `${resource.label} saved`,
+      description: recordTitleOf(resource, data?.data as Record<string, unknown> | undefined),
+    }),
+    errorNotification: (error) => {
+      if (isFilaHttpError(error) && error.statusCode === 422) {
+        return { type: 'error', message: 'Please fix the highlighted fields' };
+      }
+      if (isFilaHttpError(error) && error.statusCode === 403) {
         return {
           type: 'error',
-          message: 'Could not save',
-          description: isFilaHttpError(error) ? error.message : undefined,
+          message: 'Action not allowed',
+          description: error.message,
         };
-      },
-      onMutationSuccess: (data) => {
-        setSavedRedirecting(true);
-        if (redirect === false && data?.data) {
-          reset(recordToFormValues(resource, data.data as Record<string, unknown>));
-        }
-      },
-      onMutationError: (error) => {
-        const { fieldErrors, formErrors } = getFormErrors(error, fieldNames);
-        for (const [key, messages] of Object.entries(fieldErrors)) {
-          const target = fieldNameSet.has(key) ? key : (key.split('.')[0] ?? key);
-          if (fieldNameSet.has(target)) {
-            form.setError(target, { type: 'server', message: messages.join(' ') });
-          }
-        }
-        setServerFormErrors(formErrors);
-      },
+      }
+      return {
+        type: 'error',
+        message: 'Could not save',
+        description: isFilaHttpError(error) ? error.message : undefined,
+      };
     },
+    onMutationSuccess: (data) => onMutationSuccessRef.current(data),
+    onMutationError: (error) => onMutationErrorRef.current(error),
+  });
+
+  const record = query?.data?.data as Record<string, unknown> | undefined;
+  const serverValues = useMemo(
+    () => (action === 'edit' && record ? recordToFormValues(resource, record) : undefined),
+    [action, record, resource],
+  );
+
+  // Feed loaded server values via RHF `values` + `keepDirtyValues` + `keepDirty`: establishes
+  // clean baselines on load, updates unmodified fields on background refetch without clobbering
+  // in-progress edits, and keeps `isDirty` active so the unsaved-changes guard stays armed (I2).
+  const form = useHookForm<FormValues>({
+    resolver,
+    defaultValues: initialCreateValues,
+    values: serverValues,
+    resetOptions: { keepDirtyValues: true, keepDirty: true, keepErrors: true },
   });
 
   const {
     control,
     handleSubmit,
     reset,
+    setError,
     formState: { isDirty, isSubmitting, dirtyFields },
-    refineCore: { onFinish, formLoading, query },
   } = form;
 
-  const record = query?.data?.data as Record<string, unknown> | undefined;
+  const dirtyRef = useRef(isDirty);
+  dirtyRef.current = isDirty;
+  const latestServerValuesRef = useRef<FormValues | undefined>(undefined);
+  latestServerValuesRef.current = serverValues;
+  const lastRecordIdRef = useRef<RecordId | undefined>(id);
+  const lastServerSnapshotRef = useRef<string | null>(null);
+
+  onMutationSuccessRef.current = (data) => {
+    setServerUpdated(false);
+    setSavedRedirecting(true);
+    if (action === 'edit' && data?.data) {
+      const next = recordToFormValues(resource, data.data as Record<string, unknown>);
+      lastServerSnapshotRef.current = JSON.stringify(next);
+      reset(next, FULL_RESET);
+    } else if (redirect === false) {
+      reset(createDefaultValues(resource), FULL_RESET);
+    }
+  };
+
+  onMutationErrorRef.current = (error) => {
+    const { fieldErrors, formErrors } = getFormErrors(error, fieldNames);
+    for (const [key, messages] of Object.entries(fieldErrors)) {
+      const target = fieldNameSet.has(key) ? key : (key.split('.')[0] ?? key);
+      if (fieldNameSet.has(target)) {
+        setError(target, { type: 'server', message: messages.join(' ') });
+      }
+    }
+    setServerFormErrors(formErrors);
+  };
+
   const recordTitle = action === 'edit' ? recordTitleOf(resource, record) : undefined;
 
   useFilaPageHeader(action === 'edit' ? { recordTitle } : {});
 
-  // Hydrate edit values cleanly via `reset()` so `defaultValues` and `dirtyFields` reflect the
-  // loaded record (Refine's `useForm` calls `setValue` in a microtask without updating defaults).
-  // Queuing our reset in a microtask inside an effect declared after `useForm` guarantees it runs
-  // after Refine's microtask and establishes clean baselines.
-  const hydratedKeyRef = useRef<string | null>(null);
-  const dirtyRef = useRef(isDirty);
-  dirtyRef.current = isDirty;
-  const latestRecordRef = useRef<Record<string, unknown> | undefined>(undefined);
-  latestRecordRef.current = record;
+  // Track server changes on the active record so dirty forms can notify the user without
+  // overwriting their draft; reset cleanly if `id` switches on the same mounted instance.
+  useEffect(() => {
+    if (action !== 'edit' || !serverValues) return;
+    const serialized = JSON.stringify(serverValues);
+    if (lastRecordIdRef.current !== id) {
+      lastRecordIdRef.current = id;
+      lastServerSnapshotRef.current = serialized;
+      setServerUpdated(false);
+      setServerFormErrors([]);
+      reset(serverValues, FULL_RESET);
+      return;
+    }
+    if (lastServerSnapshotRef.current === null) {
+      lastServerSnapshotRef.current = serialized;
+      return;
+    }
+    if (lastServerSnapshotRef.current !== serialized) {
+      lastServerSnapshotRef.current = serialized;
+      if (dirtyRef.current) {
+        setServerUpdated(true);
+      }
+    }
+  }, [action, id, reset, serverValues]);
 
   useEffect(() => {
-    if (action !== 'edit' || !record) return;
-    const key = `${String(id)}:${query?.dataUpdatedAt ?? 0}`;
-    if (hydratedKeyRef.current === key) return;
-    // Do not clobber in-progress user edits on a background refetch of the same record.
-    const sameRecord = hydratedKeyRef.current?.startsWith(`${String(id)}:`) ?? false;
-    if (sameRecord && dirtyRef.current) return;
-
-    let active = true;
-    queueMicrotask(() => {
-      if (!active) return;
-      hydratedKeyRef.current = key;
-      reset(recordToFormValues(resource, record));
-      setServerFormErrors([]);
-      setSavedRedirecting(false);
-    });
-    return () => {
-      active = false;
-    };
-  }, [action, id, query?.dataUpdatedAt, record, reset, resource]);
+    if (!isDirty && serverUpdated) {
+      setServerUpdated(false);
+    }
+  }, [isDirty, serverUpdated]);
 
   // Reset discarded edits when the form unmounts or Next hides it under React `<Activity>`.
   useEffect(
     () => () => {
-      const saved = latestRecordRef.current;
-      hydratedKeyRef.current = null;
-      reset(
-        action === 'edit' && saved
-          ? recordToFormValues(resource, saved)
-          : createDefaultValues(resource),
-      );
+      const saved = latestServerValuesRef.current;
+      reset(action === 'edit' && saved ? saved : createDefaultValues(resource), FULL_RESET);
       setServerFormErrors([]);
+      setServerUpdated(false);
       setSavedRedirecting(false);
     },
     [action, reset, resource],
@@ -300,6 +333,31 @@ export function ResourceForm({
       <Card>
         <form noValidate aria-label={title} onSubmit={onSubmit}>
           <CardContent className="flex flex-col gap-4 pt-6 pb-4">
+            {serverUpdated && (
+              <div
+                role="status"
+                data-slot="server-updated-notice"
+                className="flex items-center justify-between gap-3 rounded-lg border border-border bg-muted/50 px-3 py-2 text-muted-foreground text-sm"
+              >
+                <span>
+                  {labels?.serverUpdated ??
+                    'This record was updated on the server. Your unsaved changes have been kept.'}
+                </span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    if (serverValues) {
+                      reset(serverValues, FULL_RESET);
+                      setServerUpdated(false);
+                    }
+                  }}
+                >
+                  {labels?.reloadLatest ?? 'Reload latest'}
+                </Button>
+              </div>
+            )}
             {serverFormErrors.length > 0 && (
               <div
                 role="alert"

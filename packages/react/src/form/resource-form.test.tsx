@@ -577,4 +577,96 @@ describe('ResourceForm (mounted in <FilaPanel> / <Refine>)', () => {
       offset: -2.5,
     });
   });
+
+  it('preserves dirty draft on background refetch with new server data and notifies the user (I2)', async () => {
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    let serverNotes = 'Initial note';
+    let getCalls = 0;
+    let patchedBody: unknown;
+
+    server.use(
+      http.get(`${API}/orders/42`, () => {
+        getCalls++;
+        return HttpResponse.json({
+          id: 42,
+          reference: 'ORD-042',
+          status: 'processing',
+          customerId: 26,
+          tagId: null,
+          total: '89.90',
+          quantity: 2,
+          expedited: false,
+          dueDate: '2026-12-20',
+          notes: serverNotes,
+        });
+      }),
+      http.get(`${API}/orders/options/customer`, () =>
+        HttpResponse.json({ data: [{ value: 26, label: 'Ada Lovelace' }] }),
+      ),
+      http.patch(`${API}/orders/42`, async ({ request }) => {
+        patchedBody = await request.json();
+        const body = patchedBody as Record<string, unknown>;
+        if (typeof body.notes === 'string') serverNotes = body.notes;
+        return HttpResponse.json({
+          id: 42,
+          reference: 'ORD-042',
+          status: 'processing',
+          customerId: 26,
+          tagId: null,
+          total: '89.90',
+          quantity: 2,
+          expedited: false,
+          dueDate: '2026-12-20',
+          notes: serverNotes,
+        });
+      }),
+    );
+
+    router.pathname = '/admin/orders/42/edit';
+    const queryClient = createFilaQueryClient();
+    render(
+      <ThemeProvider attribute="class">
+        <FilaPanel apiUrl={API} resources={resources} queryClient={queryClient}>
+          <FilaView slug={['orders', '42', 'edit']} />
+        </FilaPanel>
+      </ThemeProvider>,
+    );
+
+    const notes = (await screen.findByLabelText('Notes')) as HTMLTextAreaElement;
+    await waitFor(() => expect(notes.value).toBe('Initial note'));
+
+    // Edit Notes so the form is dirty.
+    await user.clear(notes);
+    await user.type(notes, 'My local draft');
+    expect(notes.value).toBe('My local draft');
+
+    // Background refetch returns different server data.
+    serverNotes = 'Server changed';
+    await queryClient.invalidateQueries();
+    await waitFor(() => expect(getCalls).toBeGreaterThanOrEqual(2));
+
+    // Wait for notice and verify draft + dirty guard stay intact after refetch.
+    await waitFor(() =>
+      expect(screen.getByRole('status').textContent).toContain('updated on the server'),
+    );
+    expect(notes.value).toBe('My local draft');
+    const unload = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(unload);
+    expect(unload.defaultPrevented).toBe(true);
+
+    // Saving must submit the user's draft, never the clobbered server value.
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(patchedBody).toEqual({ notes: 'My local draft' }));
+
+    // A second refetch while dirty followed by "Reload latest" adopts the latest server value.
+    await user.clear(notes);
+    await user.type(notes, 'Second draft');
+    serverNotes = 'Server v3';
+    await queryClient.invalidateQueries();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Reload latest' })).toBeTruthy());
+    expect(notes.value).toBe('Second draft');
+    await user.click(screen.getByRole('button', { name: 'Reload latest' }));
+    await waitFor(() => expect(notes.value).toBe('Server v3'));
+    expect(screen.queryByRole('status')).toBeNull();
+  });
 });
