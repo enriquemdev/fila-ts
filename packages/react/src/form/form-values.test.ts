@@ -1,0 +1,211 @@
+import { belongsTo, decimalString, defineResource, stringId } from '@fila-ts/core';
+import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
+import {
+  createDefaultValues,
+  extractEmbeddedRelationOption,
+  fromDateTimeLocalInput,
+  pickDirtyPatch,
+  recordToFormValues,
+  resolveFieldMeta,
+  resolveSelectOptions,
+  toDateTimeLocalInput,
+} from './form-values.ts';
+
+const customers = defineResource('customers', {
+  model: 'Customer',
+  recordTitle: 'name',
+  schema: z.object({ id: z.number().int(), name: z.string() }),
+  input: z.object({ name: z.string() }),
+  table: { columns: [{ type: 'text', field: 'name' }] },
+  form: { fields: [{ type: 'text', name: 'name' }] },
+});
+
+const STATUSES = ['draft', 'in_review', 'published'] as const;
+
+const invoices = defineResource('invoices', {
+  model: 'Invoice',
+  id: stringId(),
+  recordTitle: 'code',
+  schema: z.object({
+    id: z.string(),
+    code: z.string(),
+    customerId: z.number().int(),
+    status: z.enum(STATUSES),
+    total: decimalString(),
+    quantity: z.number().int(),
+    paid: z.boolean(),
+    dueDate: z.iso.date().nullable(),
+    publishedAt: z.iso.datetime().nullable(),
+    notes: z.string().nullable(),
+  }),
+  input: z.object({
+    id: stringId().schema,
+    code: z.string().min(2),
+    customerId: customers.id.schema,
+    status: z.enum(STATUSES).default('draft'),
+    total: decimalString(),
+    quantity: z.number().int().default(1),
+    paid: z.boolean().default(true),
+    dueDate: z.iso.date().nullable(),
+    publishedAt: z.iso.datetime().nullable(),
+    notes: z
+      .string()
+      .nullish()
+      .transform((v) => v || null),
+  }),
+  relations: {
+    customer: belongsTo(() => customers, {
+      foreignKey: 'customerId',
+      titleAttribute: 'name',
+    }),
+  },
+  table: { columns: [{ type: 'text', field: 'code' }] },
+  form: {
+    fields: [
+      { type: 'text', name: 'id', label: 'ID' },
+      { type: 'text', name: 'code' },
+      { type: 'belongsTo', name: 'customerId', relation: 'customer' },
+      { type: 'select', name: 'status' },
+      { type: 'number', name: 'total', step: 0.01 },
+      { type: 'number', name: 'quantity', step: 1 },
+      { type: 'toggle', name: 'paid' },
+      { type: 'date', name: 'dueDate' },
+      { type: 'datetime', name: 'publishedAt' },
+      { type: 'textarea', name: 'notes' },
+    ],
+  },
+});
+
+describe('form-values helpers', () => {
+  it('createDefaultValues applies zod defaults and clean empty baselines per field type', () => {
+    expect(createDefaultValues(invoices)).toEqual({
+      id: '',
+      code: '',
+      customerId: null,
+      status: 'draft',
+      total: '',
+      quantity: 1,
+      paid: true,
+      dueDate: null,
+      publishedAt: null,
+      notes: null,
+    });
+  });
+
+  it('recordToFormValues normalizes decimal, date-only, nullable and relation fields', () => {
+    expect(
+      recordToFormValues(invoices, {
+        id: 'INV-1',
+        code: 'INV-001',
+        customerId: 7,
+        status: 'published',
+        total: '199.50',
+        quantity: 3,
+        paid: false,
+        dueDate: '2026-12-04',
+        publishedAt: '2026-12-04T10:30:00.000Z',
+        notes: null,
+      }),
+    ).toEqual({
+      id: 'INV-1',
+      code: 'INV-001',
+      customerId: 7,
+      status: 'published',
+      total: '199.50',
+      quantity: 3,
+      paid: false,
+      dueDate: '2026-12-04',
+      publishedAt: '2026-12-04T10:30:00.000Z',
+      notes: null,
+    });
+
+    // Malformed date strings never pass through `new Date()`: they normalize to null.
+    expect(
+      recordToFormValues(invoices, {
+        id: 'INV-2',
+        code: 'INV-002',
+        customerId: 7,
+        status: 'draft',
+        total: 42.5,
+        quantity: Number.NaN,
+        paid: 0,
+        dueDate: '2026-02-30',
+        publishedAt: '',
+        notes: 'ok',
+      }),
+    ).toMatchObject({
+      total: '42.5',
+      quantity: null,
+      paid: false,
+      dueDate: null,
+      publishedAt: null,
+      notes: 'ok',
+    });
+  });
+
+  it('pickDirtyPatch returns only dirty fields present in resource.update (never id)', () => {
+    const values = {
+      id: 'INV-NEW',
+      code: 'INV-009',
+      customerId: 12,
+      status: 'published',
+      total: '10.00',
+      quantity: 5,
+      paid: false,
+      dueDate: '2026-12-10',
+      publishedAt: null,
+      notes: 'Updated',
+    };
+    expect(
+      pickDirtyPatch(values, { id: true, notes: true, dueDate: true, code: false }, invoices),
+    ).toEqual({
+      dueDate: '2026-12-10',
+      notes: 'Updated',
+    });
+    expect(pickDirtyPatch(values, {}, invoices)).toEqual({});
+  });
+
+  it('resolveFieldMeta marks non-updatable natural PK id as updatable=false', () => {
+    const idField = invoices.form.fields[0];
+    const codeField = invoices.form.fields[1];
+    expect(idField && resolveFieldMeta(invoices, idField).updatable).toBe(false);
+    expect(codeField && resolveFieldMeta(invoices, codeField).updatable).toBe(true);
+  });
+
+  it('resolveSelectOptions reads enum values via fieldLabel or explicit options', () => {
+    expect(resolveSelectOptions(invoices, { type: 'select', name: 'status' })).toEqual([
+      { value: 'draft', label: 'Draft' },
+      { value: 'in_review', label: 'In review' },
+      { value: 'published', label: 'Published' },
+    ]);
+    const explicit = [{ value: 'draft', label: 'Custom Draft' }];
+    expect(
+      resolveSelectOptions(invoices, { type: 'select', name: 'status', options: explicit }),
+    ).toEqual(explicit);
+  });
+
+  it('extractEmbeddedRelationOption reads titleAttribute or falls back to #<id>', () => {
+    expect(
+      extractEmbeddedRelationOption(invoices, 'customer', 7, {
+        customer: { id: 7, name: 'Ada Lovelace' },
+      }),
+    ).toEqual({ value: 7, label: 'Ada Lovelace' });
+
+    expect(
+      extractEmbeddedRelationOption(invoices, 'customer', 7, {
+        customer: { id: 7, name: '   ' },
+      }),
+    ).toEqual({ value: 7, label: '#7' });
+
+    expect(extractEmbeddedRelationOption(invoices, 'customer', null, {})).toBeNull();
+  });
+
+  it('round-trips datetime-local strings cleanly', () => {
+    const iso = fromDateTimeLocalInput('2026-12-05T14:30');
+    expect(iso).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+    expect(toDateTimeLocalInput(iso)).toBe('2026-12-05T14:30');
+    expect(fromDateTimeLocalInput('')).toBeNull();
+    expect(toDateTimeLocalInput('not-a-date')).toBe('');
+  });
+});

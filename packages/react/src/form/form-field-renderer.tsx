@@ -1,0 +1,359 @@
+'use client';
+
+import type { AnyResource, FormField, RecordId, RelationOption } from '@fila-ts/core';
+import { useId } from 'react';
+import { type Control, Controller } from 'react-hook-form';
+import { isDateOnly } from '../ui/date-only.ts';
+import { DatePicker } from '../ui/date-picker.tsx';
+import { Field, FieldContent, FieldDescription, FieldError, FieldLabel } from '../ui/field.tsx';
+import { Input } from '../ui/input.tsx';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select.tsx';
+import { Switch } from '../ui/switch.tsx';
+import { Textarea } from '../ui/textarea.tsx';
+import { BelongsToFieldControl } from './belongs-to-field.tsx';
+import {
+  type FormValues,
+  fromDateTimeLocalInput,
+  resolveFieldMeta,
+  resolveSelectOptions,
+  toDateTimeLocalInput,
+} from './form-values.ts';
+
+const EMPTY_SELECT_SENTINEL = '__fila_empty__';
+
+export interface FormFieldRendererProps {
+  resource: AnyResource;
+  field: FormField;
+  control: Control<FormValues>;
+  action: 'create' | 'edit';
+  /** Embedded relation option for `belongsTo` initial label before `?ids=` finishes. */
+  initialRelationOption?: RelationOption | null;
+  disabled?: boolean;
+}
+
+/**
+ * Renders one `@fila-ts/core` `FormField` bound to react-hook-form via `Controller`, with label,
+ * helper text, validation error, `aria-invalid`, and `aria-describedby`.
+ */
+export function FormFieldRenderer({
+  resource,
+  field,
+  control,
+  action,
+  initialRelationOption = null,
+  disabled: formDisabled = false,
+}: FormFieldRendererProps) {
+  const inputId = useId();
+  const descriptionId = useId();
+  const errorId = useId();
+
+  const meta = resolveFieldMeta(resource, field);
+  const disabled = Boolean(
+    formDisabled || field.disabled || (action === 'edit' && !meta.updatable),
+  );
+
+  return (
+    <Controller
+      name={field.name}
+      control={control}
+      render={({ field: rhf, fieldState }) => {
+        const error = fieldState.error;
+        const invalid = Boolean(error);
+        const describedBy =
+          [field.helperText ? descriptionId : null, invalid ? errorId : null]
+            .filter(Boolean)
+            .join(' ') || undefined;
+
+        if (field.type === 'toggle') {
+          return (
+            <Field
+              orientation="horizontal"
+              data-invalid={invalid || undefined}
+              data-disabled={disabled || undefined}
+            >
+              <Switch
+                id={inputId}
+                name={rhf.name}
+                checked={Boolean(rhf.value)}
+                onCheckedChange={(checked) => rhf.onChange(checked)}
+                onBlur={rhf.onBlur}
+                disabled={disabled}
+                aria-invalid={invalid || undefined}
+                aria-describedby={describedBy}
+              />
+              <FieldContent>
+                <FieldLabel htmlFor={inputId}>{meta.label}</FieldLabel>
+                {field.helperText && (
+                  <FieldDescription id={descriptionId}>{field.helperText}</FieldDescription>
+                )}
+                <FieldError id={errorId} errors={[error]} />
+              </FieldContent>
+            </Field>
+          );
+        }
+
+        return (
+          <Field data-invalid={invalid || undefined} data-disabled={disabled || undefined}>
+            <FieldLabel htmlFor={inputId}>{meta.label}</FieldLabel>
+            {renderControl({
+              resource,
+              field,
+              meta,
+              inputId,
+              disabled,
+              invalid,
+              describedBy,
+              rhf,
+              initialRelationOption,
+            })}
+            {field.helperText && (
+              <FieldDescription id={descriptionId}>{field.helperText}</FieldDescription>
+            )}
+            <FieldError id={errorId} errors={[error]} />
+          </Field>
+        );
+      }}
+    />
+  );
+}
+
+interface RenderControlArgs {
+  resource: AnyResource;
+  field: FormField;
+  meta: ReturnType<typeof resolveFieldMeta>;
+  inputId: string;
+  disabled: boolean;
+  invalid: boolean;
+  describedBy: string | undefined;
+  rhf: {
+    name: string;
+    value: unknown;
+    onChange: (value: unknown) => void;
+    onBlur: () => void;
+    ref: React.Ref<never>;
+  };
+  initialRelationOption: RelationOption | null;
+}
+
+function renderControl({
+  resource,
+  field,
+  meta,
+  inputId,
+  disabled,
+  invalid,
+  describedBy,
+  rhf,
+  initialRelationOption,
+}: RenderControlArgs) {
+  switch (field.type) {
+    case 'text':
+    case 'email':
+      return (
+        <Input
+          id={inputId}
+          name={rhf.name}
+          ref={rhf.ref}
+          type={field.type}
+          autoComplete={field.autoComplete}
+          placeholder={field.placeholder}
+          disabled={disabled}
+          aria-invalid={invalid || undefined}
+          aria-describedby={describedBy}
+          value={typeof rhf.value === 'string' ? rhf.value : ''}
+          onBlur={rhf.onBlur}
+          onChange={(event) => {
+            const raw = event.target.value;
+            rhf.onChange(raw === '' && meta.info.nullable ? null : raw);
+          }}
+        />
+      );
+
+    case 'textarea':
+      return (
+        <Textarea
+          id={inputId}
+          name={rhf.name}
+          ref={rhf.ref}
+          rows={field.rows}
+          placeholder={field.placeholder}
+          disabled={disabled}
+          aria-invalid={invalid || undefined}
+          aria-describedby={describedBy}
+          value={typeof rhf.value === 'string' ? rhf.value : ''}
+          onBlur={rhf.onBlur}
+          onChange={(event) => {
+            const raw = event.target.value;
+            rhf.onChange(raw === '' && meta.info.nullable ? null : raw);
+          }}
+        />
+      );
+
+    case 'number': {
+      // `decimalString()` stays a canonical string (no JS float rounding, docs/protocol.md §5.1).
+      if (meta.info.numberKind === 'decimal') {
+        return (
+          <Input
+            id={inputId}
+            name={rhf.name}
+            ref={rhf.ref}
+            type="text"
+            inputMode="decimal"
+            placeholder={field.placeholder}
+            disabled={disabled}
+            aria-invalid={invalid || undefined}
+            aria-describedby={describedBy}
+            value={
+              typeof rhf.value === 'string'
+                ? rhf.value
+                : typeof rhf.value === 'number'
+                  ? String(rhf.value)
+                  : ''
+            }
+            onBlur={rhf.onBlur}
+            onChange={(event) => {
+              const raw = event.target.value;
+              rhf.onChange(raw === '' && meta.info.nullable ? null : raw);
+            }}
+          />
+        );
+      }
+      const isInt = meta.info.numberKind === 'int' || meta.info.numberKind === 'bigint';
+      return (
+        <Input
+          id={inputId}
+          name={rhf.name}
+          ref={rhf.ref}
+          type="number"
+          inputMode={isInt ? 'numeric' : 'decimal'}
+          min={field.min}
+          max={field.max}
+          step={field.step}
+          placeholder={field.placeholder}
+          disabled={disabled}
+          aria-invalid={invalid || undefined}
+          aria-describedby={describedBy}
+          value={
+            typeof rhf.value === 'number' && Number.isFinite(rhf.value) ? String(rhf.value) : ''
+          }
+          onBlur={rhf.onBlur}
+          onChange={(event) => {
+            const raw = event.target.value;
+            if (raw === '') {
+              rhf.onChange(null);
+              return;
+            }
+            const parsed = Number(raw);
+            rhf.onChange(Number.isFinite(parsed) ? parsed : null);
+          }}
+        />
+      );
+    }
+
+    case 'select': {
+      const options = resolveSelectOptions(resource, field);
+      const items = meta.info.nullable
+        ? [{ value: EMPTY_SELECT_SENTINEL, label: field.placeholder ?? 'None' }, ...options]
+        : options;
+      const currentValue =
+        rhf.value === null || rhf.value === undefined || rhf.value === ''
+          ? meta.info.nullable
+            ? EMPTY_SELECT_SENTINEL
+            : null
+          : rhf.value;
+
+      return (
+        <Select
+          items={items}
+          value={currentValue}
+          disabled={disabled}
+          onValueChange={(next) => {
+            if (next === EMPTY_SELECT_SENTINEL || next === null) {
+              rhf.onChange(meta.info.nullable ? null : '');
+            } else {
+              rhf.onChange(next);
+            }
+          }}
+        >
+          <SelectTrigger
+            id={inputId}
+            ref={rhf.ref}
+            className="w-full"
+            disabled={disabled}
+            aria-invalid={invalid || undefined}
+            aria-describedby={describedBy}
+            onBlur={rhf.onBlur}
+          >
+            <SelectValue placeholder={field.placeholder ?? `Select ${meta.label.toLowerCase()}`} />
+          </SelectTrigger>
+          <SelectContent>
+            {items.map((option) => (
+              <SelectItem key={String(option.value)} value={option.value}>
+                {option.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      );
+    }
+
+    case 'date':
+      return (
+        <DatePicker
+          id={inputId}
+          name={rhf.name}
+          ref={rhf.ref}
+          placeholder={field.placeholder}
+          disabled={disabled}
+          aria-invalid={invalid || undefined}
+          aria-describedby={describedBy}
+          value={isDateOnly(rhf.value) ? rhf.value : null}
+          onValueChange={(next) => rhf.onChange(next)}
+          onBlur={rhf.onBlur}
+        />
+      );
+
+    case 'datetime':
+      return (
+        <Input
+          id={inputId}
+          name={rhf.name}
+          ref={rhf.ref}
+          type="datetime-local"
+          placeholder={field.placeholder}
+          disabled={disabled}
+          aria-invalid={invalid || undefined}
+          aria-describedby={describedBy}
+          value={toDateTimeLocalInput(rhf.value)}
+          onBlur={rhf.onBlur}
+          onChange={(event) => {
+            const iso = fromDateTimeLocalInput(event.target.value);
+            rhf.onChange(iso ?? (meta.info.nullable ? null : ''));
+          }}
+        />
+      );
+
+    case 'belongsTo':
+      return (
+        <BelongsToFieldControl
+          resource={resource}
+          field={field}
+          id={inputId}
+          value={
+            typeof rhf.value === 'string' || typeof rhf.value === 'number'
+              ? (rhf.value as RecordId)
+              : null
+          }
+          onChange={(next) => rhf.onChange(next)}
+          onBlur={rhf.onBlur}
+          disabled={disabled}
+          invalid={invalid}
+          describedBy={describedBy}
+          initialOption={initialRelationOption}
+        />
+      );
+
+    default:
+      return null;
+  }
+}

@@ -31,6 +31,32 @@ export {
   type RelationOptionsRequest,
   relationOptionsParams,
 } from './data/relation-options.ts';
+// ── Form (WP1.6): ResourceForm generated from core resource definitions ─────────────────────────
+export { BelongsToFieldControl, type BelongsToFieldProps } from './form/belongs-to-field.tsx';
+export { FormFieldRenderer, type FormFieldRendererProps } from './form/form-field-renderer.tsx';
+export {
+  createDefaultValues,
+  extractEmbeddedRelationOption,
+  type FormValues,
+  fromDateTimeLocalInput,
+  pickDirtyPatch,
+  type ResolvedFieldMeta,
+  recordToFormValues,
+  resolveFieldMeta,
+  resolveSelectOptions,
+  toDateTimeLocalInput,
+} from './form/form-values.ts';
+export {
+  ResourceCreateView,
+  ResourceEditView,
+  ResourceForm,
+  type ResourceFormLabels,
+  type ResourceFormProps,
+} from './form/resource-form.tsx';
+export {
+  DEFAULT_UNSAVED_CHANGES_MESSAGE,
+  useUnsavedChangesGuard,
+} from './form/use-unsaved-changes.ts';
 // ── Layout (WP1.4): presentational admin shell, driven by props ─────────────────────────────────
 export * from './layout/admin-breadcrumbs.tsx';
 export * from './layout/admin-header.tsx';
