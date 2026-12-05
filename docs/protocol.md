@@ -362,6 +362,10 @@ orden de la respuesta no está garantizado; el cliente reordena por id.
   `MAX_OPTIONS` en ese orden. `searchFields` nunca está vacío: `belongsTo(…, { searchable: [] })` es un
   `ResourceDefinitionError` al arrancar (sin `searchable` se busca por `titleAttribute`), así que `?search=`
   nunca llega a compilarse sin campos (WP1.2 I5).
+  `?search=` aplica el `splitSearchTerms` del resource **destino** (no el del padre), igual que el `search`
+  de la lista de ese resource (§6): con más de `MAX_SEARCH_TERMS` términos el servidor responde 400
+  `invalid_query` (`errors.search`), nunca recorta en silencio. El servidor se queda estricto; el cliente
+  acota la entrada antes de enviarla (se alinea en WP1.6, leyendo `splitSearchTerms` del destino).
 - `?ids=1&ids=2&ids=3` (un parámetro `ids` **por id**, WP1.2): resuelve las etiquetas de los valores
   actuales (form de edición, filtro desde la URL). Un id puede contener `,` (`stringId()`), así que la coma
   nunca separa. Como mucho `MAX_IN_VALUES` ids (lo que admite un filtro select múltiple), cada uno con la

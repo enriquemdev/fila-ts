@@ -264,7 +264,7 @@ Programmatic API (for tests and tools): `buildModelMetadata(dmmf.datamodel)`,
 
 `parseListQuery` (core) validates the query string against the whitelist; the compiler turns the
 result into Prisma arguments. Build one compiler per resource at startup — it cross-checks the
-whitelist with the metadata and throws `QueryCompileError` on any mismatch:
+whitelist with the metadata and throws a `ResourceDefinitionError` (all problems at once) on any mismatch:
 
 ```ts
 const whitelist = deriveWhitelist(orders, filaMetadata);
@@ -283,7 +283,7 @@ const [rows, total] = await prisma.$transaction([
 |---|---|
 | `createListQueryCompiler(whitelist, metadata)` | `{ list(query, { scope? }), where(filters, terms?), orderBy(sort), select, whitelist }` |
 | `compileListQuery(query, whitelist, { metadata, scope? })` | One-off form of the above |
-| `compileSelect(whitelist)` | `select` of every record: schema keys + each `belongsTo` with its `select` (use it for get/create/update/delete too) |
+| `compileSelect(whitelist, metadata)` | `select` of every record: schema keys + each `belongsTo` with its `select` (use it for get/create/update/delete too) |
 | `compileSearchWhere(terms, fields)` | Search semantics (§6) on a model's own string fields, for `options/:relation?search=` |
 | `andWhere(...parts)` | ANDs `where` fragments (skips `undefined`/`{}`, flattens `AND`) and checks each with `assertWhere`. For `findFirst`/`count`; **not** for `update`/`delete`, whose `where` must be a unique input (use `uniqueWhere`) |
 | `uniqueWhere(scope, id)` | `{ id }`, or `{ id, AND: [scope] }` with a scope: the unique `where` of `update`/`delete`. A record outside the scope is P2025 → 404 |
