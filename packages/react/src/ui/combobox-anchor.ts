@@ -1,3 +1,5 @@
+'use client';
+
 // fila-ts: moved out of combobox.tsx so that module only exports components (Fast Refresh).
 import * as React from 'react';
 

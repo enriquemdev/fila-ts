@@ -84,7 +84,26 @@ afterAll(() => {
   if (tmp) rmSync(tmp, { recursive: true, force: true });
 });
 
+/** Calls of React APIs that only exist in client components (they break under `react-server`). */
+const CLIENT_API =
+  /(?<![\w.])(?:React\.)?(useState|useReducer|useEffect|useLayoutEffect|useRef|useContext|createContext|useSyncExternalStore|useTransition|useDeferredValue|useImperativeHandle)\s*[(<]/;
+
 describe('built output (tsdown)', () => {
+  it('declares "use client" in every module that calls a client-only React API (review I6)', () => {
+    const missing = walk(join(pkg, 'src'))
+      .filter((f) => /\.tsx?$/.test(f) && !/\.test\.tsx?$/.test(f))
+      .filter((f) => {
+        const source = readFileSync(f, 'utf8');
+        const code = source
+          .split('\n')
+          .filter((line) => !/^\s*(\/\/|\/?\*)/.test(line))
+          .join('\n');
+        return CLIENT_API.test(code) && !USE_CLIENT.test(source);
+      })
+      .map((f) => relative(pkg, f));
+    expect(missing).toEqual([]);
+  });
+
   it('keeps "use client" on exactly the modules that declare it', () => {
     const sources = walk(join(pkg, 'src')).filter(
       (f) => /\.tsx?$/.test(f) && !/\.test\.tsx?$/.test(f),
