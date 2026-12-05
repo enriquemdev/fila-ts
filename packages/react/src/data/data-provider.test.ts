@@ -458,6 +458,51 @@ describe('custom and relation options', () => {
     expect(fake.calls[0]?.headers.get('x-action')).toBe('archive');
   });
 
+  it('places custom() query params before #hash and rejects duplicate search/sort/filters keys (N2)', async () => {
+    const fake = mockFetch(json({ ok: true }));
+    await provider(fake).custom({
+      url: 'orders/options/customer#section?not-a-query',
+      method: 'get',
+      query: { ids: ['1', '2'] },
+    });
+    expect(fake.calls[0]?.url).toBe(
+      `${API}/orders/options/customer?ids=1&ids=2#section?not-a-query`,
+    );
+
+    const relativeFake = mockFetch(json({ ok: true }));
+    const relativeProvider = createFilaDataProvider({ apiUrl: '/api', fetch: relativeFake.fetch });
+    await relativeProvider.custom({
+      url: 'orders/x?existing=1#frag',
+      method: 'get',
+      query: { extra: '2' },
+    });
+    expect(relativeFake.calls[0]?.url).toBe('/api/orders/x?existing=1&extra=2#frag');
+
+    await expect(
+      provider(mockFetch(json({}))).custom({
+        url: 'orders/options/customer?search=ada',
+        method: 'get',
+        query: { search: 'grace' },
+      }),
+    ).rejects.toMatchObject({ code: 'invalid_request' });
+
+    await expect(
+      provider(mockFetch(json({}))).custom({
+        url: 'orders?sort=id',
+        method: 'get',
+        sorters: [{ field: 'name', order: 'asc' }],
+      }),
+    ).rejects.toMatchObject({ code: 'invalid_request' });
+
+    await expect(
+      provider(mockFetch(json({}))).custom({
+        url: 'orders?filters=[]',
+        method: 'get',
+        filters: [{ field: 'status', operator: 'eq', value: 'pending' }],
+      }),
+    ).rejects.toMatchObject({ code: 'invalid_request' });
+  });
+
   it('builds options requests by search or by repeated ids (docs/protocol.md §10.4)', async () => {
     expect(
       relationOptionsParams({ resource: 'orders', relation: 'customer', search: ' ada ' }),

@@ -416,7 +416,7 @@ export function createFilaDataProvider(options: FilaDataProviderOptions): FilaDa
         if (filters.length) query.set('filters', JSON.stringify(filters));
       }
       const method = params.method.toUpperCase() as Method;
-      const targetUrl = query.size ? `${url}${url.includes('?') ? '&' : '?'}${query}` : url;
+      const targetUrl = appendCustomQuery(base, url, query);
       const body = await request(targetUrl, {
         method,
         ...(params.payload === undefined ? {} : { body: params.payload }),
@@ -472,6 +472,24 @@ export function resolveCustomUrl(base: string, url: string): string {
     target.origin === root.origin &&
     (basePath === '' || target.pathname === basePath || target.pathname.startsWith(`${basePath}/`));
   if (!inside) throw outside();
+  return baseIsAbsolute ? target.href : `${target.pathname}${target.search}${target.hash}`;
+}
+
+const SINGLETON_CUSTOM_QUERY_KEYS = new Set(['search', 'sort', 'filters']);
+
+function appendCustomQuery(base: string, resolvedUrl: string, extra: URLSearchParams): string {
+  if (extra.size === 0) return resolvedUrl;
+  const baseIsAbsolute = ABSOLUTE_URL.test(base);
+  const target = new URL(resolvedUrl, RELATIVE_ORIGIN);
+  for (const [key, value] of extra.entries()) {
+    if (SINGLETON_CUSTOM_QUERY_KEYS.has(key) && target.searchParams.has(key)) {
+      throw clientError(
+        'invalid_request',
+        `custom() query parameter "${key}" is already present in the URL`,
+      );
+    }
+    target.searchParams.append(key, value);
+  }
   return baseIsAbsolute ? target.href : `${target.pathname}${target.search}${target.hash}`;
 }
 
