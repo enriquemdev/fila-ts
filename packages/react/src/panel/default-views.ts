@@ -1,11 +1,11 @@
 'use client';
 
+import { ResourceTable } from '../table/resource-table.tsx';
 import {
   DefaultNotFound,
   PlaceholderCreate,
   PlaceholderEdit,
   PlaceholderHome,
-  PlaceholderList,
   PlaceholderShow,
 } from './placeholder-views.tsx';
 import type { ResolvedFilaViews } from './views.ts';
@@ -16,7 +16,7 @@ import type { ResolvedFilaViews } from './views.ts';
  */
 export const defaultViews: ResolvedFilaViews = {
   home: PlaceholderHome,
-  list: PlaceholderList,
+  list: ResourceTable,
   create: PlaceholderCreate,
   show: PlaceholderShow,
   edit: PlaceholderEdit,

@@ -135,6 +135,23 @@ export {
   resolveFilaRoute,
   routeKey,
 } from './routing/routes.ts';
+// ── Table (WP1.5): ResourceTable, the default list view ──────────────────────────────────────────
+export { ColumnCell, type ColumnCellProps } from './table/column-cell.tsx';
+export {
+  filterKey,
+  type TableFilterValue,
+  type TableFilterValues,
+  toFilterCondition,
+} from './table/filters.ts';
+export { DEFAULT_TABLE_LOCALE } from './table/format.ts';
+export { ResourceTable, type ResourceTableProps } from './table/resource-table.tsx';
+export {
+  readTableQuery,
+  TABLE_QUERY_PARAMS,
+  type TableQueryState,
+  writeTableQuery,
+} from './table/table-query.ts';
+export { useResourceTable } from './table/use-resource-table.ts';
 // ── Theme (WP1.4) ───────────────────────────────────────────────────────────────────────────────
 export * from './theme/theme-toggle.tsx';
 export * from './theme/use-hydrated.ts';
