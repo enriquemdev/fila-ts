@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { MAX_DATE, MIN_DATE } from '@fila-ts/core';
-import { act, render, screen } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
+import axe from 'axe-core';
 import { createRef, useState } from 'react';
 import { hydrateRoot } from 'react-dom/client';
 import { renderToString } from 'react-dom/server';
@@ -249,5 +250,148 @@ describe('server render, then hydrate in another timezone', () => {
       consoleError.mockRestore();
       container.remove();
     }
+  });
+});
+
+describe('hardening (WP1.4c review)', () => {
+  inTimeZone('UTC');
+  const rangeLabel = (name: string) => screen.getByRole('button', { name }).textContent;
+
+  it('I1: prints a range from the strings, so a day a timezone skipped keeps its label', async () => {
+    const ui = (
+      <DateRangePicker aria-label="Range" value={{ from: '1994-12-31', to: '1995-01-05' }} />
+    );
+    process.env.TZ = 'UTC';
+    const html = renderToString(ui);
+    expect(html).toContain('Dec 31, 1994 – Jan 5, 1995');
+
+    process.env.TZ = 'Pacific/Kiritimati';
+    const container = document.createElement('div');
+    container.innerHTML = html;
+    document.body.append(container);
+    const recoverable: unknown[] = [];
+    try {
+      const root = await act(async () =>
+        hydrateRoot(container, ui, { onRecoverableError: (error) => recoverable.push(error) }),
+      );
+      expect(recoverable).toEqual([]);
+      expect(rangeLabel('Range')).toBe('Dec 31, 1994 – Jan 5, 1995');
+      act(() => root.unmount());
+    } finally {
+      container.remove();
+      process.env.TZ = 'UTC';
+    }
+  });
+
+  it('I2: an empty or malformed minDate/maxDate does not list ten thousand years', async () => {
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    const { baseElement } = render(
+      <DatePicker
+        aria-label="Bad bounds"
+        defaultValue="2026-12-04"
+        minDate=""
+        maxDate="not-a-date"
+        calendarProps={{ captionLayout: 'dropdown' }}
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: 'Bad bounds' }));
+    await screen.findByRole('grid');
+    const years = baseElement.querySelector('select.rdp-years_dropdown');
+    expect(years === null || years.querySelectorAll('option').length < 500).toBe(true);
+  });
+
+  it('I3: the open popups are named dialogs without axe violations', async () => {
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    render(
+      <>
+        <DatePicker aria-label="Due" id="dp1" calendarLabel="Elegir fecha" />
+        <DateRangePicker aria-label="Between" id="drp1" numberOfMonths={1} />
+      </>,
+    );
+    await user.click(screen.getByRole('button', { name: 'Due' }));
+    expect(await screen.findByRole('dialog', { name: 'Elegir fecha' })).toBeTruthy();
+    const audit = async () =>
+      (
+        await axe.run(document.body, {
+          rules: { 'color-contrast': { enabled: false }, region: { enabled: false } },
+        })
+      ).violations.map((v) => `${v.id}: ${v.help}`);
+    expect(await audit()).toEqual([]);
+    await user.keyboard('{Escape}');
+    await user.click(screen.getByRole('button', { name: 'Between' }));
+    expect(await screen.findByRole('dialog', { name: 'Choose date range' })).toBeTruthy();
+    expect(await audit()).toEqual([]);
+  });
+
+  it('I4: opening the calendar is not a blur; leaving the control is', async () => {
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    const onBlur = vi.fn();
+    render(
+      <>
+        <DatePicker aria-label="Due" onBlur={onBlur} />
+        <input aria-label="next" />
+      </>,
+    );
+    await user.click(screen.getByRole('button', { name: 'Due' }));
+    const dialog = await screen.findByRole('dialog');
+    await within(dialog).findByRole('grid');
+    expect(onBlur).not.toHaveBeenCalled();
+
+    await user.keyboard('{Escape}');
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(onBlur).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('textbox', { name: 'next' }));
+    expect(onBlur).toHaveBeenCalledTimes(1);
+  });
+
+  it('I4: clicking away from the open popup counts as a blur', async () => {
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    const onBlur = vi.fn();
+    render(
+      <>
+        <DatePicker aria-label="Due" onBlur={onBlur} />
+        <input aria-label="next" />
+      </>,
+    );
+    await user.click(screen.getByRole('button', { name: 'Due' }));
+    await screen.findByRole('grid');
+    await user.click(screen.getByRole('textbox', { name: 'next' }));
+    expect(onBlur).toHaveBeenCalled();
+  });
+
+  it('I5: a range with from > to or an invalid to shows as empty; bounds reject picks', async () => {
+    render(
+      <>
+        <DateRangePicker aria-label="inverted" value={{ from: '2026-12-15', to: '2026-12-01' }} />
+        <DateRangePicker aria-label="bad to" value={{ from: '2026-12-01', to: 'not-a-date' }} />
+        <DateRangePicker aria-label="open" value={{ from: '2026-12-01' }} />
+      </>,
+    );
+    expect(rangeLabel('inverted')).toBe('Pick a date range');
+    expect(rangeLabel('bad to')).toBe('Pick a date range');
+    expect(rangeLabel('open')).toBe('Dec 1, 2026');
+  });
+
+  it('I5: a DateRangePicker never reports a day outside minDate/maxDate', async () => {
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    const onValueChange = vi.fn();
+    render(
+      <DateRangePicker
+        aria-label="Bounded"
+        defaultValue={{ from: '2026-12-05' }}
+        minDate="2026-12-03"
+        maxDate="2026-12-20"
+        numberOfMonths={1}
+        onValueChange={onValueChange}
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: 'Bounded' }));
+    const late = await screen.findByRole('button', { name: /December 25th, 2026/ });
+    expect(late.hasAttribute('disabled')).toBe(true);
+    await user.click(late);
+    expect(onValueChange).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: /December 18th, 2026/ }));
+    expect(onValueChange).toHaveBeenCalledExactlyOnceWith({ from: '2026-12-05', to: '2026-12-18' });
   });
 });

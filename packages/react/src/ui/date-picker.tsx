@@ -35,8 +35,13 @@ interface DatePickerBaseProps {
   'aria-describedby'?: string;
   /** Ref to the trigger button (react-hook-form's `field.ref`, so `setFocus()` reaches it). */
   ref?: React.Ref<HTMLButtonElement>;
-  /** Called when the trigger loses focus (react-hook-form's `field.onBlur`, for `onTouched`). */
-  onBlur?: React.FocusEventHandler<HTMLButtonElement>;
+  /**
+   * Called when focus leaves the picker (react-hook-form's `field.onBlur`, for `onTouched`): the
+   * trigger and its open popup count as one control, so opening the calendar is not a blur.
+   */
+  onBlur?: React.FocusEventHandler<HTMLElement>;
+  /** Accessible name of the open calendar popup (`role="dialog"`). Defaults to `Choose date` / `Choose date range`. */
+  calendarLabel?: string;
   /**
    * date-fns locale for the calendar and the default label (`locale.code` → `Intl`). Without it
    * both are `en-US`: the label never uses the runtime's locale, so SSR and hydration agree.
@@ -54,7 +59,8 @@ interface DatePickerBaseProps {
 export interface DatePickerProps extends DatePickerBaseProps {
   /**
    * Controlled value, `YYYY-MM-DD`. `null` means "controlled, empty"; `undefined` leaves it
-   * uncontrolled. An invalid or out-of-range string shows as empty.
+   * uncontrolled. A string that is not a real day within `MIN_DATE`–`MAX_DATE` shows as empty
+   * (a valid day outside `minDate`/`maxDate` is still shown, so old records stay editable).
    */
   value?: DateOnly | null;
   defaultValue?: DateOnly | null;
@@ -123,6 +129,9 @@ function useBounds(
 ) {
   const min = clampDateOnly(minDate, MIN_DATE);
   const max = clampDateOnly(maxDate, MAX_DATE);
+  // An empty or malformed bound is not a bound (it falls back to MIN/MAX above).
+  const explicitMin = isDateOnly(minDate);
+  const explicitMax = isDateOnly(maxDate);
   return React.useMemo(() => {
     const before = fromDateOnly(min) as Date;
     const after = fromDateOnly(max) as Date;
@@ -131,11 +140,39 @@ function useBounds(
       disabled: [{ before }, { after }, ...own],
       // Navigation stops at explicit bounds only: the protocol's 0001–9999 would make the
       // `dropdown` caption list ten thousand years.
-      startMonth: minDate === undefined ? undefined : before,
-      endMonth: maxDate === undefined ? undefined : after,
+      startMonth: explicitMin ? before : undefined,
+      endMonth: explicitMax ? after : undefined,
       inRange: (value: DateOnly) => value >= min && value <= max,
     };
-  }, [min, max, minDate, maxDate, disabled]);
+  }, [min, max, explicitMin, explicitMax, disabled]);
+}
+
+/**
+ * `onBlur` for the trigger + popup pair (review I4). Base UI moves focus into the popup on open,
+ * which blurs the trigger; that is not the user leaving the control, so a blur only counts when
+ * focus lands outside both (react-hook-form's `onTouched` would flag the field too early).
+ */
+function usePickerBlur(
+  onBlur: React.FocusEventHandler<HTMLElement> | undefined,
+  forwardedRef: React.Ref<HTMLButtonElement> | undefined,
+) {
+  const trigger = React.useRef<HTMLButtonElement | null>(null);
+  const popup = React.useRef<HTMLDivElement | null>(null);
+  const triggerRef = React.useCallback(
+    (node: HTMLButtonElement | null) => {
+      trigger.current = node;
+      if (typeof forwardedRef === 'function') forwardedRef(node);
+      else if (forwardedRef) forwardedRef.current = node;
+    },
+    [forwardedRef],
+  );
+  const handle = (event: React.FocusEvent<HTMLElement>) => {
+    const next = event.relatedTarget;
+    if (next instanceof Node && (trigger.current?.contains(next) || popup.current?.contains(next)))
+      return;
+    onBlur?.(event);
+  };
+  return { triggerRef, popupRef: popup, onBlur: handle };
 }
 
 function PickerTrigger({
@@ -195,8 +232,12 @@ export function DatePicker({
   name,
   align = 'start',
   calendarProps,
+  calendarLabel = 'Choose date',
+  ref,
+  onBlur,
   ...triggerProps
 }: DatePickerProps) {
+  const blur = usePickerBlur(onBlur, ref);
   const [open, setOpen] = React.useState(false);
   const [raw, setValue] = useControllableState(value, defaultValue, onValueChange);
   const current = isDateOnly(raw) ? raw : null;
@@ -206,11 +247,17 @@ export function DatePicker({
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PickerTrigger empty={!current} {...triggerProps}>
+      <PickerTrigger empty={!current} ref={blur.triggerRef} onBlur={blur.onBlur} {...triggerProps}>
         {current ? format(current) : placeholder}
       </PickerTrigger>
       {name !== undefined && <input type="hidden" name={name} value={current ?? ''} />}
-      <PopoverContent className="w-auto p-0" align={align}>
+      <PopoverContent
+        ref={blur.popupRef}
+        onBlur={blur.onBlur}
+        aria-label={calendarLabel}
+        className="w-auto p-0"
+        align={align}
+      >
         <Calendar
           startMonth={bounds.startMonth}
           endMonth={bounds.endMonth}
@@ -232,10 +279,23 @@ export function DatePicker({
   );
 }
 
-function toRange(range: DateOnlyRange | null | undefined): DateRange | undefined {
+/**
+ * The range the picker shows, from the strings themselves (no round trip through a local `Date`,
+ * which moves days that a timezone skipped; review I1). An invalid `from`, an invalid `to` and
+ * `to < from` all count as no range (review I5); a missing `to` is a range still being picked.
+ */
+function normalizeRange(range: DateOnlyRange | null | undefined): DateOnlyRange | null {
+  const from = range?.from;
+  if (!isDateOnly(from)) return null;
+  const to = range?.to;
+  if (to === undefined || to === null) return { from };
+  if (!isDateOnly(to) || to < from) return null;
+  return { from, to };
+}
+
+function toCalendarRange(range: DateOnlyRange | null): DateRange | undefined {
   const from = fromDateOnly(range?.from);
-  if (!from) return undefined;
-  return { from, to: fromDateOnly(range?.to) };
+  return from ? { from, to: fromDateOnly(range?.to) } : undefined;
 }
 
 /** Date range input (e.g. a "created between" filter). The popup stays open until closed. */
@@ -251,23 +311,35 @@ export function DateRangePicker({
   align = 'start',
   numberOfMonths = 2,
   calendarProps,
+  calendarLabel = 'Choose date range',
+  ref,
+  onBlur,
   ...triggerProps
 }: DateRangePickerProps) {
+  const blur = usePickerBlur(onBlur, ref);
   const [range, setRange] = useControllableState(value, defaultValue, onValueChange);
-  const selected = React.useMemo(() => toRange(range), [range]);
+  const shown = React.useMemo(() => normalizeRange(range), [range]);
+  const selected = React.useMemo(() => toCalendarRange(shown), [shown]);
   const format = useFormatter(formatDate, locale);
   const bounds = useBounds(minDate, maxDate, calendarProps?.disabled);
-  // Labels come from the validated `selected` (not the raw strings), so invalid input shows empty.
-  const from = selected?.from ? toDateOnly(selected.from) : undefined;
-  const to = selected?.to ? toDateOnly(selected.to) : undefined;
-  const label = from ? (to ? `${format(from)} – ${format(to)}` : format(from)) : placeholder;
+  const label = shown
+    ? shown.to
+      ? `${format(shown.from)} – ${format(shown.to)}`
+      : format(shown.from)
+    : placeholder;
 
   return (
     <Popover>
-      <PickerTrigger empty={!from} {...triggerProps}>
+      <PickerTrigger empty={!shown} ref={blur.triggerRef} onBlur={blur.onBlur} {...triggerProps}>
         {label}
       </PickerTrigger>
-      <PopoverContent className="w-auto max-w-[calc(100vw-2rem)] overflow-x-auto p-0" align={align}>
+      <PopoverContent
+        ref={blur.popupRef}
+        onBlur={blur.onBlur}
+        aria-label={calendarLabel}
+        className="w-auto max-w-[calc(100vw-2rem)] overflow-x-auto p-0"
+        align={align}
+      >
         <Calendar
           startMonth={bounds.startMonth}
           endMonth={bounds.endMonth}
@@ -285,6 +357,8 @@ export function DateRangePicker({
             }
             const nextFrom = toDateOnly(next.from);
             const nextTo = next.to ? toDateOnly(next.to) : undefined;
+            if (!bounds.inRange(nextFrom) || (nextTo !== undefined && !bounds.inRange(nextTo)))
+              return;
             setRange(nextTo === undefined ? { from: nextFrom } : { from: nextFrom, to: nextTo });
           }}
         />
