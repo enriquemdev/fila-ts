@@ -154,6 +154,16 @@ export * from './ui/checkbox.tsx';
 export * from './ui/collapsible.tsx';
 export * from './ui/combobox.tsx';
 export * from './ui/combobox-anchor.ts';
+export {
+  createDateOnlyFormatter,
+  type DateOnly,
+  type DateOnlyRange,
+  DEFAULT_DATE_LOCALE,
+  dateOnlyToUtc,
+  fromDateOnly,
+  isDateOnly,
+  toDateOnly,
+} from './ui/date-only.ts';
 export * from './ui/date-picker.tsx';
 export * from './ui/dialog.tsx';
 export * from './ui/dropdown-menu.tsx';

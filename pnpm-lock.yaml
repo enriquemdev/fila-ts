@@ -523,6 +523,12 @@ importers:
       '@refinedev/react-table':
         specifier: 6.0.1
         version: 6.0.1(@refinedev/core@5.0.12(@tanstack/react-query@5.108.4(@types/react@19.3.3)(react@19.3.1))(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@tanstack/react-table@8.21.3(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@tailwindcss/node':
+        specifier: 4.3.5
+        version: 4.3.5
+      '@tailwindcss/oxide':
+        specifier: 4.3.5
+        version: 4.3.5
       '@tanstack/react-query':
         specifier: 5.108.4
         version: 5.108.4(@types/react@19.3.3)(react@19.3.1)
@@ -574,6 +580,9 @@ importers:
       sonner:
         specifier: 2.0.8
         version: 2.0.8(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      tailwindcss:
+        specifier: 4.3.5
+        version: 4.3.5
       tsdown:
         specifier: 0.23.8
         version: 0.23.8(tsx@4.23.15)(typescript@6.0.3)

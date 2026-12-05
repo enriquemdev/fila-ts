@@ -2,8 +2,8 @@
 
 import * as React from 'react';
 
-// Context and hook live apart from sidebar.tsx so that module only exports components (Fast Refresh).
-// Plain constants live in directive-free sidebar-constants.ts so Server Components can import them too.
+// fila-ts: context and hook live apart from sidebar.tsx so that module only exports components (Fast Refresh).
+// fila-ts: plain constants live in directive-free sidebar-constants.ts so Server Components can import them too.
 export {
   SIDEBAR_COOKIE_MAX_AGE,
   SIDEBAR_COOKIE_NAME,

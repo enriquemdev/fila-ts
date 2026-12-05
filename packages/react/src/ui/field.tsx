@@ -177,6 +177,7 @@ function FieldError({
     return (
       <ul className="ml-4 flex list-disc flex-col gap-1">
         {uniqueErrors.map(
+          // fila-ts: keyed by message (unique after de-duplication), not by index (Biome noArrayIndexKey).
           (error) => error?.message && <li key={error.message}>{error.message}</li>,
         )}
       </ul>

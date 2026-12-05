@@ -44,6 +44,8 @@ function EmptyTitle({ className, ...props }: React.ComponentProps<'div'>) {
   return (
     <div
       data-slot="empty-title"
+      // fila-ts: `font-heading`, the CLI's output for the registry's `cn-font-heading` marker, so the
+      // host's --font-heading reaches the title (WP1.4 review I2).
       className={cn('font-heading text-sm font-medium tracking-tight', className)}
       {...props}
     />

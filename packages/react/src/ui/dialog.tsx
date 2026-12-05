@@ -2,6 +2,8 @@
 
 import { Dialog as DialogPrimitive } from '@base-ui/react/dialog';
 import { cn } from 'cn';
+// fila-ts: lucide icons in place of the registry's IconPlaceholder (what `shadcn add` emits for
+// iconLibrary lucide).
 import { XIcon } from 'lucide-react';
 import type * as React from 'react';
 
@@ -105,6 +107,8 @@ function DialogTitle({ className, ...props }: DialogPrimitive.Title.Props) {
   return (
     <DialogPrimitive.Title
       data-slot="dialog-title"
+      // fila-ts: `font-heading`, the CLI's output for the registry's `cn-font-heading` marker, so the
+      // host's --font-heading reaches the title (WP1.4 review I2).
       className={cn('font-heading text-base leading-none font-medium', className)}
       {...props}
     />

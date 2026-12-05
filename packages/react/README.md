@@ -449,6 +449,7 @@ prop (not `asChild`): `<DialogTrigger render={<Button variant="outline" />}>Edit
 | combobox | `Combobox`, `ComboboxInput` (`showTrigger`, `showClear`), `ComboboxContent`, `ComboboxList`, `ComboboxItem`, `ComboboxEmpty`, `ComboboxGroup`, `ComboboxLabel`, `ComboboxCollection`, `ComboboxSeparator`, `ComboboxTrigger`, `ComboboxValue`, `ComboboxChips`, `ComboboxChip`, `ComboboxChipsInput`, `useComboboxAnchor` |
 | checkbox, switch, radio-group | `Checkbox`, `Switch`, `RadioGroup`, `RadioGroupItem` |
 | calendar, date-picker | `Calendar`, `CalendarDayButton`, `DatePicker`, `DateRangePicker` (+ `DatePickerProps`, `DateRangePickerProps`) |
+| date-only | `DateOnly`, `DateOnlyRange`, `isDateOnly`, `fromDateOnly`, `toDateOnly`, `dateOnlyToUtc`, `createDateOnlyFormatter`, `DEFAULT_DATE_LOCALE` (server-safe) |
 | dialog, alert-dialog, sheet | `Dialog*`, `AlertDialog*` (incl. `AlertDialogAction`/`Cancel`/`Media`), `Sheet*` |
 | dropdown-menu, popover, tooltip | `DropdownMenu*` (items, checkbox/radio items, sub-menus, shortcut), `Popover*`, `Tooltip`, `TooltipTrigger`, `TooltipContent`, `TooltipProvider` |
 | table, pagination | `Table`, `TableHeader`, `TableBody`, `TableFooter`, `TableRow`, `TableHead`, `TableCell`, `TableCaption`; `Pagination*` |
@@ -456,16 +457,74 @@ prop (not `asChild`): `<DialogTrigger render={<Button variant="outline" />}>Edit
 | sidebar | `SidebarProvider`, `Sidebar`, `SidebarInset` (takes `render`), `SidebarTrigger`, `SidebarRail`, `SidebarHeader`/`Content`/`Footer`, `SidebarGroup*`, `SidebarMenu*`, `SidebarInput`, `SidebarSeparator`, `sidebarMenuButtonVariants`, `useSidebar`, `SidebarContextProps` |
 | toaster | `FilaToaster`, `FilaToasterProps` |
 
-`DatePicker` / `DateRangePicker` are controlled (`value`, `null` = empty) or uncontrolled
-(`defaultValue`), report `onValueChange(Date | undefined)` / `onValueChange(DateRange | undefined)`,
-and take `id`/`aria-*` for their trigger, `locale` (date-fns), `formatDate` and `calendarProps`.
-The default label uses `Intl.DateTimeFormat`, so it formats in the runtime's timezone.
+#### Dates: `YYYY-MM-DD`, whole UTC days
 
-Differences from a plain `shadcn add`: `cva` variants and the sidebar context/hook live in their own
-modules (Fast Refresh); calendar slot components are hoisted (no remount per render) and the day
-button reads the locale from react-day-picker's context; the desktop `Sidebar` is an `<aside>`;
-`SidebarInset` accepts `render`; the sidebar cookie is `fila_sidebar_state`; combobox trigger/clear
-buttons have accessible names.
+`DatePicker` / `DateRangePicker` work with **date-only strings** (`DateOnly`, `YYYY-MM-DD`), the same
+model as core's `protocolDate()` and the `date` field / `dateRange` filter: a calendar day with no
+time and no timezone. The day the user clicks is the string reported, saved and shown, east or west
+of UTC; never send a `Date` from the calendar (`toISOString()` shifts local midnight to the previous
+day east of UTC).
+
+```tsx
+const [due, setDue] = useState<DateOnly | null>('2026-12-04');
+<DatePicker id="due" value={due} onValueChange={setDue} minDate="2026-01-01" />;
+
+const [range, setRange] = useState<DateOnlyRange | null>(null); // { from, to? }
+<DateRangePicker value={range} onValueChange={setRange} />;
+```
+
+- **Value**: controlled (`value`, `null` = empty) or uncontrolled (`defaultValue`).
+  `onValueChange(DateOnly | null)` / `onValueChange(DateOnlyRange | null)`; a range is `{ from }` after
+  the first click and `{ from, to }` after the second. A string that is not a real day within
+  `MIN_DATE`–`MAX_DATE` shows as empty; a valid day outside `minDate`/`maxDate` is still shown (old
+  records stay editable). A range with an invalid or earlier `to` shows as empty.
+- **Bounds**: `minDate` / `maxDate` (`YYYY-MM-DD`) default to, and are clamped to, core's
+  `MIN_DATE` / `MAX_DATE`; days outside are disabled. Explicit bounds also limit month navigation.
+- **Label**: formatted from the string with `Intl.DateTimeFormat(locale, { dateStyle: 'medium',
+  timeZone: 'UTC' })`, memoized. `locale` (date-fns) defaults to `en-US`, never the runtime's, so the
+  server and the browser render the same text (no hydration mismatch). Override with `formatDate`.
+- **Forms**: `ref` goes to the trigger (react-hook-form's `field.ref`), as do `id`/`aria-*`; `onBlur`
+  (`field.onBlur`) fires when focus leaves the trigger *and* its popup, not when the calendar opens;
+  the popup is named by `calendarLabel`; `DatePicker`'s `name` adds a hidden input with the value. `calendarProps` reach
+  the `Calendar` (its `disabled` is merged with the bounds).
+- **Helpers** (server-safe): `isDateOnly(v)` (what `protocolDate()` accepts), `fromDateOnly(s)` →
+  local-midnight `Date` for calendar widgets, `toDateOnly(date)` → `YYYY-MM-DD` from local
+  components, `dateOnlyToUtc(s)` → the UTC-midnight instant, `createDateOnlyFormatter(locale?,
+  options?)`.
+
+Differences from a plain `shadcn add` (each one is marked in the source with a `// fila-ts:` comment):
+`cva` variants and the sidebar context/hook live in their own modules (Fast Refresh); calendar slot
+components are hoisted (no remount per render) and the day button reads the locale from
+react-day-picker's context; the desktop `Sidebar` is an `<aside>`; `SidebarInset` accepts `render`;
+`SidebarProvider` with only `onOpenChange` stays uncontrolled; the sidebar cookie is
+`fila_sidebar_state`; `Ctrl/⌘+B` is ignored inside inputs, textareas, selects and contenteditable;
+`SidebarMenuSkeleton`'s width comes from `useId` (hydration-safe); combobox trigger/clear buttons have
+accessible names (`ComboboxChip` `removeLabel`). i18n props for the built-in English strings: `Sidebar` `mobileTitle` /
+`mobileDescription`, `SidebarTrigger` / `SidebarRail` `label`, `ComboboxInput` `triggerLabel` /
+`clearLabel`. The toaster is `FilaToaster` (not `Toaster`).
+
+#### Updating the primitives
+
+`registry-baseline/` (not exported, not published) holds the registry items `src/ui` was copied from:
+`base-nova` as served by `https://ui.shadcn.com/r/styles/base-nova/<item>.json` when shadcn 4.24.1
+was current (`manifest.json` has the date and the item → module map).
+
+```bash
+pnpm --filter @fila-ts/react registry:diff    # upstream changes: baseline → fresh download (exit 1 if any)
+pnpm --filter @fila-ts/react registry:local   # our edits: baseline → src/ui  (or: … registry:local sidebar)
+pnpm --filter @fila-ts/react registry:update  # after porting: the fresh download becomes the baseline
+```
+
+1. `registry:diff` shows what upstream changed since the baseline (sources and dependencies).
+2. Port those hunks to `src/ui` by hand; `registry:local <item>` shows our own edits on that item,
+   with the baseline rewritten as `shadcn add` would write it (relative imports, lucide icons,
+   `cn-font-heading` → `font-heading`, `cn-rtl-flip` → `rtl:rotate-180`) and both sides formatted by
+   Biome, so what remains is ours: moved `cva`/context code, `// fila-ts:` changes, Biome fixes
+   (`import type`, `===`, keys) and `biome-ignore`s.
+3. Keep every functional edit marked `// fila-ts: <why>`. Unmarked Biome fixes are fine.
+4. `registry:update`, then `pnpm turbo build typecheck lint test`. `src/ui/registry-baseline.test.ts`
+   fails if a primitive has no baseline item or a new `cn-*` marker reaches the code (only
+   `cn-menu-*`, `cn-calendar-*` and `cn-toast`, which the host doesn't style, are allowed).
 
 ### Layout (`layout/`)
 

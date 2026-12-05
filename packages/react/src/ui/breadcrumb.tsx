@@ -1,6 +1,8 @@
 import { mergeProps } from '@base-ui/react/merge-props';
 import { useRender } from '@base-ui/react/use-render';
 import { cn } from 'cn';
+// fila-ts: lucide icons in place of the registry's IconPlaceholder, and `rtl:rotate-180` in place of
+// its `cn-rtl-flip` marker (what `shadcn add` emits for iconLibrary lucide with RTL support).
 import { ChevronRightIcon, MoreHorizontalIcon } from 'lucide-react';
 import type * as React from 'react';
 
@@ -49,6 +51,8 @@ function BreadcrumbLink({ className, render, ...props }: useRender.ComponentProp
   });
 }
 
+// fila-ts: no role="link" + aria-disabled (upstream): the current page is plain text with
+// aria-current, not a disabled link.
 function BreadcrumbPage({ className, ...props }: React.ComponentProps<'span'>) {
   return (
     <span
@@ -69,7 +73,7 @@ function BreadcrumbSeparator({ children, className, ...props }: React.ComponentP
       className={cn('[&>svg]:size-3.5', className)}
       {...props}
     >
-      {children ?? <ChevronRightIcon className="cn-rtl-flip" />}
+      {children ?? <ChevronRightIcon className="rtl:rotate-180" />}
     </li>
   );
 }

@@ -1,4 +1,4 @@
-// Directive-free sidebar constants shared by client primitives and server cookie readers.
+// fila-ts: directive-free sidebar constants shared by client primitives and server cookie readers.
 export const SIDEBAR_COOKIE_NAME = 'fila_sidebar_state';
 export const SIDEBAR_COOKIE_MAX_AGE = 60 * 60 * 24 * 7;
 export const SIDEBAR_WIDTH = '16rem';

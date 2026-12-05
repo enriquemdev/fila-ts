@@ -1,5 +1,7 @@
 'use client';
 
+// fila-ts: lucide icons in place of the registry's IconPlaceholder (what `shadcn add` emits for
+// iconLibrary lucide).
 import {
   CircleCheckIcon,
   InfoIcon,
@@ -18,6 +20,7 @@ export type FilaToasterProps = ToasterProps;
  * Mount it **once**, in the host's root layout inside `<ThemeProvider>`. `toast()` from `sonner`
  * (a peer dependency, so host and package share one instance) renders here.
  */
+// fila-ts: `FilaToaster` (upstream `Toaster`), so it doesn't clash with a host's shadcn <Toaster>.
 export function FilaToaster(props: FilaToasterProps) {
   const { theme = 'system' } = useTheme();
 
