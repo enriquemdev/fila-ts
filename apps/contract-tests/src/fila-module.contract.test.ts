@@ -5,7 +5,6 @@
  */
 import 'reflect-metadata';
 import {
-  type AnyResource,
   belongsTo,
   defineResource,
   MAX_IN_VALUES,
@@ -14,31 +13,23 @@ import {
   serializeOptionsQuery,
   stringId,
 } from '@fila-ts/core';
-import type { DynamicModule, INestApplication } from '@nestjs/common';
+import {
+  defineResourceServer,
+  FilaExceptionFilter,
+  FilaModule,
+  type PrismaClientLike,
+} from '@fila-ts/nest';
+import {
+  createFilaDataProvider,
+  type FilaDataProvider,
+  fetchRelationOptions,
+  getFormErrors,
+} from '@fila-ts/react';
+import type { INestApplication } from '@nestjs/common';
 import { APP_FILTER } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { createFilaDataProvider, type FilaDataProvider } from './data-provider.ts';
-import { getFormErrors } from './errors.ts';
-import { fetchRelationOptions } from './relation-options.ts';
-
-interface FilaNestModuleExports {
-  FilaModule: {
-    forRoot(options: {
-      prisma: unknown;
-      getUser: () => unknown;
-      resources: readonly unknown[];
-      metadata: ModelMetadata;
-      path?: string;
-    }): DynamicModule;
-  };
-  FilaExceptionFilter: new (...args: never[]) => unknown;
-  defineResourceServer: (
-    resource: AnyResource,
-    options: { scope?: () => Record<string, unknown> | undefined },
-  ) => unknown;
-}
 
 const customers = defineResource('customers', {
   model: 'Customer',
@@ -379,7 +370,7 @@ function createInMemoryPrisma() {
     },
   };
 
-  return { prisma: client, reset };
+  return { prisma: client as unknown as PrismaClientLike, reset };
 }
 
 describe('client ↔ real FilaModule HTTP contract', () => {
@@ -388,13 +379,6 @@ describe('client ↔ real FilaModule HTTP contract', () => {
   let dp: FilaDataProvider;
 
   beforeAll(async () => {
-    // Loaded dynamically so `packages/react`'s `tsc` (without `experimentalDecorators`) does not
-    // pull `@fila-ts/nest`'s TS source decorators via `@fila-ts/source`.
-    const nestPkg = '@fila-ts/nest';
-    const { FilaModule, FilaExceptionFilter, defineResourceServer } = (await import(
-      nestPkg
-    )) as FilaNestModuleExports;
-
     const mod = await Test.createTestingModule({
       imports: [
         FilaModule.forRoot({
