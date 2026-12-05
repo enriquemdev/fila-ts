@@ -217,3 +217,21 @@
   - Pasar `isDateOnly(v) ? v : null` al inicializar desde el registro del servidor (nunca `new Date(v)` ni `toISOString()`).
   - Si `belongsTo` multi-selección (Fase 2) o algún campo usa `ComboboxChip`, resolver antes I3 (`button-name` / `removeLabel`).
   - Recordar que `value` fuera de `[minDate, maxDate]` se sigue mostrando en `DatePicker` (N4), lo cual permite editar registros históricos sin borrar su fecha silenciosamente; la validación de límites en envío debe vivir también en el schema zod del formulario.
+
+---
+
+## 6. Correcciones
+
+Rama `wp/1.4c-review-fixes` (sobre `review/wp1.4c`), un commit por tema; cada arreglo lleva un test que falla sin él (comprobado).
+
+| Hallazgo | Estado | Commit | Qué se hizo |
+|---|---|---|---|
+| B1 | arreglado | `32dd15c` | `CalendarDayButton` pasa `ref={ref}` al `<Button>` (marcado `// fila-ts:`); test `ArrowRight` + `Enter` → `'2026-12-11'` en ambas TZ. `registry:diff` sigue sin cambios upstream y `registry:local` muestra el marcador como edición nuestra. |
+| I3 (chip) | arreglado | `fcab716` | `ComboboxChip` con `removeLabel = 'Remove'` → `aria-label`; test con `axe-core`. |
+| I6 | arreglado | `481dfc1` | `'use client'` en `combobox-anchor.ts`, `theme/use-hydrated.ts`, `ui/use-mobile.ts`; `built-output.test.ts` falla si un módulo llama a una API React solo-cliente sin la directiva. |
+| I1, I2, I3 (popups), I4, I5 | arreglado | `add5b82` | `DateRangePicker` calcula etiquetas desde los strings (sin `Date` intermedio; test SSR UTC → hidratación en `Pacific/Kiritimati` con `1994-12-31`); `useBounds` solo fija `startMonth`/`endMonth` con límites válidos; popups con `aria-label` (`calendarLabel`, por defecto `Choose date` / `Choose date range`) y test axe; `onBlur` solo cuando el foco sale de trigger + popup (el tipo pasa a `FocusEventHandler<HTMLElement>`); rango con `to` inválido o `to < from` se muestra vacío y `onSelect` rechaza días fuera de `minDate`/`maxDate`. |
+| N2, N4, N5 | arreglado | `d5c1774` | `Ctrl/⌘+B` insensible a CapsLock e ignora Alt/Shift; JSDoc/README precisan "fuera de `MIN_DATE`–`MAX_DATE`"; `Calendar` usa `DEFAULT_DATE_LOCALE` sin `locale`. |
+
+**Verificación**: `pnpm turbo build typecheck lint test --force` 25/25 en verde (206 tests en `@fila-ts/react`); e2e en BD `fila_test_wp14cfix` (puertos 4590/3590): nest 47/47, example-api 32/32, Playwright 17/17.
+
+**Queda pendiente**: I7 (conflicto de `docs/WORKPLAN.md` con `wp/1.3b-panel-shell` y lockfile con `wp/1.3c-data-hardening`: se resuelve al integrar), N1 (`toDateOnly` con `Invalid Date`), N3 (`scripts/registry.mjs`), N6 (cookie del sidebar controlado), N7 (pins `cn`/`cva`). Sin verificar: `registry:update` en vivo, RTL en navegador real.
