@@ -233,3 +233,41 @@ test('edit of a non-existent id renders a not-found state after one request (F0 
   await page.getByRole('link', { name: 'Back to orders' }).click();
   await expect(page).toHaveURL(/\/panel\/orders$/);
 });
+
+test('non-decimal number input preserves typed decimals and intermediate values in real Chrome (B1)', async ({
+  page,
+}) => {
+  await page.goto('/panel/products/create');
+  await page.getByLabel('Name').fill('Number Probe');
+  await page.getByLabel('SKU').fill(`SKU-B1-${uniqueSuffix}`);
+  await page.getByLabel('Price').fill('19.99');
+
+  const stock = page.getByLabel('Stock');
+
+  // Typing `1.05` keystroke-by-keystroke must keep `1.05` (not rewrite to `15`) and fail int validation.
+  await stock.fill('');
+  await stock.pressSequentially('1.05');
+  await expect(stock).toHaveValue('1.05');
+  await page.getByRole('button', { name: 'Create' }).click();
+  await expect(page.getByText('Stock must be a whole number')).toBeVisible();
+  await expect(stock).toHaveValue('1.05');
+
+  // Intermediate `-` stays visible and fails validation; continuing with `5` parses `-5`.
+  await stock.fill('');
+  await stock.pressSequentially('-');
+  await expect(stock).toHaveValue('-');
+  await page.getByRole('button', { name: 'Create' }).click();
+  await expect(page.getByText('Stock must be a number')).toBeVisible();
+  await stock.pressSequentially('5');
+  await expect(stock).toHaveValue('-5');
+  await page.getByRole('button', { name: 'Create' }).click();
+  await expect(page.getByText('Stock cannot be negative')).toBeVisible();
+
+  // Intermediate trailing dot `1.` stays visible and fails validation until completed.
+  await stock.fill('');
+  await stock.pressSequentially('1.');
+  await expect(stock).toHaveValue('1.');
+  await page.getByRole('button', { name: 'Create' }).click();
+  await expect(page.getByText('Stock must be a number')).toBeVisible();
+  await expect(stock).toHaveValue('1.');
+});

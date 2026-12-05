@@ -498,4 +498,83 @@ describe('ResourceForm (mounted in <FilaPanel> / <Refine>)', () => {
     });
     expect(editResults.violations.map((v) => `${v.id}: ${v.help}`)).toEqual([]);
   });
+
+  it('preserves typed decimal and intermediate characters in non-decimal number fields and parses on submit (B1)', async () => {
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    let postedBody: unknown;
+
+    const metrics = defineResource('metrics', {
+      model: 'Metric',
+      recordTitle: 'label',
+      schema: z.object({
+        id: z.number().int(),
+        label: z.string(),
+        ratio: z.number(),
+        offset: z.number().nullable(),
+      }),
+      input: z.object({
+        label: z.string().min(1),
+        ratio: z.number({ error: 'Ratio must be a number' }),
+        offset: z.number({ error: 'Offset must be a number' }).nullable().default(null),
+      }),
+      table: { columns: [{ type: 'text', field: 'label' }] },
+      form: {
+        fields: [
+          { type: 'text', name: 'label' },
+          { type: 'number', name: 'ratio', step: 0.01 },
+          { type: 'number', name: 'offset', step: 0.01 },
+        ],
+      },
+    });
+
+    server.use(
+      http.post(`${API}/metrics`, async ({ request }) => {
+        postedBody = await request.json();
+        return HttpResponse.json({ id: 1, ...(postedBody as object) }, { status: 201 });
+      }),
+    );
+
+    router.pathname = '/admin/metrics/create';
+    const queryClient = createFilaQueryClient();
+    render(
+      <ThemeProvider attribute="class">
+        <FilaPanel apiUrl={API} resources={[metrics]} queryClient={queryClient}>
+          <FilaView slug={['metrics', 'create']} />
+        </FilaPanel>
+      </ThemeProvider>,
+    );
+
+    await user.type(screen.getByLabelText('Label'), 'Conversion');
+    const ratio = screen.getByLabelText('Ratio') as HTMLInputElement;
+    const offset = screen.getByLabelText('Offset') as HTMLInputElement;
+
+    // Intermediate values (`-` and `1.`) stay visible as typed and fail validation if submitted as-is.
+    await user.type(ratio, '-');
+    expect(ratio.value).toBe('-');
+    await user.type(offset, '1.');
+    expect(offset.value).toBe('1.');
+    await user.click(screen.getByRole('button', { name: 'Create' }));
+    expect(await screen.findByText('Ratio must be a number')).toBeTruthy();
+    expect(screen.getByText('Offset must be a number')).toBeTruthy();
+    expect(ratio.value).toBe('-');
+    expect(offset.value).toBe('1.');
+    expect(postedBody).toBeUndefined();
+
+    // Typing `1.05` and `-2.50` character by character preserves the exact text and submits numbers.
+    await user.clear(ratio);
+    await user.type(ratio, '1.05');
+    expect(ratio.value).toBe('1.05');
+
+    await user.clear(offset);
+    await user.type(offset, '-2.50');
+    expect(offset.value).toBe('-2.50');
+
+    await user.click(screen.getByRole('button', { name: 'Create' }));
+    await waitFor(() => expect(postedBody).toBeDefined());
+    expect(postedBody).toEqual({
+      label: 'Conversion',
+      ratio: 1.05,
+      offset: -2.5,
+    });
+  });
 });

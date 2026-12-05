@@ -1,7 +1,7 @@
 'use client';
 
 import type { AnyResource, FormField, RecordId, RelationOption } from '@fila-ts/core';
-import { useId } from 'react';
+import { useId, useState } from 'react';
 import { type Control, Controller } from 'react-hook-form';
 import { isDateOnly } from '../ui/date-only.ts';
 import { DatePicker } from '../ui/date-picker.tsx';
@@ -220,32 +220,18 @@ function renderControl({
       }
       const isInt = meta.info.numberKind === 'int' || meta.info.numberKind === 'bigint';
       return (
-        <Input
+        <NumericInput
           id={inputId}
           name={rhf.name}
-          ref={rhf.ref}
-          type="number"
-          inputMode={isInt ? 'numeric' : 'decimal'}
-          min={field.min}
-          max={field.max}
-          step={field.step}
+          inputRef={rhf.ref}
+          isInt={isInt}
           placeholder={field.placeholder}
           disabled={disabled}
-          aria-invalid={invalid || undefined}
-          aria-describedby={describedBy}
-          value={
-            typeof rhf.value === 'number' && Number.isFinite(rhf.value) ? String(rhf.value) : ''
-          }
+          invalid={invalid}
+          describedBy={describedBy}
+          value={rhf.value}
+          onChange={rhf.onChange}
           onBlur={rhf.onBlur}
-          onChange={(event) => {
-            const raw = event.target.value;
-            if (raw === '') {
-              rhf.onChange(null);
-              return;
-            }
-            const parsed = Number(raw);
-            rhf.onChange(Number.isFinite(parsed) ? parsed : null);
-          }}
         />
       );
     }
@@ -356,4 +342,90 @@ function renderControl({
     default:
       return null;
   }
+}
+
+const NUMERIC_INPUT = /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+
+function parseNumericInput(raw: string): number | null | string {
+  const trimmed = raw.trim();
+  if (trimmed === '') return null;
+  if (!NUMERIC_INPUT.test(trimmed)) return raw;
+  const parsed = Number(trimmed);
+  if (!Number.isFinite(parsed)) return raw;
+  return parsed === 0 ? 0 : parsed;
+}
+
+function formatNumericValue(value: unknown): string {
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  if (typeof value === 'string') return value;
+  return '';
+}
+
+interface NumericInputProps {
+  id: string;
+  name: string;
+  inputRef: React.Ref<HTMLInputElement>;
+  isInt: boolean;
+  placeholder?: string;
+  disabled: boolean;
+  invalid: boolean;
+  describedBy: string | undefined;
+  value: unknown;
+  onChange: (value: unknown) => void;
+  onBlur: () => void;
+}
+
+/**
+ * Text input with numeric `inputMode` that preserves the user's exact keystrokes (`1.05`, `0.05`,
+ * `2.50`, intermediate `-` or `1.`) instead of letting React rewrite `<input type="number">`
+ * mid-typing, while keeping RHF's value parsed to a finite number (or `null` when empty, or the
+ * raw invalid string so Zod rejects incomplete/non-numeric input even on nullable fields).
+ */
+function NumericInput({
+  id,
+  name,
+  inputRef,
+  isInt,
+  placeholder,
+  disabled,
+  invalid,
+  describedBy,
+  value,
+  onChange,
+  onBlur,
+}: NumericInputProps) {
+  const [text, setText] = useState(() => formatNumericValue(value));
+  const [prevValue, setPrevValue] = useState(value);
+
+  if (!Object.is(value, prevValue)) {
+    setPrevValue(value);
+    const parsedText = parseNumericInput(text);
+    const matchesCurrent =
+      Object.is(parsedText, value) ||
+      (parsedText === null && (value === null || value === undefined));
+    if (!matchesCurrent) {
+      setText(formatNumericValue(value));
+    }
+  }
+
+  return (
+    <Input
+      id={id}
+      name={name}
+      ref={inputRef}
+      type="text"
+      inputMode={isInt ? 'numeric' : 'decimal'}
+      placeholder={placeholder}
+      disabled={disabled}
+      aria-invalid={invalid || undefined}
+      aria-describedby={describedBy}
+      value={text}
+      onBlur={onBlur}
+      onChange={(event) => {
+        const raw = event.target.value;
+        setText(raw);
+        onChange(parseNumericInput(raw));
+      }}
+    />
+  );
 }
