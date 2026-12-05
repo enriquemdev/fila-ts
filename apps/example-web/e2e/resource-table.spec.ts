@@ -126,9 +126,10 @@ test('sorts by a column: asc, desc, then back to the default', async ({ page }) 
   await expect(stockHeader).toHaveAttribute('aria-sort', 'none');
   await expect(page).not.toHaveURL(/sort=/);
   // Default sort (name asc) is shown on its column.
-  await expect(
-    table(page, 'Products').getByRole('columnheader', { name: 'Name' }),
-  ).toHaveAttribute('aria-sort', 'ascending');
+  await expect(table(page, 'Products').getByRole('columnheader', { name: 'Name' })).toHaveAttribute(
+    'aria-sort',
+    'ascending',
+  );
 });
 
 test('filters: ternary, select and text, then reset', async ({ page }) => {
@@ -177,7 +178,9 @@ test('paginates, changes the page size and clamps it from the URL', async ({ pag
   await page.goto(`/panel/products?perPage=500&search=${TAG}`);
   expect(new URL((await request).url()).searchParams.get('perPage')).toBe('100');
   await expect(page).toHaveURL(/perPage=100/);
-  await expect(pagination(page).getByRole('combobox', { name: 'Rows per page' })).toContainText('100');
+  await expect(pagination(page).getByRole('combobox', { name: 'Rows per page' })).toContainText(
+    '100',
+  );
 });
 
 test('selection resets when the query changes', async ({ page }) => {
@@ -229,7 +232,9 @@ test('bulk delete of a record in use: 409, nothing deleted', async ({ page }) =>
     .getByRole('button', { name: 'Delete selected' })
     .click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Delete 2 customers' }).click();
-  await expect(page.getByText(/Nothing was deleted: at least one of the selected customers is in use/)).toBeVisible();
+  await expect(
+    page.getByText(/Nothing was deleted: at least one of the selected customers is in use/),
+  ).toBeVisible();
   await expect(pagination(page)).toContainText('of 2');
 });
 
@@ -237,7 +242,10 @@ test('date range and relation filters', async ({ page }) => {
   // Customers created today: the per-run ones and the seed's "Recent" ones, not the old ones.
   await page.goto('/panel/customers');
   await page.getByRole('search').getByRole('button', { name: 'Created' }).click();
-  await page.getByRole('dialog').getByRole('button', { name: /^Today/ }).click();
+  await page
+    .getByRole('dialog')
+    .getByRole('button', { name: /^Today/ })
+    .click();
   await page.keyboard.press('Escape');
   await expect(page).toHaveURL(/between/);
   const customers = table(page, 'Customers');
@@ -257,9 +265,17 @@ test('date range and relation filters', async ({ page }) => {
 
   // From the URL: the label of the selected customer is resolved with `options?ids=`.
   await page.reload();
-  await expect(page.getByRole('search').getByRole('button', { name: /Customer/ })).toContainText(`${TAG} Busy`);
-  await page.getByRole('search').getByRole('button', { name: /Status/ }).click();
-  await page.getByRole('dialog', { name: 'Status' }).getByRole('checkbox', { name: 'Pending' }).click();
+  await expect(page.getByRole('search').getByRole('button', { name: /Customer/ })).toContainText(
+    `${TAG} Busy`,
+  );
+  await page
+    .getByRole('search')
+    .getByRole('button', { name: /Status/ })
+    .click();
+  await page
+    .getByRole('dialog', { name: 'Status' })
+    .getByRole('checkbox', { name: 'Pending' })
+    .click();
   await page.keyboard.press('Escape');
   await expect(page.getByText('No orders found')).toBeVisible();
 });
@@ -271,7 +287,11 @@ test('a failed list shows an error state (not "no results") and can retry', asyn
       ? route.fulfill({
           status: 500,
           contentType: 'application/json',
-          body: JSON.stringify({ statusCode: 500, message: 'Internal server error', code: 'internal' }),
+          body: JSON.stringify({
+            statusCode: 500,
+            message: 'Internal server error',
+            code: 'internal',
+          }),
         })
       : route.continue(),
   );
@@ -308,9 +328,7 @@ test('no axe violations on the table, light and dark', async ({ page }) => {
 test.afterAll(async ({ request }) => {
   // Leave the shared database as it was: our products, the order and the customers.
   for (const id of productIds) await request.delete(`${API_URL}/products/${id}`);
-  const orders = await request.get(
-    `${API_URL}/orders?search=${TAG}`,
-  );
+  const orders = await request.get(`${API_URL}/orders?search=${TAG}`);
   for (const order of ((await orders.json()) as { data: Created[] }).data) {
     await request.delete(`${API_URL}/orders/${order.id}`);
   }
