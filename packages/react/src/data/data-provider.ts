@@ -416,7 +416,8 @@ export function createFilaDataProvider(options: FilaDataProviderOptions): FilaDa
         if (filters.length) query.set('filters', JSON.stringify(filters));
       }
       const method = params.method.toUpperCase() as Method;
-      const body = await request(query.size ? `${url}?${query}` : url, {
+      const targetUrl = query.size ? `${url}${url.includes('?') ? '&' : '?'}${query}` : url;
+      const body = await request(targetUrl, {
         method,
         ...(params.payload === undefined ? {} : { body: params.payload }),
         meta: params.meta,
@@ -475,8 +476,9 @@ export function resolveCustomUrl(base: string, url: string): string {
 }
 
 /**
- * `custom` query → URLSearchParams. Plain values are stringified, `undefined`/`null` skipped and
- * arrays joined with `,` (the protocol never repeats a parameter: `?ids=1,2,3`).
+ * `custom` query → URLSearchParams. `URLSearchParams` is copied as is (preserving repeated keys);
+ * plain object values are stringified, `undefined`/`null` skipped, and arrays emit one parameter
+ * per entry (`?ids=1&ids=2`, matching `serializeOptionsQuery`, docs/protocol.md §10.4).
  */
 export function toSearchParams(query: unknown): URLSearchParams {
   if (query instanceof URLSearchParams) return new URLSearchParams(query);
@@ -484,7 +486,14 @@ export function toSearchParams(query: unknown): URLSearchParams {
   if (!isRecordObject(query)) return params;
   for (const [key, value] of Object.entries(query)) {
     if (value === undefined || value === null) continue;
-    params.set(key, Array.isArray(value) ? value.map(String).join(',') : String(value));
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        if (item === undefined || item === null) continue;
+        params.append(key, String(item));
+      }
+    } else {
+      params.set(key, String(value));
+    }
   }
   return params;
 }

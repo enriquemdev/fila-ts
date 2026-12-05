@@ -27,6 +27,7 @@ export { createFilaQueryClient, filaQueryClientConfig } from './data/query-clien
 export {
   fetchRelationOptions,
   type RelationOptionsParams,
+  type RelationOptionsQuery,
   type RelationOptionsRequest,
   relationOptionsParams,
 } from './data/relation-options.ts';

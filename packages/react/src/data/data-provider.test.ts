@@ -2,7 +2,6 @@ import {
   defineResource,
   deriveWhitelist,
   MAX_IN_VALUES,
-  MAX_OPTIONS,
   MAX_PER_PAGE,
   MAX_SEARCH_TERMS,
   MAX_STRING_LENGTH,
@@ -452,14 +451,14 @@ describe('custom and relation options', () => {
     expect(data).toEqual({ ok: true });
     expect(fake.calls[0]).toMatchObject({ method: 'POST', body: { ids: [1] } });
     expect(fake.calls[0]?.url).toBe(
-      `${API}/orders/actions/archive?dryRun=true&tags=a%2Cb&sort=-name&filters=${encodeURIComponent(
+      `${API}/orders/actions/archive?dryRun=true&tags=a&tags=b&sort=-name&filters=${encodeURIComponent(
         '[{"field":"email","operator":"eq","value":"a@b.c"}]',
       )}`,
     );
     expect(fake.calls[0]?.headers.get('x-action')).toBe('archive');
   });
 
-  it('builds options requests by search or by ids (docs/protocol.md §10.4)', async () => {
+  it('builds options requests by search or by repeated ids (docs/protocol.md §10.4)', async () => {
     expect(
       relationOptionsParams({ resource: 'orders', relation: 'customer', search: ' ada ' }),
     ).toEqual({
@@ -472,7 +471,7 @@ describe('custom and relation options', () => {
     ).toEqual({
       url: 'orders/options/customer',
       method: 'get',
-      query: { ids: '3,1' },
+      query: { ids: ['3', '1'] },
     });
     expect(() =>
       relationOptionsParams({ resource: 'orders', relation: 'customer', ids: [1], search: 'a' }),
@@ -488,18 +487,22 @@ describe('custom and relation options', () => {
     expect(fake.calls[0]?.url).toBe(`${API}/orders/options/customer?search=ad`);
   });
 
-  it('chunks option ids by MAX_OPTIONS and keeps their order', async () => {
+  it('chunks option ids by MAX_IN_VALUES using repeated ids params and keeps their order', async () => {
     const fake = mockFetch((call) => {
-      const ids = (query(call).get('ids') ?? '').split(',').filter((id) => id !== '5');
+      const ids = query(call)
+        .getAll('ids')
+        .filter((id) => id !== '5');
       return json({ data: ids.reverse().map((id) => ({ value: Number(id), label: `#${id}` })) });
     });
-    const ids = Array.from({ length: MAX_OPTIONS + 10 }, (_, i) => i + 1);
+    const ids = Array.from({ length: MAX_IN_VALUES + 10 }, (_, i) => i + 1);
     const options = await fetchRelationOptions(provider(fake), {
       resource: 'orders',
       relation: 'customer',
       ids,
     });
     expect(fake.calls).toHaveLength(2);
+    expect(query(fake.calls[0]).getAll('ids')).toHaveLength(MAX_IN_VALUES);
+    expect(query(fake.calls[1]).getAll('ids')).toHaveLength(10);
     expect(options.map((option) => option.value)).toEqual(ids.filter((id) => id !== 5));
   });
 });
