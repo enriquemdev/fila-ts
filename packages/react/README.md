@@ -5,8 +5,8 @@ React/Next.js admin panel for fila-ts: renders the resources defined with `@fila
 [Filament](https://filamentphp.com) (MIT); not affiliated with it.
 
 Everything with global React context is a **peer dependency** (`react`, `next`, `@refinedev/*`,
-`@tanstack/react-query`, `@tanstack/react-table`, `react-hook-form`, `next-themes`, `sonner`, `zod`,
-`@fila-ts/core`): one instance per app.
+`@tanstack/react-query`, `@tanstack/react-table`, `react-hook-form`, `@hookform/resolvers`,
+`next-themes`, `sonner`, `zod`, `@fila-ts/core`): one instance per app.
 
 ## Data provider / Panel
 
@@ -116,7 +116,7 @@ A Refine `DataProvider` for the admin protocol ([docs/protocol.md](../../docs/pr
 | `getMany` | `getList` with `filters=[{"field":"id","operator":"in",…}]`, chunked by `MAX_IN_VALUES` ids and 4 KB of encoded URL, at most `GET_MANY_MAX_CONCURRENCY` (4) requests in flight; reordered as requested (canonicalized via `resource.id.filterSchema` when `resources` is passed, e.g. uppercase UUIDs), missing ids omitted. |
 | `getOne`, `create`, `update`, `deleteOne` | `GET`/`POST`/`PATCH`/`DELETE` `{api}/{resource}[/{id}]` (ids URL-encoded; empty, `.` and `..` segments are rejected as `invalid_request`). |
 | `deleteMany` | `POST {api}/{resource}/bulk/delete { ids }` (one request, all or nothing). Returns `{ data, count }` where `count` is the server's actual deleted count (may be less than `ids.length`). |
-| `custom` | Any method on a URL **relative to `apiUrl`** (or absolute inside it; anything else is refused, as the headers may carry credentials). `GET`/`HEAD` requests with a `payload` are rejected as `invalid_request` before `fetch`. `query` values are stringified, arrays joined with `,`; `sorters`/`filters` use the protocol format (with the same client bounds). |
+| `custom` | Any method on a URL **relative to `apiUrl`** (or absolute inside it; anything else is refused, as the headers may carry credentials). `GET`/`HEAD` requests with a `payload` are rejected as `invalid_request` before `fetch`. `query` accepts a plain object or `URLSearchParams`: values are stringified and arrays emit repeated parameters (`?ids=1&ids=2`, matching `serializeOptionsQuery`); `sorters`/`filters` use the protocol format (with the same client bounds). |
 
 Options: `apiUrl`, `resources` (recommended: lets the provider drop non-sortable sorters and
 unsupported `$search`, respect `splitSearchTerms: false` — without `resources`, `search` is split
@@ -130,15 +130,24 @@ another origin), and `validateQueries` (dev aid, defaults to `true` when `NODE_E
 `parseListQuery` would reject). React Query's abort signal is passed to `fetch`.
 
 Relation options (`GET {api}/{resource}/options/{relation}`, §10.4):
-- `relationOptionsParams({ resource, relation, search | ids })` returns `RelationOptionsParams | null`:
+- `relationOptionsParams({ resource, relation, search | ids, splitTerms? })` returns `RelationOptionsParams | null`:
+  - built from core's `serializeOptionsQuery`: one `ids` parameter per id (`?ids=1&ids=2`, so string
+    ids containing commas are never split), up to `MAX_IN_VALUES` ids per request;
   - returns `null` when `ids` is empty (`ids: []`), so callers never send `?ids=` (which the server
     would treat as absent and answer with the first `MAX_OPTIONS` records);
-  - strips NUL characters from `search` and bounds it to `MAX_STRING_LENGTH` Unicode code points;
-  - rejects `ids` + `search` together, `ids.length > MAX_OPTIONS`, and empty/`.`/`..` segments.
+  - strips NUL characters from `search`, bounds it to `MAX_STRING_LENGTH` Unicode code points, and
+    caps terms at `MAX_SEARCH_TERMS` when `splitTerms` is `true` (default; pass the **target**
+    resource's `table.splitSearchTerms`);
+  - rejects `ids` + `search` together, `ids.length > MAX_IN_VALUES`, empty string ids, and
+    empty/`.`/`..` segments.
 - Usage with Refine 5's `useCustom` (note that `useCustom` reads `config.query` and `queryOptions.enabled`):
 
 ```tsx
-const params = relationOptionsParams({ resource: 'orders', relation: 'customer', ids });
+const params = relationOptionsParams({
+  resource: 'orders',
+  relation: 'customer',
+  ids,
+});
 const { result, query } = useCustom<OptionsResponse, FilaHttpError>({
   url: params?.url ?? '',
   method: 'get',
@@ -148,7 +157,7 @@ const { result, query } = useCustom<OptionsResponse, FilaHttpError>({
 ```
 
 - `fetchRelationOptions(dataProvider, request)` fetches them directly, returning `[]` without
-  requesting when `ids: []`, chunking `ids` by `MAX_OPTIONS` and keeping their order.
+  requesting when `ids: []`, chunking `ids` by `MAX_IN_VALUES` and keeping their order.
 
 ### Errors
 
@@ -167,6 +176,38 @@ Every rejection is a `FilaHttpError` (`isFilaHttpError`): Refine's `HttpError` w
 `createFilaQueryClient(config?)` / `filaQueryClientConfig(config?)`: React Query defaults of the panel.
 Queries retry only network errors and 5xx, at most twice (`shouldRetryRequest`); **never a 4xx**.
 Mutations never retry. No refetch on window focus; previous data kept while a list changes page.
+
+## ResourceForm
+
+`ResourceCreateView` and `ResourceEditView` are registered in `defaultViews` for `create` and `edit`
+pages. Both wrap `<ResourceForm>`, which builds a `react-hook-form` + `@hookform/resolvers/zod` form
+directly from `resource.form.fields`, `resource.input` (`create`) and `resource.update` (`edit`).
+
+```tsx
+import { ResourceForm } from '@fila-ts/react';
+import { orders } from '@my-app/resources';
+
+<ResourceForm resource={orders} action="create" />
+<ResourceForm resource={orders} action="edit" id={42} redirect="show" />
+```
+
+- **Fields**: `text`, `email`, `textarea`, `number` (keeps `decimalString()` as a canonical string
+  with `inputMode="decimal"`; `int`/`float` as numbers), `select` (explicit `options` or enum values
+  from `resource.input`), `toggle` (`Switch`), `date` (`DatePicker` with `DateOnly` `YYYY-MM-DD`,
+  never `new Date()`), `datetime` (`datetime-local` ↔ ISO UTC), and `belongsTo`
+  (`BelongsToFieldControl`: searchable `Combobox` against `options/:relation` with `?ids=` initial
+  label resolution and target `splitSearchTerms` bounding).
+- **Partial `PATCH`**: on `edit`, only dirty fields present in `resource.update` are sent
+  (`pickDirtyPatch`). Non-updatable fields (e.g. a natural PK `id`) are automatically disabled.
+- **Server errors**: mapped via `getFormErrors(error, fieldNames)` — 422 validation/FK/unique errors
+  appear under each rendered field (`customerId`, `sku`, …), while `_form`, unrendered field errors,
+  and 403 `forbidden` / 409 / 5xx appear in a form-level `role="alert"` banner (F0 gate I7).
+- **Not found & header**: a 404 in `edit` renders a dedicated `"<Resource> not found"` state without
+  retrying (F0 gate N1). Edit publishes `recordTitle` via `useFilaPageHeader` and renders a top-bar
+  "View" link (or custom `headerActions`) through `<FilaPageHeaderActions>`.
+- **Unsaved changes & `<Activity>`**: `useUnsavedChangesGuard` prompts before closing the tab or
+  following an in-app link while dirty, stays active after failed submits, and resets discarded
+  edits when Next hides the page under React `<Activity>`.
 
 ## Panel layout
 
