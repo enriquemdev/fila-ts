@@ -110,6 +110,22 @@ describe.each(TIMEZONES)('date pickers in %s', (timeZone, offset) => {
       expect(screen.getByRole('button', { name: 'max' }).textContent).toBe('Dec 31, 9999');
     });
 
+    it('moves focus with the arrow keys and picks the focused day with Enter', async () => {
+      const user = userEvent.setup({ pointerEventsCheck: 0 });
+      const onValueChange = vi.fn();
+      render(
+        <DatePicker aria-label="Keys" defaultValue="2026-12-10" onValueChange={onValueChange} />,
+      );
+      await user.click(screen.getByRole('button', { name: 'Keys' }));
+      const start = await screen.findByRole('button', { name: /December 10th, 2026/ });
+      act(() => start.focus());
+      await user.keyboard('{ArrowRight}');
+      const next = screen.getByRole('button', { name: /December 11th, 2026/ });
+      await vi.waitFor(() => expect(document.activeElement).toBe(next));
+      await user.keyboard('{Enter}');
+      expect(onValueChange).toHaveBeenCalledExactlyOnceWith('2026-12-11');
+    });
+
     it('disables the days outside minDate/maxDate', async () => {
       const user = userEvent.setup({ pointerEventsCheck: 0 });
       const onValueChange = vi.fn();

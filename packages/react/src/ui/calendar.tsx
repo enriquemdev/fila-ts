@@ -189,6 +189,8 @@ function CalendarDayButton({
 
   return (
     <Button
+      // fila-ts: upstream omits ref={ref}, breaking arrow-key focus in react-day-picker.
+      ref={ref}
       variant="ghost"
       size="icon"
       data-day={day.date.toLocaleDateString(locale?.code)}
