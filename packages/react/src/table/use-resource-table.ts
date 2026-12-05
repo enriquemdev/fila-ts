@@ -1,0 +1,264 @@
+'use client';
+
+import {
+  type AnyResource,
+  deriveWhitelist,
+  type RecordId,
+  type ResourceWhitelist,
+  SEARCH_FILTER_FIELD,
+  type Sort,
+} from '@fila-ts/core';
+import { type BaseRecord, type CrudFilter, useParsed, useTable } from '@refinedev/core';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { FilaHttpError } from '../data/errors.ts';
+import { useFilaUrls } from '../panel/context.ts';
+import { type FilterCondition, fromFilterConditions } from './filters.ts';
+import {
+  readTableQuery,
+  TABLE_QUERY_PARAMS,
+  type TableQueryState,
+  tableQueryKey,
+  toCrudFilters,
+  toCrudSorters,
+  writeTableQuery,
+} from './table-query.ts';
+
+const whitelists = new WeakMap<AnyResource, ResourceWhitelist>();
+
+/** The resource's whitelist as the client can derive it (no Prisma metadata), cached per resource. */
+export function clientWhitelist(resource: AnyResource): ResourceWhitelist {
+  let whitelist = whitelists.get(resource);
+  if (!whitelist) {
+    whitelist = deriveWhitelist(resource);
+    whitelists.set(resource, whitelist);
+  }
+  return whitelist;
+}
+
+/**
+ * Refine merges every query parameter of the page into `meta` (`useMeta`), and `meta` is part of
+ * the list's React Query key: without this, the key would depend on the URL as well as on the
+ * table state. `undefined` values are left out of the key.
+ */
+const NEUTRAL_META = Object.fromEntries(TABLE_QUERY_PARAMS.map((param) => [param, undefined]));
+
+/** Row ids are keyed by their string form (TanStack's row ids); the values keep their type. */
+export type RowSelection = Readonly<Record<string, boolean>>;
+
+export function rowKey(id: RecordId): string {
+  return String(id);
+}
+
+function sameListPath(pathname: string, listPath: string): boolean {
+  const trim = (path: string) => (path.length > 1 ? path.replace(/\/+$/, '') : path);
+  return trim(pathname) === trim(listPath);
+}
+
+function currentState(
+  resource: AnyResource,
+  whitelist: ResourceWhitelist,
+  page: number,
+  perPage: number,
+  sorters: readonly { field: string; order: string }[],
+  filters: readonly CrudFilter[],
+): TableQueryState {
+  let search = '';
+  const conditions: FilterCondition[] = [];
+  for (const filter of filters) {
+    if (!('field' in filter)) continue;
+    if (filter.field === SEARCH_FILTER_FIELD) {
+      search = typeof filter.value === 'string' ? filter.value : '';
+    } else {
+      conditions.push(filter as FilterCondition);
+    }
+  }
+  const sort: Sort[] = sorters
+    .filter((s) => s.order === 'asc' || s.order === 'desc')
+    .map((s) => ({ field: s.field, order: s.order as Sort['order'] }));
+  return {
+    page,
+    perPage,
+    sort,
+    search,
+    filters: fromFilterConditions(resource, whitelist, conditions as never),
+  };
+}
+
+/**
+ * State and data of a resource table: Refine's `useTable` (with the resource named explicitly,
+ * never `useResourceParams()`), synced with the URL in the protocol's query format, and the row
+ * selection, which is reset whenever the query changes (docs/protocol.md §10.3, F0 gate I5).
+ */
+export function useResourceTable(resource: AnyResource) {
+  const whitelist = clientWhitelist(resource);
+  const urls = useFilaUrls();
+  const listPath = urls.list(resource);
+
+  // The URL's table state. In a page that Next keeps mounted but hidden, the router reports
+  // another page's URL: it is only used on mount and by effects, which do not run while hidden.
+  const { params } = useParsed();
+  const rawUrlKey = TABLE_QUERY_PARAMS.map((name) => {
+    const value = params?.[name];
+    return typeof value === 'string' ? value : '';
+  }).join('\u0000');
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `rawUrlKey` is the identity of `params`' table parameters.
+  const urlState = useMemo(
+    () => readTableQuery(params ?? {}, resource, whitelist),
+    [rawUrlKey, resource, whitelist],
+  );
+  const urlKey = tableQueryKey(urlState, resource);
+
+  const table = useTable<BaseRecord, FilaHttpError>({
+    resource: resource.name,
+    // The URL is synced below (protocol format, `history.replaceState`); Refine's own sync writes
+    // values unencoded (`&` in a search breaks the URL) and navigates on every change.
+    syncWithLocation: false,
+    pagination: { currentPage: urlState.page, pageSize: urlState.perPage, mode: 'server' },
+    sorters: { initial: toCrudSorters(urlState.sort), mode: 'server' },
+    filters: {
+      initial: toCrudFilters(urlState, resource),
+      defaultBehavior: 'replace',
+      mode: 'server',
+    },
+    meta: NEUTRAL_META,
+    errorNotification: false,
+  });
+  const {
+    currentPage,
+    pageSize,
+    sorters,
+    filters,
+    setCurrentPage,
+    setPageSize,
+    setSorters,
+    setFilters,
+  } = table;
+
+  const state = useMemo(
+    () => currentState(resource, whitelist, currentPage, pageSize, sorters, filters),
+    [resource, whitelist, currentPage, pageSize, sorters, filters],
+  );
+  const stateKey = tableQueryKey(state, resource);
+
+  const setState = useCallback(
+    (next: TableQueryState) => {
+      setCurrentPage(next.page);
+      setPageSize(next.perPage);
+      setSorters(toCrudSorters(next.sort));
+      setFilters(toCrudFilters(next, resource), 'replace');
+    },
+    [resource, setCurrentPage, setPageSize, setSorters, setFilters],
+  );
+
+  // State ↔ URL. `synced` is the key both last agreed on: a new state key is the user's change
+  // (written to the URL), a new URL key with the same state is navigation (applied to the table).
+  const synced = useRef<string | null>(null);
+  const writeUrl = useCallback(
+    (next: TableQueryState) => {
+      if (typeof window === 'undefined') return;
+      const { location, history } = window;
+      // Never rewrite another page's URL.
+      if (!sameListPath(location.pathname, listPath)) return;
+      const query = new URLSearchParams(location.search);
+      for (const name of TABLE_QUERY_PARAMS) query.delete(name);
+      for (const [name, value] of writeTableQuery(next, resource)) query.set(name, value);
+      const search = query.toString();
+      const target = `${location.pathname}${search ? `?${search}` : ''}${location.hash}`;
+      if (target !== `${location.pathname}${location.search}${location.hash}`) {
+        // Next's app router integrates `history.replaceState` (shallow: no server round trip, no
+        // remount, `useSearchParams` follows), so typing in the search box keeps its focus.
+        history.replaceState(history.state, '', target);
+      }
+    },
+    [listPath, resource],
+  );
+  useEffect(() => {
+    if (synced.current === null || stateKey !== synced.current) {
+      // Mount (canonicalizes a hand-edited URL: clamped page size, dropped filters) or a change
+      // made in the table.
+      synced.current = stateKey;
+      writeUrl(state);
+    } else if (urlKey !== synced.current) {
+      // The router may still report a URL written before the latest change (fast typing): only a
+      // URL that is the browser's current one is navigation.
+      if (typeof window !== 'undefined') {
+        // Another page's query parameters (a table reused outside its own route, or one that
+        // is not hidden) are not this table's state (review WP1.5 I6).
+        if (!sameListPath(window.location.pathname, listPath)) return;
+        const live = readTableQuery(
+          new URLSearchParams(window.location.search),
+          resource,
+          whitelist,
+        );
+        if (tableQueryKey(live, resource) !== urlKey) return;
+      }
+      synced.current = urlKey;
+      setState(urlState);
+      // A dirty link (page size past the maximum, unknown sort) shows the clamped state: rewrite it.
+      writeUrl(urlState);
+    }
+  }, [stateKey, urlKey, state, urlState, writeUrl, setState, resource, whitelist, listPath]);
+
+  // Selection: valid only for the query it was made in (page, size, sort, search, filters).
+  const [selection, setSelectionState] = useState<{ key: string; rows: RowSelection }>({
+    key: stateKey,
+    rows: {},
+  });
+  if (selection.key !== stateKey) {
+    // A new query discards the selection for good (going back to the previous page does not
+    // bring it back). Adjusting state while rendering, as React recommends for derived resets.
+    setSelectionState({ key: stateKey, rows: {} });
+  }
+  const rows = table.result.data;
+  const rowSelection = useMemo<RowSelection>(() => {
+    if (selection.key !== stateKey) return {};
+    const visible = new Set(rows.map((row) => rowKey(row.id as RecordId)));
+    const result: Record<string, boolean> = {};
+    for (const [id, selected] of Object.entries(selection.rows)) {
+      if (selected && visible.has(id)) result[id] = true;
+    }
+    return result;
+  }, [selection, stateKey, rows]);
+  const setRowSelection = useCallback(
+    (next: RowSelection | ((previous: RowSelection) => RowSelection)) => {
+      setSelectionState((previous) => {
+        const base = previous.key === stateKey ? previous.rows : {};
+        return { key: stateKey, rows: typeof next === 'function' ? next(base) : next };
+      });
+    },
+    [stateKey],
+  );
+  const selectedIds = useMemo(
+    () =>
+      rows
+        .map((row) => row.id as RecordId)
+        .filter((id) => id !== undefined && rowSelection[rowKey(id)]),
+    [rows, rowSelection],
+  );
+
+  // A page past the end (rows deleted, a stale link): go to the last page with rows.
+  const total = table.result.total;
+  useEffect(() => {
+    if (total === undefined || table.tableQuery.isFetching) return;
+    const last = Math.max(1, Math.ceil(total / pageSize));
+    if (currentPage > last) setCurrentPage(last);
+  }, [total, pageSize, currentPage, setCurrentPage, table.tableQuery.isFetching]);
+
+  return {
+    table,
+    whitelist,
+    state,
+    stateKey,
+    setState,
+    rowSelection,
+    setRowSelection,
+    selectedIds,
+    // Keeps the key: an empty selection of the current query, not a reset of the render.
+    clearSelection: useCallback(
+      () => setSelectionState((previous) => ({ key: previous.key, rows: {} })),
+      [],
+    ),
+  };
+}
+
+export type ResourceTableController = ReturnType<typeof useResourceTable>;

@@ -1,0 +1,428 @@
+'use client';
+
+import type { Column, RecordId } from '@fila-ts/core';
+import type { BaseRecord } from '@refinedev/core';
+import {
+  type ColumnDef,
+  flexRender,
+  getCoreRowModel,
+  type RowSelectionState,
+  type Updater,
+  useReactTable,
+} from '@tanstack/react-table';
+import { cn } from 'cn';
+import { ArrowDownIcon, ArrowUpDownIcon, ArrowUpIcon, PencilIcon, PlusIcon } from 'lucide-react';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { isFilaHttpError } from '../data/errors.ts';
+import { PageHeader } from '../layout/page-header.tsx';
+import { EmptyState, ErrorState } from '../layout/states.tsx';
+import { recordTitleOf } from '../panel/breadcrumbs.ts';
+import { useFilaUrls } from '../panel/context.ts';
+import { PanelLink } from '../panel/panel-link.tsx';
+import type { FilaResourceViewProps } from '../panel/views.ts';
+import { buttonVariants } from '../ui/button-variants.ts';
+import { Checkbox } from '../ui/checkbox.tsx';
+import { Skeleton } from '../ui/skeleton.tsx';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../ui/table.tsx';
+import { ColumnCell } from './column-cell.tsx';
+import {
+  BulkActionsBar,
+  DeleteRecordDialog,
+  DeleteRowButton,
+  type DeleteTarget,
+} from './delete-actions.tsx';
+import { isEmptyFilterUiValue, setFilterValue, type TableFilterValue } from './filters.ts';
+import { columnAlignment, columnLabel, DEFAULT_TABLE_LOCALE } from './format.ts';
+import { TablePagination } from './table-pagination.tsx';
+import { defaultTableQuery, nextSort } from './table-query.ts';
+import { TableToolbar } from './table-toolbar.tsx';
+import { rowKey, useResourceTable } from './use-resource-table.ts';
+
+export interface ResourceTableProps extends FilaResourceViewProps {
+  /**
+   * Locale of numbers, money and dates (`Intl`). Default `en-US`, fixed so every viewer of a panel
+   * sees the same format; dates and times are shown in the viewer's time zone.
+   */
+  locale?: string;
+  /** Rendered instead of the default page header (title + "New …" button); `null` for none. */
+  header?: ReactNode;
+}
+
+const ALIGN: Record<'start' | 'center' | 'end', string> = {
+  start: 'text-left',
+  center: 'text-center',
+  end: 'text-right',
+};
+
+function SortableHeader({
+  label,
+  order,
+  onSort,
+  align,
+}: {
+  label: string;
+  order: 'asc' | 'desc' | undefined;
+  onSort: () => void;
+  align: 'start' | 'center' | 'end';
+}) {
+  const Icon = order === 'asc' ? ArrowUpIcon : order === 'desc' ? ArrowDownIcon : ArrowUpDownIcon;
+  return (
+    <button
+      type="button"
+      onClick={onSort}
+      className={cn(
+        '-mx-2 inline-flex h-8 items-center gap-1.5 rounded-md px-2 font-medium outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50',
+        align === 'end' && 'flex-row-reverse',
+      )}
+    >
+      {label}
+      <Icon aria-hidden className={cn('size-3.5', !order && 'text-muted-foreground/70')} />
+    </button>
+  );
+}
+
+function errorDescription(error: unknown): string {
+  if (!isFilaHttpError(error)) return 'Unexpected error.';
+  if (error.statusCode === 0 && error.code === 'network') {
+    return 'The server could not be reached. Check your connection and try again.';
+  }
+  return error.message;
+}
+
+/**
+ * The list page of a resource, generated from `resource.table`: columns, search, sort, filters,
+ * pagination, row actions (edit, delete) and bulk delete, with the state in the URL. Registered as
+ * the default `list` view of `FilaPanel`.
+ */
+export function ResourceTable({
+  resource,
+  locale = DEFAULT_TABLE_LOCALE,
+  header,
+}: ResourceTableProps) {
+  const urls = useFilaUrls();
+  const controller = useResourceTable(resource);
+  const { table, whitelist, state, setState, rowSelection, setRowSelection, selectedIds } =
+    controller;
+  const query = table.tableQuery;
+  const rows = table.result.data;
+  const total = table.result.total ?? 0;
+
+  const numberFormat = useMemo(() => new Intl.NumberFormat(locale), [locale]);
+  const formatNumber = useCallback((value: number) => numberFormat.format(value), [numberFormat]);
+
+  const effectiveSortNow = state.sort.length ? state.sort : resource.table.defaultSort;
+  // A new array on every state change: keyed by its content so `columns` only follows real sorts.
+  const sortKey = effectiveSortNow.map((sort) => `${sort.field}:${sort.order}`).join(',');
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `sortKey` is the identity of `effectiveSortNow`.
+  const effectiveSort = useMemo(() => effectiveSortNow, [sortKey]);
+  const titleColumn =
+    resource.table.columns.find((column) => column.field === resource.recordTitle) ??
+    resource.table.columns[0];
+
+  // Callbacks read the latest state through a ref, so they (and `columns`) keep their identity
+  // while the state changes (review WP1.5 I7).
+  const stateRef = useRef(state);
+  useEffect(() => {
+    stateRef.current = state;
+  });
+  const update = useCallback(
+    (patch: Partial<typeof state>, resetPage = true) =>
+      setState({ ...stateRef.current, ...patch, ...(resetPage ? { page: 1 } : {}) }),
+    [setState],
+  );
+  const [deleting, setDeleting] = useState<DeleteTarget | null>(null);
+  const setFilter = useCallback(
+    (key: string, value: TableFilterValue | undefined) => {
+      const filters = { ...state.filters };
+      if (value === undefined || isEmptyFilterUiValue(value)) delete filters[key];
+      else setFilterValue(filters, key, value);
+      update({ filters });
+    },
+    [state.filters, update],
+  );
+  const filtering =
+    state.search.trim() !== '' ||
+    Object.values(state.filters).some((value) => !isEmptyFilterUiValue(value));
+  const reset = useCallback(
+    () => setState({ ...defaultTableQuery(resource), perPage: state.perPage, sort: state.sort }),
+    [resource, setState, state.perPage, state.sort],
+  );
+
+  const columns = useMemo<ColumnDef<BaseRecord>[]>(() => {
+    const titleOf = (record: BaseRecord) => recordTitleOf(resource, record) ?? String(record.id);
+    const dataColumns: ColumnDef<BaseRecord>[] = resource.table.columns.map((column: Column) => {
+      const align = columnAlignment(column);
+      const order = effectiveSort.find((sort) => sort.field === column.field)?.order;
+      return {
+        id: column.field,
+        header: () =>
+          column.sortable ? (
+            <SortableHeader
+              label={columnLabel(column)}
+              order={order}
+              align={align}
+              onSort={() =>
+                update({
+                  sort: nextSort(column.field, stateRef.current.sort, resource.table.defaultSort),
+                })
+              }
+            />
+          ) : (
+            columnLabel(column)
+          ),
+        cell: ({ row }) => {
+          const content = <ColumnCell column={column} record={row.original} locale={locale} />;
+          const id = row.original.id as RecordId | undefined;
+          return column === titleColumn && id !== undefined ? (
+            <PanelLink
+              href={urls.show(resource, id)}
+              className="font-medium text-foreground underline-offset-4 hover:underline"
+            >
+              {content}
+            </PanelLink>
+          ) : (
+            content
+          );
+        },
+        meta: { align, sortOrder: column.sortable ? (order ?? 'none') : undefined },
+      };
+    });
+    return [
+      {
+        id: '$select',
+        header: ({ table: t }) => (
+          <Checkbox
+            aria-label="Select all rows on this page"
+            checked={t.getIsAllPageRowsSelected()}
+            indeterminate={t.getIsSomePageRowsSelected()}
+            disabled={t.getRowModel().rows.length === 0}
+            onCheckedChange={(checked) => t.toggleAllPageRowsSelected(checked === true)}
+          />
+        ),
+        cell: ({ row }) => (
+          <Checkbox
+            aria-label={`Select ${titleOf(row.original)}`}
+            checked={row.getIsSelected()}
+            onCheckedChange={(checked) => row.toggleSelected(checked === true)}
+          />
+        ),
+        meta: { align: 'start' },
+      },
+      ...dataColumns,
+      {
+        id: '$actions',
+        header: () => <span className="sr-only">Actions</span>,
+        cell: ({ row }) => {
+          const id = row.original.id as RecordId | undefined;
+          if (id === undefined) return null;
+          const title = titleOf(row.original);
+          return (
+            <div className="flex justify-end gap-1">
+              <PanelLink
+                href={urls.edit(resource, id)}
+                aria-label={`Edit ${title}`}
+                className={buttonVariants({ variant: 'ghost', size: 'sm' })}
+              >
+                <PencilIcon data-icon="inline-start" aria-hidden />
+                Edit
+              </PanelLink>
+              <DeleteRowButton title={title} onRequest={() => setDeleting({ id, title })} />
+            </div>
+          );
+        },
+        meta: { align: 'end' },
+      },
+    ];
+  }, [resource, effectiveSort, update, locale, titleColumn, urls]);
+
+  const onRowSelectionChange = useCallback(
+    (updater: Updater<RowSelectionState>) =>
+      setRowSelection((previous) =>
+        typeof updater === 'function' ? updater({ ...previous }) : updater,
+      ),
+    [setRowSelection],
+  );
+  const reactTable = useReactTable({
+    data: rows,
+    columns,
+    getCoreRowModel: getCoreRowModel(),
+    getRowId: (row) => rowKey(row.id as RecordId),
+    manualPagination: true,
+    manualSorting: true,
+    manualFiltering: true,
+    enableRowSelection: true,
+    rowCount: total,
+    state: { rowSelection: rowSelection as RowSelectionState },
+    onRowSelectionChange,
+  });
+
+  const createButton = (
+    <PanelLink href={urls.create(resource)} className={buttonVariants()}>
+      <PlusIcon data-icon="inline-start" aria-hidden />
+      New {resource.label.toLowerCase()}
+    </PanelLink>
+  );
+
+  const columnCount = columns.length;
+  const initialLoading = query.isLoading && rows.length === 0;
+  let body: ReactNode;
+  if (initialLoading) {
+    body = Array.from({ length: Math.min(state.perPage, 5) }, (_, index) => (
+      // biome-ignore lint/suspicious/noArrayIndexKey: static placeholder rows.
+      <TableRow key={index} aria-hidden>
+        {Array.from({ length: columnCount }, (_, cell) => (
+          // biome-ignore lint/suspicious/noArrayIndexKey: static placeholder cells.
+          <TableCell key={cell}>
+            <Skeleton className="h-5 w-full min-w-6" />
+          </TableCell>
+        ))}
+      </TableRow>
+    ));
+  } else {
+    body = reactTable.getRowModel().rows.map((row) => (
+      <TableRow key={row.id} data-state={row.getIsSelected() ? 'selected' : undefined}>
+        {row.getVisibleCells().map((cell) => {
+          const meta = cell.column.columnDef.meta as
+            | { align?: 'start' | 'center' | 'end' }
+            | undefined;
+          return (
+            <TableCell
+              key={cell.id}
+              className={cn(ALIGN[meta?.align ?? 'start'], cell.column.id === '$select' && 'w-8')}
+            >
+              {flexRender(cell.column.columnDef.cell, cell.getContext())}
+            </TableCell>
+          );
+        })}
+      </TableRow>
+    ));
+  }
+
+  const empty = !initialLoading && !query.isError && rows.length === 0 && total === 0;
+
+  return (
+    <div className="flex flex-col gap-4">
+      {header === undefined ? (
+        <PageHeader title={resource.pluralLabel} actions={createButton} />
+      ) : (
+        header
+      )}
+      <TableToolbar
+        resource={resource}
+        whitelist={whitelist}
+        search={state.search}
+        onSearchChange={(search) => update({ search })}
+        filters={state.filters}
+        onFilterChange={setFilter}
+        onReset={reset}
+        locale={locale}
+      />
+      {selectedIds.length > 0 && (
+        <BulkActionsBar
+          resource={resource}
+          ids={selectedIds}
+          onClear={controller.clearSelection}
+          onDeleted={controller.clearSelection}
+        />
+      )}
+      <DeleteRecordDialog
+        resource={resource}
+        target={deleting}
+        onClose={() => setDeleting(null)}
+        onDeleted={controller.clearSelection}
+      />
+      {initialLoading && (
+        <span role="status" className="sr-only">
+          Loading {resource.pluralLabel.toLowerCase()}…
+        </span>
+      )}
+      {query.isError ? (
+        <ErrorState
+          title={`Could not load ${resource.pluralLabel.toLowerCase()}`}
+          description={errorDescription(query.error)}
+          onRetry={() => void query.refetch()}
+        />
+      ) : empty ? (
+        filtering ? (
+          <EmptyState
+            title={`No ${resource.pluralLabel.toLowerCase()} found`}
+            description="Nothing matches the search and filters."
+            action={
+              <button
+                type="button"
+                className={buttonVariants({ variant: 'outline' })}
+                onClick={reset}
+              >
+                Reset filters
+              </button>
+            }
+          />
+        ) : (
+          <EmptyState
+            title={`No ${resource.pluralLabel.toLowerCase()} yet`}
+            description={`Create the first ${resource.label.toLowerCase()} to see it here.`}
+            action={createButton}
+          />
+        )
+      ) : (
+        <>
+          <div
+            className={cn(
+              'rounded-lg border border-border transition-opacity',
+              query.isFetching && !initialLoading && 'opacity-60',
+            )}
+          >
+            <Table aria-label={resource.pluralLabel} aria-busy={query.isFetching || undefined}>
+              <TableHeader>
+                {reactTable.getHeaderGroups().map((group) => (
+                  <TableRow key={group.id} className="hover:bg-transparent">
+                    {group.headers.map((headerCell) => {
+                      const meta = headerCell.column.columnDef.meta as
+                        | {
+                            align?: 'start' | 'center' | 'end';
+                            sortOrder?: 'asc' | 'desc' | 'none';
+                          }
+                        | undefined;
+                      const sortOrder = meta?.sortOrder;
+                      return (
+                        <TableHead
+                          key={headerCell.id}
+                          scope="col"
+                          aria-sort={
+                            sortOrder === 'asc'
+                              ? 'ascending'
+                              : sortOrder === 'desc'
+                                ? 'descending'
+                                : sortOrder === 'none'
+                                  ? 'none'
+                                  : undefined
+                          }
+                          className={cn(
+                            ALIGN[meta?.align ?? 'start'],
+                            headerCell.column.id === '$select' && 'w-8',
+                          )}
+                        >
+                          {flexRender(headerCell.column.columnDef.header, headerCell.getContext())}
+                        </TableHead>
+                      );
+                    })}
+                  </TableRow>
+                ))}
+              </TableHeader>
+              <TableBody>{body}</TableBody>
+            </Table>
+          </div>
+          <TablePagination
+            page={state.page}
+            perPage={state.perPage}
+            total={total}
+            perPageOptions={whitelist.perPage.options}
+            formatNumber={formatNumber}
+            onPageChange={(page) => update({ page }, false)}
+            onPerPageChange={(perPage) => update({ perPage })}
+          />
+        </>
+      )}
+    </div>
+  );
+}
