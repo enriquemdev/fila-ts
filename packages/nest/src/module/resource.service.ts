@@ -203,30 +203,47 @@ export class FilaResourceService implements OnModuleInit {
     const runtime = this.runtime(name);
     const scope = await this.scope(runtime, call, 'bulkDelete');
     const hooks = runtime.server.hooks;
-    return this.transaction(async (tx) => {
-      const delegate = delegateOf(tx, runtime);
-      let ids: readonly unknown[] = body.ids;
-      let records: JsonRecord[] = [];
-      const context = this.hookContext(runtime, call, 'bulkDelete', tx);
-      if (hooks?.beforeDelete || hooks?.afterDelete) {
-        const rows = (await delegate.findMany({
-          where: andWhere(scope, { id: { in: [...body.ids] } }),
-          orderBy: [{ id: 'asc' }],
-          select: runtime.compiler.select,
-        })) as Row[];
-        ids = rows.map(idOf);
-        records = rows.map((row) => runtime.serialize(row));
-        for (const record of records) {
-          await this.after(runtime, 'beforeDelete', record, context);
+    const withHooks = Boolean(hooks?.beforeDelete || hooks?.afterDelete);
+    // With hooks the records are read, shown to the hooks and then deleted: one snapshot for all of
+    // it, so a concurrent change to a record the hooks saw is P2034 → 409, not a silent mismatch
+    // between what the hooks were told and what was deleted (WP1.2 review I6).
+    return this.transaction(
+      async (tx) => {
+        const delegate = delegateOf(tx, runtime);
+        let ids: readonly unknown[] = body.ids;
+        let records: JsonRecord[] = [];
+        const context = this.hookContext(runtime, call, 'bulkDelete', tx);
+        if (withHooks) {
+          const rows = (await delegate.findMany({
+            where: andWhere(scope, { id: { in: [...body.ids] } }),
+            orderBy: [{ id: 'asc' }],
+            select: runtime.compiler.select,
+          })) as Row[];
+          ids = rows.map(idOf);
+          records = rows.map((row) => runtime.serialize(row));
+          for (const record of records) {
+            await this.after(runtime, 'beforeDelete', record, context);
+          }
+          if (ids.length === 0) return { count: 0 };
         }
-        if (ids.length === 0) return { count: 0 };
-      }
-      const { count } = await delegate.deleteMany({
-        where: andWhere(scope, { id: { in: [...ids] } }),
-      });
-      for (const record of records) await this.after(runtime, 'afterDelete', record, context);
-      return { count };
-    });
+        const { count } = await delegate.deleteMany({
+          where: andWhere(scope, { id: { in: [...ids] } }),
+        });
+        if (records.length > 0 && count < records.length) {
+          // A `beforeDelete` moved a record out of the scope (or removed it): `afterDelete` only
+          // hears about what was really deleted.
+          const left = (await delegate.findMany({
+            where: { id: { in: [...ids] } },
+            select: ID_SELECT,
+          })) as Row[];
+          const alive = new Set(left.map(idOf));
+          records = records.filter((record) => !alive.has(record.id));
+        }
+        for (const record of records) await this.after(runtime, 'afterDelete', record, context);
+        return { count };
+      },
+      withHooks ? 'RepeatableRead' : undefined,
+    );
   }
 
   // ── helpers ──
@@ -276,9 +293,15 @@ export class FilaResourceService implements OnModuleInit {
     return where;
   }
 
-  private transaction<T>(run: (tx: unknown) => Promise<T>): Promise<T> {
+  private transaction<T>(
+    run: (tx: unknown) => Promise<T>,
+    isolationLevel?: 'RepeatableRead',
+  ): Promise<T> {
     return Promise.resolve(
-      this.moduleOptions.prisma.$transaction(run, this.moduleOptions.transaction),
+      this.moduleOptions.prisma.$transaction(run, {
+        ...this.moduleOptions.transaction,
+        ...(isolationLevel ? { isolationLevel } : {}),
+      }),
     );
   }
 

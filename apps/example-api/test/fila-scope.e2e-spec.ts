@@ -28,6 +28,7 @@ import { filtersParam, seedFila } from './fila-fixtures.js';
 
 const ORDERS = '/api/admin/orders';
 const CUSTOMERS = '/api/admin/customers';
+const PRODUCTS = '/api/admin/products';
 
 // `alice` sees a slice; `root` and `reader` see everything. `reader` may pick customers (options)
 // but not write them: its customers scope blocks every operation but `options`.
@@ -39,6 +40,29 @@ const customerServer = defineResourceServer<typeof customers, DemoUser, Prisma.C
     scope: ({ user, operation }) => {
       if (user.id === 'reader') return operation === 'options' ? undefined : { id: -1 };
       return restricted(user) ? { email: { endsWith: '@example.com' } } : undefined;
+    },
+  },
+);
+
+// Products: `activeOnly` sees active products; the delete hooks log what they are told, and
+// deleting SKU-005 also deactivates product 3 / touches product 7 through `tx` or another client.
+const afterDeleted: unknown[] = [];
+let concurrentTouch: (() => Promise<unknown>) | undefined;
+const productServer = defineResourceServer<typeof products, DemoUser, Prisma.ProductWhereInput>(
+  products,
+  {
+    scope: ({ user }) => (user.id === 'activeOnly' ? { active: true } : undefined),
+    hooks: {
+      async beforeDelete(record, { tx }) {
+        if (record.sku === 'SKU-005') {
+          // Takes product 3 out of the activeOnly scope while the batch is being deleted.
+          await tx.product.update({ where: { id: 3 }, data: { active: false } });
+          await concurrentTouch?.();
+        }
+      },
+      afterDelete: (record) => {
+        afterDeleted.push(record.id);
+      },
     },
   },
 );
@@ -99,7 +123,7 @@ describe('FilaModule scope, hooks and getUser (fila_test)', () => {
       imports: [
         PrismaModule,
         FilaModule.forRootAsync({
-          resources: [customerServer, products, orderServer],
+          resources: [customerServer, productServer, orderServer],
           metadata: filaMetadata,
           inject: [PrismaService],
           useFactory: (prisma: PrismaService) => ({
@@ -304,6 +328,38 @@ describe('FilaModule scope, hooks and getUser (fila_test)', () => {
       expect((await prisma.order.findUniqueOrThrow({ where: { id: 1 } })).reference).toBe(
         'ORD-001',
       );
+    });
+
+    it('afterDelete of a bulk delete only hears about what was really deleted (WP1.2 review I6)', async () => {
+      afterDeleted.length = 0;
+      // Products 3 and 5 are active, in scope and have no order items. Deleting 5 deactivates 3.
+      const res = await as('activeOnly')
+        .post(`${PRODUCTS}/bulk/delete`)
+        .send({ ids: [3, 5] })
+        .expect(200);
+      expect(res.body).toEqual({ count: 1 });
+      expect(afterDeleted).toEqual([5]);
+      expect(await prisma.product.findUnique({ where: { id: 3 } })).toMatchObject({
+        active: false,
+      });
+      expect(await prisma.product.findUnique({ where: { id: 5 } })).toBeNull();
+    });
+
+    it('a bulk delete with hooks runs in one snapshot: a concurrent change is a 409', async () => {
+      afterDeleted.length = 0;
+      // While the batch runs, another connection changes product 7, which the batch read already.
+      concurrentTouch = () => prisma.product.update({ where: { id: 7 }, data: { stock: 999 } });
+      try {
+        const res = await as('root')
+          .post(`${PRODUCTS}/bulk/delete`)
+          .send({ ids: [5, 7] })
+          .expect(409);
+        expect(res.body).toMatchObject({ statusCode: 409, code: 'conflict' });
+      } finally {
+        concurrentTouch = undefined;
+      }
+      expect(afterDeleted).toEqual([]);
+      expect(await prisma.product.count({ where: { id: { in: [5, 7] } } })).toBe(2);
     });
 
     it('beforeDelete vetoes, also per record in a bulk delete (all or nothing)', async () => {

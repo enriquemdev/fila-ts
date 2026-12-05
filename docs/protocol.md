@@ -428,7 +428,10 @@ excepciones:
 `beforeDelete(record, ctx)`, `afterDelete(record, ctx)` (los `mutateFormDataBefore*` y `after*` de las
 páginas de Filament). Se ejecutan dentro de la transacción de la escritura, después de validar. Los
 `before*` de escritura devuelven los datos a escribir y PUEDEN añadir columnas (`createdById`). Lanzar una
-`HttpException` aborta la escritura con ese status. El bulk delete ejecuta los hooks de delete por registro.
+`HttpException` aborta la escritura con ese status. El bulk delete ejecuta los hooks de delete por registro, en una sola transacción `RepeatableRead` (un
+cambio concurrente en un registro que los hooks ya vieron → 409 `conflict`, P2034); `afterDelete` solo se
+ejecuta para los registros que de verdad se borraron (si un `beforeDelete` saca uno del scope, no se borra
+ni se notifica) (WP1.2 I6).
 
 ### 11.4 Opciones del módulo
 
