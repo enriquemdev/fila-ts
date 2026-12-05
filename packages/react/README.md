@@ -83,10 +83,10 @@ mounted (`cacheComponents`/Activity; docs/WORKPLAN.md §5, "Desviación WP0.2").
 is `notFound` with reason `invalid-id`, without calling the API, as the server would answer 404.
 `create` wins over an id. The not-found view renders inside the panel (HTTP 200).
 
-A view is chosen as `resourceViews[name][page] ?? views[page] ?? defaultViews[page]`. The defaults
-are placeholders that read real data (list with pagination, show, edit as JSON) with loading, error
-and not-found states; WP1.5 registers `ResourceTable` as `list` and WP1.6 `ResourceForm` as
-`create`/`edit` in `panel/default-views.ts`.
+A view is chosen as `resourceViews[name][page] ?? views[page] ?? defaultViews[page]`. The default
+`list` is [`ResourceTable`](#resourcetable); the other defaults are placeholders that read real
+data (show, edit as JSON) with loading, error and not-found states until WP1.6 registers
+`ResourceForm` as `create`/`edit` in `panel/default-views.ts`.
 
 ```tsx
 <FilaPanel
@@ -362,6 +362,74 @@ function OrderEdit({ resource, id }: FilaRecordViewProps) {
 options), `useFilaPageHeaderState()`, `<FilaPageHeaderActionsSlot />` (portal target for
 `<FilaPageHeaderActions>`), and the pure helpers `navigationFromResources` and `defaultBreadcrumbs`.
 `PanelLayout` itself is ~100 lines over `AdminShell`.
+
+## ResourceTable
+
+`ResourceTable` is the default `list` view of `FilaPanel` (`defaultViews.list`): the list page of a
+resource, generated from `resource.table` (`@fila-ts/core`). Use it elsewhere through the view
+registry (`views={{ list: ResourceTable }}`) or wrap it to change its props:
+
+```tsx
+const OrdersList = (props: FilaResourceViewProps) => <ResourceTable {...props} locale="es-ES" />;
+<FilaPanel resourceViews={{ orders: { list: OrdersList } }} … />
+```
+
+| Prop | Default | |
+|---|---|---|
+| `resource` | — | Given by the panel. |
+| `locale` | `'en-US'` | `Intl` locale of numbers, money and dates. Fixed (not the runtime's) so every viewer sees the same format; dates and times are shown in the viewer's time zone. |
+| `header` | title + "New …" | Replaces the page header (`null` for none). |
+
+**What it renders**
+
+- Columns by type: `text` (`limit` truncates by code points, full text in `title`), `badge`
+  (`colors`/`labels`; gray/primary/danger use the host's tokens, info/success/warning use Tailwind
+  tints because shadcn has no such tokens), `boolean` (icon + "Yes"/"No" for screen readers),
+  `date` (a `YYYY-MM-DD` value is that day, never shifted), `datetime`, `number` (`decimals`) and
+  `money` (`currency`; decimal strings are formatted exactly). `alignment` defaults to the end for
+  numbers and money. `relation.field` paths read the embedded relation. `placeholder` for empty
+  values. The `recordTitle` column (else the first) links to the show page.
+- Search box (debounced 300 ms, Enter applies at once) when `table.search` is set.
+- Sort: sortable column headers cycle asc → desc → the resource's `defaultSort` (shown on its
+  column, with `aria-sort`). One column at a time.
+- Filters: `select` (single → `eq`, `multiple` → `in`; options from `options`, the field's enum
+  values, or `relation` → searched through `options/:relation`, labels of ids from the URL with
+  `?ids=`), `ternary` (`eq true/false`, or `nnull`/`null` with `nullable`), `dateRange`
+  (`DateRangePicker` → `between [from, to]` of whole UTC days; `{ from }` alone is an open end) and
+  `text` (debounced, `operator`, default `contains`). "Reset" clears search and filters.
+- Pagination: "Showing 11–20 of 200", rows per page (`table.perPageOptions`), first/previous/next/last.
+  Changing the search, a filter, the sort or the page size goes back to page 1; a page past the end
+  (rows deleted) goes to the last one.
+- Row actions: Edit (link) and Delete (confirmation dialog, `DELETE /:id`; a 409 says the record is
+  in use). Selection checkboxes (page-wide "select all") and a bulk bar with "Delete selected"
+  (`POST /bulk/delete`): the toast reports the server's `count`, which may be lower than the
+  selection (records already gone or out of scope); a 409 means one is in use and **none** was
+  deleted. The selection belongs to one query: any change of page, size, sort, search or filters
+  discards it (docs/protocol.md §10.3).
+- States: loading (skeleton rows, `role="status"`), error (`ErrorState` with the API's message and
+  "Try again"; never shown as "no results", docs/protocol.md §9.2), empty ("No orders yet" + create)
+  and no matches ("No orders found" + "Reset filters"). While a new page loads, the previous rows
+  stay, dimmed, with `aria-busy`.
+
+**State in the URL**
+
+The table keeps its state in the URL in the protocol's own list query format
+(docs/protocol.md §4), without defaults: `/admin/orders?page=2&perPage=25&sort=-total&search=ada&filters=[…]`.
+
+- Read on mount and on navigation (e.g. the sidebar link resets the table), validated part by part
+  with core's `parseListQuery` against the client whitelist: an invalid part falls back to its
+  default instead of a 400, `perPage` is clamped to `MAX_PER_PAGE`, and filters that no declared
+  table filter produces are dropped. The URL is then rewritten to the canonical form.
+- Written with `history.replaceState` (Next integrates it with its router: no server round trip,
+  no remount, no history entry per keystroke), only while the list is the current page. Other
+  query parameters are kept.
+- Refine's `syncWithLocation` is not used for tables: its format writes values unencoded (a search
+  with `&` or `#` breaks the URL) and it navigates on every change. The table's parameters are also
+  kept out of Refine's `meta` (React Query key).
+
+**Building blocks** (for custom list pages): `useResourceTable(resource)` (Refine `useTable` with
+`resource.name`, the URL sync and the selection), `ColumnCell`, `readTableQuery`/`writeTableQuery`
+(`TableQueryState` ↔ `URLSearchParams`), `TABLE_QUERY_PARAMS`, `filterKey`, `toFilterCondition`.
 
 ## UI / Layout / Theme
 
