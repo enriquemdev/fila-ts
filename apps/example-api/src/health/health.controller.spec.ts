@@ -1,7 +1,8 @@
+import { exampleResources } from '@fila-ts/example-resources';
 import { FilaModule, type PrismaClientLike } from '@fila-ts/nest';
 import { Test } from '@nestjs/testing';
 import { describe, expect, it, vi } from 'vitest';
-import { DEMO_USER, filaResources } from '../fila/fila.config.js';
+import { DEMO_USER } from '../fila/fila.config.js';
 import { filaMetadata } from '../generated/fila/metadata.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { HealthController } from './health.controller.js';
@@ -23,7 +24,7 @@ describe('HealthController', () => {
           // The health check only uses the provider below; fila is never called here.
           prisma: prisma as unknown as PrismaClientLike,
           getUser: () => DEMO_USER,
-          resources: filaResources,
+          resources: exampleResources,
           metadata: filaMetadata,
           path: 'admin',
         }),

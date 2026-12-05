@@ -1,5 +1,5 @@
 /**
- * FilaModule as wired in AppModule (WP1.2): the generated products and orders endpoints against the
+ * FilaModule as wired in AppModule: the generated products and orders endpoints against the
  * lane's test database. Scope, hooks and getUser → 401 are in fila-scope.e2e-spec.ts.
  */
 import type { INestApplication } from '@nestjs/common';
@@ -441,9 +441,10 @@ describe('FilaModule: products and orders (fila_test)', () => {
       });
     });
 
-    it('customers stays on its hand-made WP0.2 controller', async () => {
+    it('customers is served by its generated controller', async () => {
       const res = await http().get('/api/admin/customers/999').expect(404);
-      expect(res.body).toEqual({ statusCode: 404, message: 'Customer 999 not found' });
+      expect(res.body).toMatchObject({ statusCode: 404, code: 'not_found' });
+      // customers declares no relations: options/:relation is an unknown relation → 404.
       await http().get('/api/admin/customers/options/customer').expect(404);
     });
 
