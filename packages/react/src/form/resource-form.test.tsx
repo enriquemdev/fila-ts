@@ -669,4 +669,107 @@ describe('ResourceForm (mounted in <FilaPanel> / <Refine>)', () => {
     await waitFor(() => expect(notes.value).toBe('Server v3'));
     expect(screen.queryByRole('status')).toBeNull();
   });
+
+  it('focuses belongsTo and toggle on client errors, focuses first field/banner on server 422, and accumulates nested field errors (I3, N3)', async () => {
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+
+    // 1. Client error only on belongsTo → focuses Customer combobox input.
+    const { unmount } = renderRoute(['orders', 'create']);
+    await user.type(screen.getByLabelText('Reference'), 'ORD-FOCUS');
+    await user.type(screen.getByLabelText('Total'), '25.00');
+    await user.click(screen.getByRole('button', { name: 'Create' }));
+    const customerInput = screen.getByRole('combobox', { name: 'Customer' });
+    await waitFor(() => expect(customerInput.getAttribute('aria-invalid')).toBe('true'));
+    expect(document.activeElement).toBe(customerInput);
+    unmount();
+
+    // 2. Client error on toggle → focuses the Switch element.
+    const consents = defineResource('consents', {
+      model: 'Consent',
+      recordTitle: 'email',
+      schema: z.object({ id: z.number().int(), email: z.string(), accepted: z.boolean() }),
+      input: z.object({
+        email: z.email(),
+        accepted: z.literal(true, { error: 'You must accept the terms' }),
+      }),
+      table: { columns: [{ type: 'text', field: 'email' }] },
+      form: {
+        fields: [
+          { type: 'email', name: 'email' },
+          { type: 'toggle', name: 'accepted', label: 'Accept terms' },
+        ],
+      },
+    });
+    router.pathname = '/admin/consents/create';
+    const { unmount: unmountConsent } = render(
+      <ThemeProvider attribute="class">
+        <FilaPanel apiUrl={API} resources={[consents]} queryClient={createFilaQueryClient()}>
+          <FilaView slug={['consents', 'create']} />
+        </FilaPanel>
+      </ThemeProvider>,
+    );
+    await user.type(screen.getByLabelText('Email'), 'ada@example.org');
+    await user.click(screen.getByRole('button', { name: 'Create' }));
+    expect(await screen.findByText('You must accept the terms')).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByRole('switch', { name: 'Accept terms' }));
+    unmountConsent();
+
+    // 3. Server 422: focuses first field in form order (`customerId` before `notes`), accumulates
+    //    nested errors under the same root field (N3), and focuses the alert banner when only
+    //    form-level errors exist.
+    let attempt = 0;
+    server.use(
+      http.get(`${API}/orders/options/customer`, () =>
+        HttpResponse.json({ data: [{ value: 26, label: 'Ada Lovelace' }] }),
+      ),
+      http.post(`${API}/orders`, () => {
+        attempt++;
+        if (attempt === 1) {
+          return HttpResponse.json(
+            {
+              statusCode: 422,
+              code: 'validation',
+              message: 'Validation failed',
+              // Deliberately reverse field order: `notes` before `customerId`.
+              errors: {
+                'notes.0': ['First note error'],
+                'notes.1': ['Second note error'],
+                customerId: ['Customer is inactive'],
+              },
+            },
+            { status: 422 },
+          );
+        }
+        return HttpResponse.json(
+          {
+            statusCode: 422,
+            code: 'validation',
+            message: 'Validation failed',
+            errors: { _form: ['Quota reached', 'Quota reached'] },
+          },
+          { status: 422 },
+        );
+      }),
+    );
+
+    renderRoute(['orders', 'create']);
+    await user.type(screen.getByLabelText('Reference'), 'ORD-422');
+    const orderCustomer = screen.getByRole('combobox', { name: 'Customer' });
+    await user.click(orderCustomer);
+    await user.click(await screen.findByRole('option', { name: 'Ada Lovelace' }));
+    await user.type(screen.getByLabelText('Total'), '50.00');
+    await user.click(screen.getByRole('button', { name: 'Create' }));
+
+    await waitFor(() => expect(screen.getByText('Customer is inactive')).toBeTruthy());
+    expect(screen.getByText(/First note error.*Second note error/)).toBeTruthy();
+    await waitFor(() => expect(document.activeElement).toBe(orderCustomer));
+
+    // Attempt 2: only `_form` errors → focuses the alert banner.
+    await user.click(screen.getByRole('button', { name: 'Create' }));
+    await waitFor(() => {
+      const banner = document.querySelector('[data-slot="form-errors"]');
+      expect(banner?.textContent).toContain('Quota reached');
+      expect(document.activeElement).toBe(banner);
+    });
+  });
 });

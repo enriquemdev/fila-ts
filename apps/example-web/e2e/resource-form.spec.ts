@@ -63,7 +63,7 @@ test('products: create, server 422 unique SKU under field, and partial PATCH edi
   await expect(toast(page, 'Product created')).toBeVisible();
   await expect(page).toHaveURL(/\/panel\/products(\?|$)/);
 
-  // Server-side 422 unique error mapped under SKU
+  // Server-side 422 unique error mapped under SKU and focused (I3)
   await page.goto('/panel/products/create');
   await page.getByLabel('Name').fill('Duplicate SKU Product');
   await page.getByLabel('SKU').fill(productSku);
@@ -72,6 +72,7 @@ test('products: create, server 422 unique SKU under field, and partial PATCH edi
   await page.getByRole('button', { name: 'Create' }).click();
   await expect(page.getByText('Has already been taken')).toBeVisible();
   await expect(page.getByLabel('SKU')).toHaveAttribute('aria-invalid', 'true');
+  await expect(page.getByLabel('SKU')).toBeFocused();
   await expect(page).toHaveURL(/\/panel\/products\/create$/);
 
   // Edit product: partial PATCH sends only the modified field (`price`)
@@ -106,9 +107,15 @@ test('orders: create with searchable belongsTo customer, server 422 under field,
   await expect(heading(page)).toHaveText('Create order');
 
   await page.getByLabel('Reference').fill('ORD-E2E-001');
+  await page.getByLabel('Total').fill('240.50');
+
+  // Client validation error only on belongsTo focuses the Customer combobox (I3)
+  await page.getByRole('button', { name: 'Create' }).click();
+  const customerBox = page.getByRole('combobox', { name: 'Customer' });
+  await expect(customerBox).toHaveAttribute('aria-invalid', 'true');
+  await expect(customerBox).toBeFocused();
 
   // Search belongsTo customer combobox by email (server-side search, not client label filter)
-  const customerBox = page.getByRole('combobox', { name: 'Customer' });
   await customerBox.click();
   const searchPromise = page.waitForResponse(
     (res) =>
@@ -124,7 +131,6 @@ test('orders: create with searchable belongsTo customer, server 422 under field,
   await page.getByRole('combobox', { name: 'Status' }).click();
   await page.getByRole('option', { name: 'Processing' }).click();
 
-  await page.getByLabel('Total').fill('240.50');
   await page.getByLabel('Notes').fill('Express shipment');
 
   const createResPromise = page.waitForResponse(
@@ -153,6 +159,7 @@ test('orders: create with searchable belongsTo customer, server 422 under field,
   await page.getByRole('button', { name: 'Create' }).click();
   await expect(page.getByText('Has already been taken')).toBeVisible();
   await expect(page.getByLabel('Reference')).toHaveAttribute('aria-invalid', 'true');
+  await expect(page.getByLabel('Reference')).toBeFocused();
 
   // Edit order: initial label resolved via ?ids= and header/breadcrumbs updated
   const idsPromise = page.waitForResponse(

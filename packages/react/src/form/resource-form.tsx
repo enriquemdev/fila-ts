@@ -177,6 +177,7 @@ export function ResourceForm({
     handleSubmit,
     reset,
     setError,
+    setFocus,
     formState: { isDirty, isSubmitting, dirtyFields },
   } = form;
 
@@ -186,6 +187,10 @@ export function ResourceForm({
   latestServerValuesRef.current = serverValues;
   const lastRecordIdRef = useRef<RecordId | undefined>(id);
   const lastServerSnapshotRef = useRef<string | null>(null);
+  const formErrorsBannerRef = useRef<HTMLDivElement>(null);
+  const [pendingFocus, setPendingFocus] = useState<
+    { kind: 'field'; name: string } | { kind: 'banner' } | null
+  >(null);
 
   onMutationSuccessRef.current = (data) => {
     setServerUpdated(false);
@@ -201,14 +206,45 @@ export function ResourceForm({
 
   onMutationErrorRef.current = (error) => {
     const { fieldErrors, formErrors } = getFormErrors(error, fieldNames);
+    // Group nested paths (e.g. `items.0.quantity`, `items.1.price`) under their root field so
+    // multiple messages are concatenated rather than overwriting each other (N3).
+    const grouped = new Map<string, string[]>();
     for (const [key, messages] of Object.entries(fieldErrors)) {
       const target = fieldNameSet.has(key) ? key : (key.split('.')[0] ?? key);
-      if (fieldNameSet.has(target)) {
-        setError(target, { type: 'server', message: messages.join(' ') });
-      }
+      if (!fieldNameSet.has(target)) continue;
+      const bucket = grouped.get(target);
+      if (bucket) bucket.push(...messages);
+      else grouped.set(target, [...messages]);
+    }
+
+    // Apply in `resource.form.fields` order and focus the first errored field (I3). Because
+    // controls stay `disabled={isSubmitting}` until `handleSubmit` unwinds, also defer a
+    // `setFocus()` / banner focus until `!isSubmitting`.
+    let firstErrorField: string | null = null;
+    for (const name of fieldNames) {
+      const messages = grouped.get(name);
+      if (!messages?.length) continue;
+      const isFirst = firstErrorField === null;
+      if (isFirst) firstErrorField = name;
+      setError(name, { type: 'server', message: messages.join(' ') }, { shouldFocus: isFirst });
     }
     setServerFormErrors(formErrors);
+    if (firstErrorField !== null) {
+      setPendingFocus({ kind: 'field', name: firstErrorField });
+    } else if (formErrors.length > 0) {
+      setPendingFocus({ kind: 'banner' });
+    }
   };
+
+  useEffect(() => {
+    if (isSubmitting || !pendingFocus) return;
+    setPendingFocus(null);
+    if (pendingFocus.kind === 'field') {
+      setFocus(pendingFocus.name);
+    } else {
+      formErrorsBannerRef.current?.focus();
+    }
+  }, [isSubmitting, pendingFocus, setFocus]);
 
   const recordTitle = action === 'edit' ? recordTitleOf(resource, record) : undefined;
 
@@ -360,17 +396,20 @@ export function ResourceForm({
             )}
             {serverFormErrors.length > 0 && (
               <div
+                ref={formErrorsBannerRef}
+                tabIndex={-1}
                 role="alert"
                 data-slot="form-errors"
-                className="flex items-start gap-2.5 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-destructive text-sm"
+                className="flex items-start gap-2.5 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-destructive text-sm outline-none focus-visible:ring-3 focus-visible:ring-destructive/30"
               >
                 <CircleAlertIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
                 {serverFormErrors.length === 1 ? (
                   <p>{serverFormErrors[0]}</p>
                 ) : (
                   <ul className="list-inside list-disc space-y-1">
-                    {serverFormErrors.map((message) => (
-                      <li key={message}>{message}</li>
+                    {serverFormErrors.map((message, index) => (
+                      // biome-ignore lint/suspicious/noArrayIndexKey: server may emit duplicate form messages (N9).
+                      <li key={`${index}-${message}`}>{message}</li>
                     ))}
                   </ul>
                 )}

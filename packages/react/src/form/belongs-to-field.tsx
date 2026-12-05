@@ -8,7 +8,7 @@ import type {
   RelationOption,
 } from '@fila-ts/core';
 import { useCustom } from '@refinedev/core';
-import { useMemo, useState } from 'react';
+import { type Ref, useMemo, useState } from 'react';
 import type { FilaHttpError } from '../data/errors.ts';
 import { type RelationOptionsQuery, relationOptionsParams } from '../data/relation-options.ts';
 import {
@@ -29,6 +29,8 @@ export interface BelongsToFieldProps {
   value: RecordId | null;
   onChange: (value: RecordId | null) => void;
   onBlur?: () => void;
+  /** Ref forwarded to the underlying combobox `<input>` so react-hook-form can focus errors. */
+  inputRef?: Ref<HTMLInputElement>;
   disabled?: boolean;
   invalid?: boolean;
   describedBy?: string;
@@ -54,6 +56,7 @@ export function BelongsToFieldControl({
   value,
   onChange,
   onBlur,
+  inputRef,
   disabled = false,
   invalid = false,
   describedBy,
@@ -196,6 +199,7 @@ export function BelongsToFieldControl({
     >
       <ComboboxInput
         id={id}
+        ref={inputRef}
         className="w-full"
         placeholder={placeholder}
         disabled={disabled}

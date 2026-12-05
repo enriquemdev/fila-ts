@@ -74,6 +74,7 @@ export function FormFieldRenderer({
               <Switch
                 id={inputId}
                 name={rhf.name}
+                ref={rhf.ref}
                 checked={Boolean(rhf.value)}
                 onCheckedChange={(checked) => rhf.onChange(checked)}
                 onBlur={rhf.onBlur}
@@ -325,6 +326,7 @@ function renderControl({
           resource={resource}
           field={field}
           id={inputId}
+          inputRef={rhf.ref}
           value={
             typeof rhf.value === 'string' || typeof rhf.value === 'number'
               ? (rhf.value as RecordId)
