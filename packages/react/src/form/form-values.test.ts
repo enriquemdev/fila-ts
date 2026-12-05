@@ -166,11 +166,13 @@ describe('form-values helpers', () => {
     expect(pickDirtyPatch(values, {}, invoices)).toEqual({});
   });
 
-  it('resolveFieldMeta marks non-updatable natural PK id as updatable=false', () => {
+  it('resolveFieldMeta marks non-updatable natural PK id as updatable=false and labels belongsTo by relation', () => {
     const idField = invoices.form.fields[0];
     const codeField = invoices.form.fields[1];
+    const customerField = invoices.form.fields[2];
     expect(idField && resolveFieldMeta(invoices, idField).updatable).toBe(false);
     expect(codeField && resolveFieldMeta(invoices, codeField).updatable).toBe(true);
+    expect(customerField && resolveFieldMeta(invoices, customerField).label).toBe('Customer');
   });
 
   it('resolveSelectOptions reads enum values via fieldLabel or explicit options', () => {

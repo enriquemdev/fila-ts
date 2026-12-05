@@ -86,7 +86,9 @@ test('client-side navigation resolves show, edit and create from the route param
   await expect(page).toHaveURL(`${showUrl}/edit`);
   await expect(heading(page)).toHaveText('Edit Ada Lovelace');
   expect(id).toMatch(/^\d+$/);
-  await expect(page.getByRole('main')).toContainText('"email": "ada@example.org"');
+  await expect(page.getByRole('textbox', { name: 'Email', exact: true })).toHaveValue(
+    'ada@example.org',
+  );
 
   // Back to a page Next kept mounted (hidden): it must show its own view, not the current one.
   await page.goBack();

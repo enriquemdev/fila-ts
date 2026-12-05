@@ -60,9 +60,11 @@ export function resolveFieldMeta(resource: AnyResource, field: FormField): Resol
     ? describeZodField(fieldSchema)
     : { type: undefined, nullable: false };
   const extracted = extractZodDefault(fieldSchema);
+  const defaultLabel =
+    field.type === 'belongsTo' ? fieldLabel(field.relation) : fieldLabel(field.name);
   return {
     info,
-    label: field.label ?? fieldLabel(field.name),
+    label: field.label ?? defaultLabel,
     hasDefault: extracted.hasDefault,
     defaultValue: extracted.value,
     updatable: Object.hasOwn(updateShape, field.name),

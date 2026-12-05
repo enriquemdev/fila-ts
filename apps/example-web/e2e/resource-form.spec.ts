@@ -1,0 +1,235 @@
+import { expect, type Locator, type Page, test } from '@playwright/test';
+
+/**
+ * End-to-end tests for ResourceForm (WP1.6) at /panel against the real FilaModule API
+ * (`products` and `orders`, with `belongsTo` customer).
+ */
+test.describe.configure({ mode: 'serial' });
+
+let browserErrors: string[] = [];
+test.beforeEach(({ page }) => {
+  browserErrors = [];
+  page.on('pageerror', (error) => browserErrors.push(`pageerror: ${error.message}`));
+  page.on('console', (message) => {
+    if (message.type() === 'error' && !message.text().startsWith('Failed to load resource')) {
+      browserErrors.push(`console.error: ${message.text()}`);
+    }
+  });
+});
+test.afterEach(() => {
+  expect(browserErrors).toEqual([]);
+});
+
+const heading = (page: Page) => page.getByRole('heading', { level: 1 });
+const breadcrumbs = (page: Page) =>
+  page.getByRole('navigation', { name: 'Breadcrumb' }).getByRole('listitem');
+const toast = (page: Page, text: string | RegExp): Locator =>
+  page.locator('[data-sonner-toast]').filter({ hasText: text });
+
+const uniqueSuffix = Date.now().toString(36).toUpperCase().slice(-6);
+const productSku = `SKU-WP16-${uniqueSuffix}`;
+const productName = `Widget ${uniqueSuffix}`;
+let createdProductId = '';
+let createdOrderId = '';
+
+test('products: create, server 422 unique SKU under field, and partial PATCH edit', async ({
+  page,
+}) => {
+  await page.goto('/panel/products/create');
+  await expect(heading(page)).toHaveText('Create product');
+
+  // Client-side Zod validation
+  await page.getByRole('button', { name: 'Create' }).click();
+  await expect(page.getByText('Name must have at least 2 characters')).toBeVisible();
+  await expect(page.getByLabel('Name')).toHaveAttribute('aria-invalid', 'true');
+
+  // Create product
+  await page.getByLabel('Name').fill(productName);
+  await page.getByLabel('SKU').fill(productSku.toLowerCase());
+  await page.getByLabel('Price').fill('49.95');
+  await page.getByLabel('Stock').fill('12');
+
+  const createResPromise = page.waitForResponse(
+    (res) =>
+      new URL(res.url()).pathname === '/api/admin/products' && res.request().method() === 'POST',
+  );
+  await page.getByRole('button', { name: 'Create' }).click();
+  const createRes = await createResPromise;
+  expect(createRes.status()).toBe(201);
+  const created = (await createRes.json()) as { id: number; sku: string };
+  createdProductId = String(created.id);
+  expect(created.sku).toBe(productSku);
+
+  await expect(toast(page, 'Product created')).toBeVisible();
+  await expect(page).toHaveURL(/\/panel\/products(\?|$)/);
+
+  // Server-side 422 unique error mapped under SKU
+  await page.goto('/panel/products/create');
+  await page.getByLabel('Name').fill('Duplicate SKU Product');
+  await page.getByLabel('SKU').fill(productSku);
+  await page.getByLabel('Price').fill('10.00');
+  await page.getByLabel('Stock').fill('1');
+  await page.getByRole('button', { name: 'Create' }).click();
+  await expect(page.getByText('Has already been taken')).toBeVisible();
+  await expect(page.getByLabel('SKU')).toHaveAttribute('aria-invalid', 'true');
+  await expect(page).toHaveURL(/\/panel\/products\/create$/);
+
+  // Edit product: partial PATCH sends only the modified field (`price`)
+  await page.goto(`/panel/products/${createdProductId}/edit`);
+  await expect(heading(page)).toHaveText(`Edit ${productName}`);
+  await expect(breadcrumbs(page)).toHaveText(['Products', productName, 'Edit']);
+  await expect(page.getByLabel('SKU')).toHaveValue(productSku);
+  await expect(page.getByLabel('Price')).toHaveValue('49.95');
+  await expect(page.getByLabel('Stock')).toHaveValue('12');
+
+  await page.getByLabel('Price').fill('59.99');
+  const patchPromise = page.waitForRequest(
+    (req) =>
+      new URL(req.url()).pathname === `/api/admin/products/${createdProductId}` &&
+      req.method() === 'PATCH',
+  );
+  await page.getByRole('button', { name: 'Save' }).click();
+  const patchReq = await patchPromise;
+  expect(patchReq.postDataJSON()).toEqual({ price: '59.99' });
+  await expect(toast(page, 'Product saved')).toBeVisible();
+  await expect(page).toHaveURL(/\/panel\/products(\?|$)/);
+
+  // Reload edit page confirms persisted change
+  await page.goto(`/panel/products/${createdProductId}/edit`);
+  await expect(page.getByLabel('Price')).toHaveValue('59.99');
+});
+
+test('orders: create with searchable belongsTo customer, server 422 under field, and edit with ?ids= resolution', async ({
+  page,
+}) => {
+  await page.goto('/panel/orders/create');
+  await expect(heading(page)).toHaveText('Create order');
+
+  await page.getByLabel('Reference').fill('ORD-E2E-001');
+
+  // Search belongsTo customer combobox by email (server-side search, not client label filter)
+  const customerBox = page.getByRole('combobox', { name: 'Customer' });
+  await customerBox.click();
+  const searchPromise = page.waitForResponse(
+    (res) =>
+      new URL(res.url()).pathname === '/api/admin/orders/options/customer' &&
+      new URL(res.url()).searchParams.get('search') === 'ada@example.org',
+  );
+  await customerBox.fill('ada@example.org');
+  expect((await searchPromise).status()).toBe(200);
+  await page.getByRole('option', { name: 'Ada Lovelace' }).click();
+  await expect(customerBox).toHaveValue('Ada Lovelace');
+
+  // Select enum status
+  await page.getByRole('combobox', { name: 'Status' }).click();
+  await page.getByRole('option', { name: 'Processing' }).click();
+
+  await page.getByLabel('Total').fill('240.50');
+  await page.getByLabel('Notes').fill('Express shipment');
+
+  const createResPromise = page.waitForResponse(
+    (res) =>
+      new URL(res.url()).pathname === '/api/admin/orders' && res.request().method() === 'POST',
+  );
+  await page.getByRole('button', { name: 'Create' }).click();
+  const createRes = await createResPromise;
+  expect(createRes.status()).toBe(201);
+  const created = (await createRes.json()) as { id: number };
+  createdOrderId = String(created.id);
+
+  await expect(toast(page, 'Order created')).toBeVisible();
+  await expect(page).toHaveURL(/\/panel\/orders(\?|$)/);
+  await expect(page.getByRole('table', { name: 'Orders' })).toContainText('ORD-E2E-001');
+  await expect(page.getByRole('table', { name: 'Orders' })).toContainText('Ada Lovelace');
+
+  // Duplicate reference → server 422 unique under Reference field
+  await page.goto('/panel/orders/create');
+  await page.getByLabel('Reference').fill('ORD-E2E-001');
+  const dupCustomer = page.getByRole('combobox', { name: 'Customer' });
+  await dupCustomer.click();
+  await dupCustomer.fill('customer01@example.com');
+  await page.getByRole('option', { name: 'Customer 01' }).click();
+  await page.getByLabel('Total').fill('15.00');
+  await page.getByRole('button', { name: 'Create' }).click();
+  await expect(page.getByText('Has already been taken')).toBeVisible();
+  await expect(page.getByLabel('Reference')).toHaveAttribute('aria-invalid', 'true');
+
+  // Edit order: initial label resolved via ?ids= and header/breadcrumbs updated
+  const idsPromise = page.waitForResponse(
+    (res) =>
+      new URL(res.url()).pathname === '/api/admin/orders/options/customer' &&
+      new URL(res.url()).searchParams.getAll('ids').length === 1,
+  );
+  await page.goto(`/panel/orders/${createdOrderId}/edit`);
+  expect((await idsPromise).status()).toBe(200);
+  await expect(heading(page)).toHaveText('Edit ORD-E2E-001');
+  await expect(breadcrumbs(page)).toHaveText(['Orders', 'ORD-E2E-001', 'Edit']);
+  await expect(page.getByRole('banner').getByRole('link', { name: 'View' })).toHaveAttribute(
+    'href',
+    `/panel/orders/${createdOrderId}`,
+  );
+  const editCustomer = page.getByRole('combobox', { name: 'Customer' });
+  await expect(editCustomer).toHaveValue('Ada Lovelace');
+
+  // Switch customer via combobox search and verify partial PATCH
+  await editCustomer.click();
+  await editCustomer.fill('Customer 01');
+  await page.getByRole('option', { name: 'Customer 01' }).click();
+  await expect(editCustomer).toHaveValue('Customer 01');
+
+  const patchPromise = page.waitForRequest(
+    (req) =>
+      new URL(req.url()).pathname === `/api/admin/orders/${createdOrderId}` &&
+      req.method() === 'PATCH',
+  );
+  await page.getByRole('button', { name: 'Save' }).click();
+  const patchBody = (await patchPromise).postDataJSON() as Record<string, unknown>;
+  expect(Object.keys(patchBody)).toEqual(['customerId']);
+  expect(typeof patchBody.customerId).toBe('number');
+  await expect(toast(page, 'Order saved')).toBeVisible();
+
+  await page.goto(`/panel/orders/${createdOrderId}/edit`);
+  await expect(page.getByRole('combobox', { name: 'Customer' })).toHaveValue('Customer 01');
+});
+
+test('unsaved changes warning blocks leaving when dismissed and resets discarded edits', async ({
+  page,
+}) => {
+  await page.goto(`/panel/orders/${createdOrderId}/edit`);
+  await expect(page.getByLabel('Notes')).toHaveValue('Express shipment');
+
+  await page.getByLabel('Notes').fill('Unsaved draft');
+  page.once('dialog', (dialog) => dialog.dismiss());
+  await page.getByRole('link', { name: 'Cancel' }).click();
+  await expect(page).toHaveURL(new RegExp(`/panel/orders/${createdOrderId}/edit$`));
+  await expect(page.getByLabel('Notes')).toHaveValue('Unsaved draft');
+
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.getByRole('link', { name: 'Cancel' }).click();
+  await expect(page).toHaveURL(/\/panel\/orders$/);
+
+  // Reopening does not bring back discarded edits; clean form leaves without prompting.
+  await page.goto(`/panel/orders/${createdOrderId}/edit`);
+  await expect(page.getByLabel('Notes')).toHaveValue('Express shipment');
+  await page.getByRole('link', { name: 'Cancel' }).click();
+  await expect(page).toHaveURL(/\/panel\/orders$/);
+});
+
+test('edit of a non-existent id renders a not-found state after one request (F0 gate N1)', async ({
+  page,
+}) => {
+  let calls = 0;
+  page.on('request', (req) => {
+    if (new URL(req.url()).pathname === '/api/admin/orders/999999') calls++;
+  });
+
+  await page.goto('/panel/orders/999999/edit');
+  const alert = page.getByRole('main').getByRole('alert');
+  await expect(alert).toContainText('Order not found');
+  await expect(page.getByRole('button', { name: 'Save' })).toHaveCount(0);
+  await page.waitForTimeout(1200);
+  expect(calls).toBe(1);
+
+  await page.getByRole('link', { name: 'Back to orders' }).click();
+  await expect(page).toHaveURL(/\/panel\/orders$/);
+});
