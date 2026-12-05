@@ -9,7 +9,11 @@
  */
 import { customers, orders, products } from '@fila-ts/example-resources';
 import { defineResourceServer, FilaModule } from '@fila-ts/nest';
-import { ConflictException, type INestApplication } from '@nestjs/common';
+import {
+  ConflictException,
+  type INestApplication,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
@@ -25,23 +29,34 @@ import { filtersParam, seedFila } from './fila-fixtures.js';
 const ORDERS = '/api/admin/orders';
 const CUSTOMERS = '/api/admin/customers';
 
-const restricted = (user: DemoUser) => user.id !== 'root';
+// `alice` sees a slice; `root` and `reader` see everything. `reader` may pick customers (options)
+// but not write them: its customers scope blocks every operation but `options`.
+const restricted = (user: DemoUser) => user.id === 'alice';
 
 const customerServer = defineResourceServer<typeof customers, DemoUser, Prisma.CustomerWhereInput>(
   customers,
-  { scope: ({ user }) => (restricted(user) ? { email: { endsWith: '@example.com' } } : undefined) },
+  {
+    scope: ({ user, operation }) => {
+      if (user.id === 'reader') return operation === 'options' ? undefined : { id: -1 };
+      return restricted(user) ? { email: { endsWith: '@example.com' } } : undefined;
+    },
+  },
 );
 
 const orderServer = defineResourceServer<typeof orders, DemoUser, Prisma.OrderWhereInput>(orders, {
   scope: ({ user }) =>
     restricted(user) ? { customer: { email: { endsWith: '@example.com' } } } : undefined,
   hooks: {
-    beforeCreate: (data, { user }) => ({
-      ...data,
-      notes: data.notes ?? `created by ${user.id}`,
-      // Moves the order out of the scope: the write must be rolled back with 403.
-      ...(data.reference === 'ORD-ESCAPE' ? { customerId: 2 } : {}),
-    }),
+    beforeCreate: (data, { user }) => {
+      if (data.reference === 'ORD-503')
+        throw new ServiceUnavailableException('Upstream maintenance');
+      return {
+        ...data,
+        notes: data.notes ?? `created by ${user.id}`,
+        // Moves the order out of the scope: the write must be rolled back with 403.
+        ...(data.reference === 'ORD-ESCAPE' ? { customerId: 2 } : {}),
+      };
+    },
     beforeUpdate: (data, { record }) => ({
       ...data,
       notes: `was ${record.status}`,
@@ -93,6 +108,9 @@ describe('FilaModule scope, hooks and getUser (fila_test)', () => {
               const header = context
                 .switchToHttp()
                 .getRequest<{ headers: Record<string, unknown> }>().headers['x-user'];
+              // An auth provider that is down: the 503 must reach the client (WP1.2 review I3).
+              if (header === 'unavailable')
+                throw new ServiceUnavailableException('Auth provider down');
               return typeof header === 'string' ? { id: header } : null;
             },
           }),
@@ -125,6 +143,15 @@ describe('FilaModule scope, hooks and getUser (fila_test)', () => {
         statusCode: 401,
         message: 'Authentication required',
         code: 'unauthorized',
+      });
+    });
+
+    it('an HttpException 5xx from getUser keeps its status, with a generic message', async () => {
+      const res = await as('unavailable').get(ORDERS).expect(503);
+      expect(res.body).toEqual({
+        statusCode: 503,
+        message: 'Internal server error',
+        code: 'internal',
       });
     });
 
@@ -206,6 +233,24 @@ describe('FilaModule scope, hooks and getUser (fila_test)', () => {
       await as('root').patch(`${ORDERS}/1`).send({ customerId: 2 }).expect(200);
     });
 
+    it('a foreign key is checked with the target scope of `options`, not create/update (WP1.2 review I1)', async () => {
+      // `reader` cannot write customers (their scope blocks create/update/…) but can pick them.
+      const options = await as('reader').get(`${ORDERS}/options/customer`).expect(200);
+      expect(options.body.data).toHaveLength(3);
+      const created = await as('reader')
+        .post(ORDERS)
+        .send({ reference: 'ORD-FK', customerId: 1, total: '10' })
+        .expect(201);
+      expect(created.body.customerId).toBe(1);
+      await as('reader').patch(`${ORDERS}/${created.body.id}`).send({ customerId: 2 }).expect(200);
+      // …and the customers resource itself stays closed for that user.
+      await as('reader').get(`${CUSTOMERS}/1`).expect(404);
+      await as('reader')
+        .patch(`${CUSTOMERS}/1`)
+        .send({ name: 'Ada', email: 'ada@example.com' })
+        .expect(404);
+    });
+
     it('a write that leaves the scope is rolled back with 403', async () => {
       const res = await alice()
         .post(ORDERS)
@@ -225,6 +270,19 @@ describe('FilaModule scope, hooks and getUser (fila_test)', () => {
       expect(res.body.notes).toBe('created by alice');
       const ada = await prisma.customer.findUniqueOrThrow({ where: { id: 1 } });
       expect(ada.phone).toBe('after create');
+    });
+
+    it('an HttpException 5xx from a hook keeps its status and rolls back', async () => {
+      const res = await alice()
+        .post(ORDERS)
+        .send({ reference: 'ORD-503', customerId: 1, total: '3' })
+        .expect(503);
+      expect(res.body).toEqual({
+        statusCode: 503,
+        message: 'Internal server error',
+        code: 'internal',
+      });
+      expect(await prisma.order.count({ where: { reference: 'ORD-503' } })).toBe(0);
     });
 
     it('beforeUpdate receives the current record', async () => {

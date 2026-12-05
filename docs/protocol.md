@@ -410,7 +410,9 @@ excepciones:
 - `create` y `update`: el registro escrito DEBE seguir cumpliéndolo, comprobado en la misma transacción;
   si no, rollback y 403 `forbidden`.
 - `options` de un `belongsTo` y las claves foráneas aceptadas en create/update usan el scope del resource
-  **destino**: un id fuera de él → 422 en ese campo. Por eso un destino de `belongsTo` DEBE estar registrado
+  **destino**, siempre con `operation: 'options'` (también al validar la clave foránea de un `create` o
+  `update` del padre: el scope del destino no distingue "lo crean" de "lo referencian", WP1.2 I1): un id
+  fuera de él → 422 en ese campo. Por eso un destino de `belongsTo` DEBE estar registrado
   en el módulo.
 - `undefined` = sin restricción. Si lanza, la petición se aborta.
 - **Lecturas a través de una relación** (decisión v0, revisión WP1.0 I6): la relación embebida en el

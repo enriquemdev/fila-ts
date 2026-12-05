@@ -133,7 +133,7 @@ export class FilaResourceService implements OnModuleInit {
     const scope = await this.scope(runtime, call, 'create');
     return this.transaction(async (tx) => {
       const context = this.hookContext(runtime, call, 'create', tx);
-      await this.checkForeignKeys(runtime, data, call, 'create', tx);
+      await this.checkForeignKeys(runtime, data, call, tx);
       const toWrite = await this.before(runtime, 'beforeCreate', data, context);
       const created = (await delegateOf(tx, runtime).create({
         data: toWrite,
@@ -157,7 +157,7 @@ export class FilaResourceService implements OnModuleInit {
       });
       if (!current) throw notFound(runtime);
       const context = this.hookContext(runtime, call, 'update', tx);
-      await this.checkForeignKeys(runtime, data, call, 'update', tx);
+      await this.checkForeignKeys(runtime, data, call, tx);
       const toWrite = await this.before(runtime, 'beforeUpdate', data, {
         ...context,
         record: runtime.serialize(current),
@@ -310,15 +310,14 @@ export class FilaResourceService implements OnModuleInit {
   }
 
   /**
-   * Every `belongsTo` foreign key in the body must name a record inside the *target's* scope
-   * (docs/protocol.md §11.2) → otherwise 422 on that field. So a P2003 on a write only happens in
+   * Every `belongsTo` foreign key in the body must name a record inside the *target's* scope for
+   * the `options` operation (docs/protocol.md §11.2) → otherwise 422 on that field. So a P2003 on a write only happens in
    * a race.
    */
   private async checkForeignKeys(
     runtime: ResourceRuntime,
     data: Row,
     call: FilaCall,
-    operation: ResourceOperation,
     tx: unknown,
   ): Promise<void> {
     const errors: FieldErrors = {};
@@ -327,7 +326,8 @@ export class FilaResourceService implements OnModuleInit {
       const value = data[relation.foreignKey];
       if (value === null || value === undefined) continue;
       const target = this.runtime(relation.resource);
-      if (!relation.idCodec.schema.safeParse(value).success) {
+      const parsed = relation.idCodec.schema.safeParse(value);
+      if (!parsed.success) {
         addFieldError(
           errors,
           relation.foreignKey,
@@ -335,9 +335,12 @@ export class FilaResourceService implements OnModuleInit {
         );
         continue;
       }
-      const scope = await this.scope(target, call, operation);
+      // `options` is the operation that lists the records one may pick as a foreign key, so the
+      // target's scope sees the same operation here as in `options/:relation`, not `create`/`update`
+      // of the *parent* (WP1.2 review I1). The id is the codec's (normalized) value (N4).
+      const scope = await this.scope(target, call, 'options');
       const found = await delegateOf(tx, target).count({
-        where: andWhere(scope, { id: value as RecordId }),
+        where: andWhere(scope, { id: parsed.data as RecordId }),
       });
       if (found === 0) {
         addFieldError(
