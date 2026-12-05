@@ -650,7 +650,19 @@ describe('scope and count', () => {
     ['a class instance in a relation', { team: { is: new FilterObj() } }],
     ['a RegExp as a value', { name: { contains: /a/ } }],
     ['a Map in OR', { OR: [new Map()] }],
-    ['an object without a Decimal tag but with toFixed', { id: { gt: { toFixed: () => '1' } } }],
+    ['a function value in a nested object', { id: { gt: { toFixed: () => '1' } } }],
+    [
+      'a class with toFixed that is not a Decimal',
+      {
+        id: {
+          gt: new (class Money {
+            toFixed() {
+              return '1';
+            }
+          })(),
+        },
+      },
+    ],
   ])('rejects %s nested in a scope', (_label, scope) => {
     expect(() => assertWhere(scope, 'scope')).toThrow(QueryCompileError);
     expect(() => compilers.people.list(parsedQuery(), { scope: scope as never })).toThrow(
@@ -659,11 +671,8 @@ describe('scope and count', () => {
   });
 
   it('accepts the value objects Prisma takes: Date, Uint8Array and Decimal', () => {
-    // decimal.js tags its instances: that is how Prisma's `Decimal` is told apart.
+    // decimal.js' class is called `Decimal` (its fields survive minification too).
     class Decimal {
-      get [Symbol.toStringTag]() {
-        return 'Decimal';
-      }
       toFixed() {
         return '1.5';
       }

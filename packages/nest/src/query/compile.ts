@@ -37,6 +37,7 @@ import {
   type WhitelistField,
   type WhitelistRelation,
 } from '@fila-ts/core';
+import { isDecimalLike } from '../prisma/serialize.ts';
 import type {
   CompiledListQuery,
   CompiledOptionsQuery,
@@ -383,12 +384,7 @@ function checkWhereValue(value: unknown, path: string, seen: Set<object>): void 
 
 /** The non-primitive values Prisma takes as scalars: `Date`, `Uint8Array` (Bytes) and `Decimal`. */
 function isPrismaScalar(value: object): boolean {
-  if (value instanceof Date || value instanceof Uint8Array) return true;
-  // decimal.js (what Prisma's `Decimal` is) tags its instances, also across copies of the package.
-  return (
-    Object.prototype.toString.call(value) === '[object Decimal]' &&
-    typeof (value as { toFixed?: unknown }).toFixed === 'function'
-  );
+  return value instanceof Date || value instanceof Uint8Array || isDecimalLike(value);
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {

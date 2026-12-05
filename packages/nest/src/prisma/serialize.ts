@@ -104,7 +104,7 @@ interface DecimalLike {
   toFixed(): string;
 }
 
-function isDecimalLike(value: unknown): value is DecimalLike {
+export function isDecimalLike(value: unknown): value is DecimalLike {
   if (typeof value !== 'object' || value === null) return false;
   const candidate = value as {
     toFixed?: unknown;
