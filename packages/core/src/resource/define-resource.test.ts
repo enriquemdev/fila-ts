@@ -455,3 +455,109 @@ describe('defineResource · types', () => {
     expect(intId().kind).toBe('int');
   });
 });
+
+// ── cyclic relations (WP1.0 review I1) ──────────────────────────────────────────────────────────
+// A self relation and an A↔B pair: with the schema overload of `belongsTo` none of these consts
+// is implicitly `any` (TS7022), and the paths through the relations are still checked.
+
+const categorySchema = z.object({
+  id: z.number().int(),
+  name: z.string(),
+  parentId: z.number().int().nullable(),
+});
+const categories = defineResource('categories', {
+  model: 'Category',
+  recordTitle: 'name',
+  schema: categorySchema,
+  input: z.object({ name: z.string(), parentId: z.number().int().nullable() }),
+  relations: {
+    parent: belongsTo<typeof categorySchema>((): AnyResource => categories, {
+      foreignKey: 'parentId',
+      titleAttribute: 'name',
+    }),
+  },
+  table: {
+    columns: [
+      { type: 'text', field: 'name' },
+      { type: 'text', field: 'parent.name', sortable: true },
+    ],
+    search: ['name', 'parent.name'],
+  },
+});
+
+const memberSchema = z.object({
+  id: z.number().int(),
+  email: z.string(),
+  teamId: z.number().int(),
+});
+const crewSchema = z.object({ id: z.number().int(), title: z.string(), ownerId: z.number().int() });
+const members = defineResource('members', {
+  model: 'Member',
+  schema: memberSchema,
+  input: z.object({ email: z.string(), teamId: z.number().int() }),
+  relations: {
+    team: belongsTo<typeof crewSchema>((): AnyResource => crews, {
+      foreignKey: 'teamId',
+      titleAttribute: 'title',
+    }),
+  },
+  table: { columns: [{ type: 'text', field: 'team.title' }] },
+});
+const crews = defineResource('crews', {
+  model: 'Crew',
+  schema: crewSchema,
+  input: z.object({ title: z.string(), ownerId: z.number().int() }),
+  relations: {
+    owner: belongsTo<typeof memberSchema>((): AnyResource => members, {
+      foreignKey: 'ownerId',
+      titleAttribute: 'email',
+    }),
+  },
+  table: { columns: [{ type: 'text', field: 'owner.email' }] },
+});
+
+describe('belongsTo · cyclic relations', () => {
+  it('types records and paths through the schema', () => {
+    type Category = InferRecord<typeof categories>;
+    expectTypeOf<Category['parentId']>().toEqualTypeOf<number | null>();
+    expectTypeOf<NonNullable<Category['parent']>>().toEqualTypeOf<
+      Partial<{ id: number; name: string; parentId: number | null }>
+    >();
+    expectTypeOf<'parent.name'>().toExtend<ResourcePath<typeof categories>>();
+    expectTypeOf<'parent.nope'>().not.toExtend<ResourcePath<typeof categories>>();
+    expectTypeOf<'team.title'>().toExtend<ResourcePath<typeof members>>();
+    expectTypeOf<'owner.email'>().toExtend<ResourcePath<typeof crews>>();
+  });
+
+  it('checks attributes against the schema and resolves the target at runtime', () => {
+    expect(() =>
+      belongsTo<typeof categorySchema>((): AnyResource => categories, {
+        foreignKey: 'parentId',
+        // @ts-expect-error not an attribute of the target schema
+        titleAttribute: 'nope',
+      }),
+    ).not.toThrow();
+    // The target's attributes are only resolved by deriveWhitelist (the thunk may be unset before).
+    expect(() =>
+      deriveWhitelist(
+        defineResource('categories-bad', {
+          model: 'Category',
+          schema: categorySchema,
+          input: categories.input,
+          relations: categories.relations,
+          // @ts-expect-error unknown path through the cyclic relation
+          table: { columns: [{ type: 'text', field: 'parent.nope' }] },
+        }),
+      ),
+    ).toThrow(/"nope" is not a key of resource "categories"/);
+    expect(categories.relations.parent.resource()).toBe(categories);
+    expect(members.relations.team.resource()).toBe(crews);
+    expect(crews.relations.owner.resource()).toBe(members);
+    const whitelist = deriveWhitelist(categories);
+    expect(whitelist.relations.get('parent')).toMatchObject({
+      resource: 'categories',
+      titleAttribute: 'name',
+    });
+    expect(whitelist.fields.get('parent.name')).toMatchObject({ nullable: true, searchable: true });
+  });
+});

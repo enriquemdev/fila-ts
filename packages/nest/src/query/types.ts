@@ -23,6 +23,18 @@ export interface FindManyArgs {
 /** A list request compiled to Prisma: run both in one `$transaction([...])`. */
 export interface CompiledListQuery {
   readonly findMany: FindManyArgs;
-  /** Same `where` as `findMany`, so `total` always matches `data`. */
+  /**
+   * Same `where` as `findMany`. Run both in one transaction; with the default READ COMMITTED each
+   * statement has its own snapshot, so `total` can drift from `data` under concurrent writes
+   * (`FilaModule` uses REPEATABLE READ for lists; WP1.1 review N1).
+   */
   readonly count: { readonly where: WhereInput };
+}
+
+/** `options/:relation` compiled to Prisma `findMany` arguments on the target model. */
+export interface CompiledOptionsQuery {
+  readonly where: WhereInput;
+  readonly orderBy: readonly OrderByInput[];
+  readonly take: number;
+  readonly select: Readonly<Record<string, true>>;
 }

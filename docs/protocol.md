@@ -29,7 +29,7 @@
 | `PATCH` | `/:resource/:id` | update (parcial) | 200 `Record` |
 | `DELETE` | `/:resource/:id` | — | 200 `Record` (el borrado; Refine espera `{ data }` en `deleteOne`) |
 | `POST` | `/:resource/bulk/delete` | `{ ids }` | 200 `{ count }` (§10.3) |
-| `GET` | `/:resource/options/:relation` | — (`?search=` o `?ids=`) | 200 `{ data: { value, label }[] }` (§10.4) |
+| `GET` | `/:resource/options/:relation` | — (`?search=` o `?ids=1&ids=2`) | 200 `{ data: { value, label }[] }` (§10.4) |
 
 Fuera de Fase 1: `POST /:resource/bulk/:action`, `POST /:resource/:id/actions/:action`, `GET /_search`,
 `GET /_me` (PLAN §4).
@@ -39,8 +39,9 @@ Fuera de Fase 1: `POST /:resource/bulk/:action`, `POST /:resource/:id/actions/:a
 - más, por cada relación `belongsTo`, la clave de la relación con un objeto que contiene
   `whitelist.relations.get(name).select` (siempre `id` + `titleAttribute` + los atributos que muestran las
   columnas), o `null` si no hay registro relacionado: `{ …, customerId: 3, customer: { id: 3, name: 'Ada' } }`;
-- serialización: `DateTime` → ISO 8601 UTC (`toISOString()`), `Decimal` → string (`"49.9"`, sin escala),
-  `BigInt` → string.
+- serialización: `DateTime` → ISO 8601 UTC (`toISOString()`); `DateTime @db.Date` → `YYYY-MM-DD` (lo que
+  valida un `z.iso.date()` del schema; decisión de la revisión WP1.1); `Decimal` → string (`"49.9"`, sin
+  escala); `BigInt` → string.
 
 **Escrituras**:
 - `POST` valida con `resource.input`; `PATCH` con `resource.update` (por defecto `deriveUpdateSchema(input)`:
@@ -252,12 +253,12 @@ el cuerpo); el cliente las usa para acotar la UI y validar antes de enviar.
 | `MAX_SORTERS` | 3 | Claves de `sort` |
 | `MAX_FILTERS` | 50 | Nodos de `filters` |
 | `MAX_FILTER_DEPTH` | 3 | Anidamiento de `filters` |
-| `MAX_IN_VALUES` | 100 | Valores de `in`/`nin` |
+| `MAX_IN_VALUES` | 100 | Valores de `in`/`nin`, e `ids` de `options/:relation` |
 | `MAX_BULK_IDS` | `MAX_PER_PAGE` | `ids` de un bulk |
 | `MAX_STRING_LENGTH` | 255 | Valores string de filtros y `search` |
 | `MAX_SEARCH_TERMS` | 8 | Palabras de `search` |
 | `MAX_FILTERS_PARAM_LENGTH` | 10 000 | Caracteres del parámetro `filters` (antes de parsearlo) |
-| `MAX_OPTIONS` | 50 | Opciones por petición de `options/:relation` (y `ids` en ella) |
+| `MAX_OPTIONS` | 50 | Opciones por petición de `options/:relation?search=` (con `ids` el límite es `MAX_IN_VALUES`) |
 | `MAX_ID_LENGTH` | 255 | Ids `string` |
 | `INT32_MIN`/`INT32_MAX` | ±2³¹ | Ids `int` y números `int` |
 | `MIN_DATE`/`MAX_DATE` | `0001-01-01`/`9999-12-31` | Fechas y date-times |
@@ -311,7 +312,7 @@ Es un superconjunto de `HttpError` de Refine: el data provider lo reenvía tal c
 | `conflict` | 409 | P2003 (está en uso) o un hook lo veta; mensaje genérico |
 | `payload_too_large` | 413 | Cuerpo demasiado grande |
 | `unsupported_media_type` | 415 | Cuerpo que no es JSON |
-| `internal` | 500 | Todo lo demás; mensaje genérico, el detalle solo en el log |
+| `internal` | 500 (o el 5xx de una `HttpException`) | Todo lo demás; mensaje genérico, el detalle solo en el log. Una `HttpException` 5xx de `getUser` o de un hook conserva su status (502, 503…) con el mensaje genérico |
 
 `FORM_ERROR_KEY = '_form'` está reservado: ningún campo puede llamarse así (`defineResource` lo rechaza).
 Helpers: `filaError`, `validationError`, `invalidQueryError`, `notFoundError`, `issuesToFieldErrors`
@@ -358,12 +359,24 @@ orden de la respuesta no está garantizado; el cliente reordena por id.
 - `:relation` DEBE ser una relación `belongsTo` del resource; si no → 404.
 - `?search=texto`: hasta `MAX_OPTIONS` registros del resource destino cuyo `searchFields` coincida (misma
   semántica que §6), ordenados por `titleAttribute` asc y luego `id`. Sin `search`, los primeros
-  `MAX_OPTIONS` en ese orden.
-- `?ids=1,2,3`: resuelve las etiquetas de los valores actuales (form de edición, filtro desde la URL).
-  Como mucho `MAX_OPTIONS` ids, cada uno válido para el codec destino (`parse`), si no → 400. Devuelve los
-  que existan dentro del scope. `search` e `ids` son excluyentes → 400 si llegan los dos.
-- Respuesta: `{ data: [{ value: id, label: String(titleAttribute) }] }`.
-- Aplica el `scope` del resource **destino** (§11.2). Parámetros desconocidos o repetidos → 400.
+  `MAX_OPTIONS` en ese orden. `searchFields` nunca está vacío: `belongsTo(…, { searchable: [] })` es un
+  `ResourceDefinitionError` al arrancar (sin `searchable` se busca por `titleAttribute`), así que `?search=`
+  nunca llega a compilarse sin campos (WP1.2 I5).
+  `?search=` aplica el `splitSearchTerms` del resource **destino** (no el del padre), igual que el `search`
+  de la lista de ese resource (§6): con más de `MAX_SEARCH_TERMS` términos el servidor responde 400
+  `invalid_query` (`errors.search`), nunca recorta en silencio. El servidor se queda estricto; el cliente
+  acota la entrada antes de enviarla (se alinea en WP1.6, leyendo `splitSearchTerms` del destino).
+- `?ids=1&ids=2&ids=3` (un parámetro `ids` **por id**, WP1.2): resuelve las etiquetas de los valores
+  actuales (form de edición, filtro desde la URL). Un id puede contener `,` (`stringId()`), así que la coma
+  nunca separa. Como mucho `MAX_IN_VALUES` ids (lo que admite un filtro select múltiple), cada uno con la
+  forma canónica del codec destino (`parse`, como un segmento de ruta), si no → 400 en `ids.<n>`; los
+  repetidos se quitan. Devuelve los que existan dentro del scope (sin límite `MAX_OPTIONS`). `search` e
+  `ids` son excluyentes → 400 si llegan los dos.
+- `parseOptionsQuery(params, codec, { splitTerms })` y `serializeOptionsQuery({ search?, ids? })` de core
+  son la única implementación de este query string en los dos extremos.
+- Respuesta: `{ data: [{ value: id, label }] }` con `label = String(titleAttribute)`; un título `null` o
+  vacío se etiqueta `#<id>` (revisión WP1.0 N8).
+- Aplica el `scope` del resource **destino** (§11.2). Parámetros desconocidos, o `search` repetido → 400.
 
 ## 11. Servidor
 
@@ -401,7 +414,9 @@ excepciones:
 - `create` y `update`: el registro escrito DEBE seguir cumpliéndolo, comprobado en la misma transacción;
   si no, rollback y 403 `forbidden`.
 - `options` de un `belongsTo` y las claves foráneas aceptadas en create/update usan el scope del resource
-  **destino**: un id fuera de él → 422 en ese campo. Por eso un destino de `belongsTo` DEBE estar registrado
+  **destino**, siempre con `operation: 'options'` (también al validar la clave foránea de un `create` o
+  `update` del padre: el scope del destino no distingue "lo crean" de "lo referencian", WP1.2 I1): un id
+  fuera de él → 422 en ese campo. Por eso un destino de `belongsTo` DEBE estar registrado
   en el módulo.
 - `undefined` = sin restricción. Si lanza, la petición se aborta.
 - **Lecturas a través de una relación** (decisión v0, revisión WP1.0 I6): la relación embebida en el
@@ -417,12 +432,26 @@ excepciones:
 `beforeDelete(record, ctx)`, `afterDelete(record, ctx)` (los `mutateFormDataBefore*` y `after*` de las
 páginas de Filament). Se ejecutan dentro de la transacción de la escritura, después de validar. Los
 `before*` de escritura devuelven los datos a escribir y PUEDEN añadir columnas (`createdById`). Lanzar una
-`HttpException` aborta la escritura con ese status. El bulk delete ejecuta los hooks de delete por registro.
+`HttpException` aborta la escritura con ese status. El bulk delete ejecuta los hooks de delete por registro, en una sola transacción `RepeatableRead` (un
+cambio concurrente en un registro que los hooks ya vieron → 409 `conflict`, P2034); `afterDelete` solo se
+ejecuta para los registros que de verdad se borraron (si un `beforeDelete` saca uno del scope, no se borra
+ni se notifica) (WP1.2 I6).
 
 ### 11.4 Opciones del módulo
 
-- `FilaModuleOptions` (puede venir de una factory, `forRootAsync`): `prisma` (`PrismaClientLike`) y
-  `getUser`.
+- `FilaModuleOptions` (puede venir de una factory, `forRootAsync`): `prisma` (`PrismaClientLike`),
+  `getUser` y `transaction?` (`{ maxWait?, timeout? }` de las transacciones de escritura; WP1.2).
 - `FilaModuleExtras` (estáticas, también en `forRootAsync`): `resources` (cada uno una vez, suelto o envuelto
-  en `defineResourceServer`), `metadata` (salida del generador de Prisma), `path`, `isGlobal`. Las
-  whitelists se derivan al definir el módulo, así que un resource inconsistente impide arrancar.
+  en `defineResourceServer`), `metadata` (salida del generador de Prisma), `path` (por defecto `'admin'`;
+  `''` monta en la raíz del prefijo global; ver el filtro global abajo), `isGlobal`. Las whitelists se derivan al definir el módulo, así
+  que un resource inconsistente impide arrancar: todos los problemas salen juntos en un
+  `ResourceDefinitionError`.
+- `FilaExceptionFilter` registrado como filtro **global** (`APP_FILTER`) responde con el cuerpo del
+  protocolo (§9) a lo que pasa bajo `/{globalPrefix}/{path}` fuera de un controlador generado (rutas
+  desconocidas, JSON mal formado, cuerpos demasiado grandes). El prefijo se lee de la aplicación
+  (`setGlobalPrefix`) en cada petición y se ancla al inicio de la ruta (se decodifica el percent-encoding
+  y no distingue mayúsculas, como el router de Express): `/api/users/admin/…` NO es del panel. Con
+  `path: ''` solo cubre `/{globalPrefix}/{resource}` de los resources con controlador generado, nunca el
+  resto de la app (WP1.2 I4). Todo lo demás conserva el manejo por defecto de Nest.
+- `defineResourceServer(resource, { controller: false })` registra el resource sin generar sus rutas; sigue
+  siendo destino de `belongsTo` (su `scope` filtra `options/:relation` y las claves foráneas) (WP1.2).

@@ -70,6 +70,14 @@ export {
   type TextOperator,
 } from './protocol/operators.ts';
 export {
+  OPTIONS_QUERY_PARAMS,
+  type OptionsQuery,
+  type OptionsQueryParam,
+  type ParsedOptionsQuery,
+  parseOptionsQuery,
+  serializeOptionsQuery,
+} from './protocol/options-query.ts';
+export {
   formatSort,
   LIST_QUERY_PARAMS,
   type ListQueryParam,
@@ -176,6 +184,7 @@ export type {
   Resource,
   ResourceDefinition,
   ResourcePath,
+  SchemaTarget,
   SearchPathsOf,
   SelectField,
   SelectFilter,

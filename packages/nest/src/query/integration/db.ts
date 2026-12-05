@@ -16,6 +16,7 @@ export interface Delegate {
   create(args: unknown): Promise<Row>;
   update(args: unknown): Promise<Row>;
   delete(args: unknown): Promise<Row>;
+  createMany(args: unknown): Promise<{ count: number }>;
 }
 
 export interface FixtureClient {
@@ -27,6 +28,9 @@ export interface FixtureClient {
   readonly team: Delegate;
   readonly person: Delegate;
   readonly ticket: Delegate;
+  readonly workshop: Delegate;
+  readonly gadget: Delegate;
+  readonly country: Delegate;
   $transaction(queries: readonly PromiseLike<unknown>[]): Promise<unknown[]>;
   $on(event: 'query', listener: (event: { query: string; params: string }) => void): void;
   $disconnect(): Promise<void>;

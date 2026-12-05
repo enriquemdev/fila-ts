@@ -321,6 +321,26 @@ describe('deriveWhitelist · checks without metadata', () => {
     expect(issues(pointing({ titleAttribute: 'score' }))).toEqual([
       'relation "target": "untitled.score" must be a string field (title / search)',
     ]);
+    // WP1.2 review I5: `searchable: []` would make `options?search=` a QueryCompileError (500).
+    const titled = defineResource('titled', {
+      model: 'Titled',
+      recordTitle: 'name',
+      schema: z.object({ id: z.number(), name: z.string() }),
+      input: z.object({ name: z.string() }),
+      table: { columns: [] },
+    });
+    const pointingAtTitled = (options: Record<string, unknown>) => () =>
+      defineResource('pointers', {
+        model: 'Pointer',
+        schema: z.object({ id: z.number(), targetId: z.number() }),
+        input: z.object({ targetId: z.number() }),
+        relations: { target: belongsTo(() => titled, { foreignKey: 'targetId', ...options }) },
+        table: { columns: [] },
+      });
+    expect(issues(pointingAtTitled({ searchable: [] }))).toEqual([
+      'relation "target": searchable must list at least one field (omit it to search by the title)',
+    ]);
+    expect(issues(pointingAtTitled({ searchable: ['name'] }))).toEqual([]);
     expect(issues(pointing({ titleAttribute: 'nope' }))).toEqual([
       'relation "target": "nope" is not a key of resource "untitled"',
     ]);

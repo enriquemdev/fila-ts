@@ -41,3 +41,35 @@ model Ticket {
 
   @@unique([title, assigneeId])
 }
+
+// WP1.1 review I6: mapped names (@map, @@map, @@unique(map:), @unique(map:)), uuid and natural
+// string ids, and native types that are not text (@db.Uuid on a String, @db.VarChar, @db.Date).
+// Only used by mapped.e2e-spec.ts; the fixture metadata of the unit tests does not mirror them.
+
+model Workshop {
+  id      String   @id @default(uuid()) @db.Uuid
+  name    String   @map("workshop_name")
+  city    String?
+  gadgets Gadget[]
+
+  @@map("workshops")
+}
+
+model Gadget {
+  id         String    @id @default(uuid()) @db.Uuid
+  label      String    @map("gadget_label")
+  code       String    @db.VarChar(3)
+  serial     String?   @db.Uuid
+  price      Decimal   @db.Decimal(5, 2)
+  madeOn     DateTime? @map("made_on") @db.Date
+  workshopId String?   @map("workshop_id") @db.Uuid
+  workshop   Workshop? @relation(fields: [workshopId], references: [id], onDelete: Restrict)
+
+  @@unique([label, code], map: "gadget_label_code_uq")
+  @@map("gadgets")
+}
+
+model Country {
+  id   String @id @db.VarChar(2)
+  name String @unique(map: "country_name_uq")
+}

@@ -1,0 +1,127 @@
+/**
+ * One generated controller per resource (spike S2 §6, option b): real per-resource routes, so Nest's
+ * logs, guards, `Reflector` metadata and Swagger see `/admin/orders` and not a generic `/:resource`.
+ * Decorators are applied as functions; the constructor injection is explicit (`@Inject`), because a
+ * class built at runtime has no `design:paramtypes`.
+ */
+import { bulkRequestSchema, type RecordId } from '@fila-ts/core';
+import {
+  Body,
+  Controller,
+  Delete,
+  type ExecutionContext,
+  Get,
+  HttpCode,
+  Inject,
+  Param,
+  Patch,
+  Post,
+  Req,
+  SetMetadata,
+  type Type,
+  UseFilters,
+  UseGuards,
+} from '@nestjs/common';
+import { FILA_RESOURCE } from './constants.ts';
+import { FilaExceptionFilter } from './exception.filter.ts';
+import { FilaGuard } from './fila.guard.ts';
+import type { ResourceRuntime } from './registry.ts';
+import type { FilaRequest } from './request.ts';
+import { FilaExecution } from './request.ts';
+import { type FilaCall, FilaResourceService } from './resource.service.ts';
+import { FilaValidationPipe, type StandardSchema } from './validation.pipe.ts';
+
+type Request = FilaRequest & object;
+type Data = Record<string, unknown>;
+
+/** `order-items` → `OrderItems`. */
+function pascal(name: string): string {
+  return name
+    .split(/[^A-Za-z0-9]+/)
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join('');
+}
+
+export function controllerPath(path: string, name: string): string {
+  return path ? `${path}/${name}` : name;
+}
+
+export function createResourceController(runtime: ResourceRuntime, path: string): Type<unknown> {
+  const { name, resource } = runtime;
+
+  class ResourceController {
+    constructor(readonly service: FilaResourceService) {}
+
+    list(request: Request, execution: ExecutionContext) {
+      return this.service.list(name, call(request, execution));
+    }
+
+    options(request: Request, execution: ExecutionContext, relation: string) {
+      return this.service.options(name, relation, call(request, execution));
+    }
+
+    get(request: Request, execution: ExecutionContext, id: string) {
+      return this.service.get(name, id, call(request, execution));
+    }
+
+    create(request: Request, execution: ExecutionContext, data: Data) {
+      return this.service.create(name, data, call(request, execution));
+    }
+
+    update(request: Request, execution: ExecutionContext, id: string, data: Data) {
+      return this.service.update(name, id, data, call(request, execution));
+    }
+
+    remove(request: Request, execution: ExecutionContext, id: string) {
+      return this.service.remove(name, id, call(request, execution));
+    }
+
+    bulkDelete(
+      request: Request,
+      execution: ExecutionContext,
+      body: { readonly ids: readonly RecordId[] },
+    ) {
+      return this.service.bulkDelete(name, body, call(request, execution));
+    }
+  }
+  Object.defineProperty(ResourceController, 'name', { value: `${pascal(name)}FilaController` });
+  Inject(FilaResourceService)(ResourceController, undefined, 0);
+
+  const proto = ResourceController.prototype;
+  type Method = Exclude<keyof ResourceController, 'service'>;
+  const route = (
+    method: Method,
+    decorator: MethodDecorator,
+    params: readonly ParameterDecorator[],
+  ): void => {
+    const descriptor = Object.getOwnPropertyDescriptor(proto, method);
+    if (!descriptor) throw new Error(`No method ${method}`);
+    // Every handler starts with the request and its ExecutionContext.
+    const all = [Req(), FilaExecution(), ...params];
+    all.forEach((param, index) => {
+      param(proto, method, index);
+    });
+    decorator(proto, method, descriptor);
+  };
+  const body = (schema: StandardSchema) => Body(new FilaValidationPipe(schema));
+
+  route('list', Get(), []);
+  route('options', Get('options/:relation'), [Param('relation')]);
+  route('get', Get(':id'), [Param('id')]);
+  route('create', Post(), [body(resource.input)]);
+  route('bulkDelete', Post('bulk/delete'), [body(bulkRequestSchema(resource.id))]);
+  HttpCode(200)(proto, 'bulkDelete', Object.getOwnPropertyDescriptor(proto, 'bulkDelete') ?? {});
+  route('update', Patch(':id'), [Param('id'), body(resource.update)]);
+  route('remove', Delete(':id'), [Param('id')]);
+
+  SetMetadata(FILA_RESOURCE, name)(ResourceController);
+  UseGuards(FilaGuard)(ResourceController);
+  UseFilters(FilaExceptionFilter)(ResourceController);
+  Controller(controllerPath(path, name))(ResourceController);
+  return ResourceController;
+}
+
+function call(request: Request, execution: ExecutionContext): FilaCall {
+  return { request, execution };
+}

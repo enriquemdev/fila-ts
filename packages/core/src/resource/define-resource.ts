@@ -13,6 +13,7 @@ import type {
   RelationMap,
   Resource,
   ResourceDefinition,
+  SchemaTarget,
   StringKeysOf,
   TableDefinition,
 } from './types.ts';
@@ -106,12 +107,33 @@ export function updateSchemaResets(update: ObjectSchema): string[] {
   );
 }
 
+/** String attributes of a target schema; nothing until the type argument is given explicitly. */
+type SchemaStringKeys<S extends ObjectSchema> = [S] extends [never]
+  ? never
+  : StringKeysOf<z.output<S>>;
+
 /**
  * Declares a `belongsTo` relation (Filament: `Select::relationship()` / `BelongsTo`). The target is
- * a thunk, so two resource modules may import each other.
+ * a thunk, so the target module may be evaluated later.
  *
  * ```ts
  * relations: { customer: belongsTo(() => customers, { foreignKey: 'customerId', titleAttribute: 'name' }) }
+ * ```
+ *
+ * **Cyclic relations** (a self relation such as `Category.parent`, or `users.team` ↔ `teams.owner`):
+ * TypeScript cannot infer a resource whose type depends on itself (TS7022). Pass the target's
+ * record *schema* as the type argument and annotate the thunk; paths (`parent.name`) and
+ * `InferRecord` are still checked against that schema (WP1.0 review I1):
+ *
+ * ```ts
+ * const categorySchema = z.object({ id: z.number().int(), name: z.string(), parentId: z.number().int().nullable() });
+ * export const categories = defineResource('categories', {
+ *   schema: categorySchema,
+ *   relations: {
+ *     parent: belongsTo<typeof categorySchema>((): AnyResource => categories, { foreignKey: 'parentId', titleAttribute: 'name' }),
+ *   },
+ *   …
+ * });
  * ```
  */
 export function belongsTo<T extends AnyResource, const FK extends string>(
@@ -121,7 +143,23 @@ export function belongsTo<T extends AnyResource, const FK extends string>(
     readonly titleAttribute?: StringKeysOf<RecordOf<T>>;
     readonly searchable?: readonly StringKeysOf<RecordOf<T>>[];
   },
-): BelongsToRelation<T, FK> {
+): BelongsToRelation<T, FK>;
+export function belongsTo<S extends ObjectSchema = never, const FK extends string = string>(
+  resource: () => AnyResource,
+  options: {
+    readonly foreignKey: FK;
+    readonly titleAttribute?: SchemaStringKeys<S>;
+    readonly searchable?: readonly SchemaStringKeys<S>[];
+  },
+): BelongsToRelation<SchemaTarget<S>, FK>;
+export function belongsTo(
+  resource: () => AnyResource,
+  options: {
+    readonly foreignKey: string;
+    readonly titleAttribute?: string;
+    readonly searchable?: readonly string[];
+  },
+): BelongsToRelation {
   return Object.freeze({
     type: 'belongsTo',
     resource,

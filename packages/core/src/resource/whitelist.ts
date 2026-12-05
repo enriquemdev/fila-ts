@@ -300,6 +300,12 @@ function deriveRelation(
     return undefined;
   }
   const searchFields = relation.searchable ?? [titleAttribute];
+  if (searchFields.length === 0) {
+    // `?search=` on options needs a field to match (docs/protocol.md §10.4, WP1.2 review I5).
+    issues.push(
+      `${where}: searchable must list at least one field (omit it to search by the title)`,
+    );
+  }
   for (const attribute of new Set([titleAttribute, ...searchFields])) {
     const described = describeTargetField(target, attribute, metadata, where, issues);
     if (described && described.type !== 'string') {

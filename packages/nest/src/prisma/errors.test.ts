@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { fixtureMetadata } from '../query/test/fixtures.ts';
-import { isPrismaError, prismaErrorToFilaError, UNIQUE_MESSAGE } from './errors.ts';
+import {
+  DATA_ERROR_MESSAGES,
+  isPrismaError,
+  prismaErrorToFilaError,
+  UNIQUE_MESSAGE,
+} from './errors.ts';
 
 /** Shape of Prisma 7 errors with the pg driver adapter (spike S1 §5, re-verified in the e2e suite). */
 function known(code: string, meta: unknown = {}): Error {
@@ -99,7 +104,38 @@ describe('prismaErrorToFilaError', () => {
   });
 
   it.each([
-    ['another known code', known('P2000')],
+    ['P2000', 'A value is too long for its database column'],
+    ['P2007', 'A value has an invalid format for its database column'],
+    ['P2011', 'A required value is missing'],
+    ['P2020', 'A value is out of range for its database column'],
+  ])(
+    'data error %s → 422 validation under _form, generic message (WP1.1 review I5)',
+    (code, message) => {
+      expect(DATA_ERROR_MESSAGES[code]).toBe(message);
+      expect(
+        prismaErrorToFilaError(
+          known(code, { modelName: 'Ticket', driverAdapterError: { cause: { column: 'secret' } } }),
+          fixtureMetadata,
+        ),
+      ).toEqual({
+        statusCode: 422,
+        code: 'validation',
+        message: 'Validation failed',
+        errors: { _form: [message] },
+      });
+    },
+  );
+
+  it('P2034 (serialization failure, deadlock) → 409 conflict', () => {
+    expect(prismaErrorToFilaError(known('P2034'), fixtureMetadata)).toEqual({
+      statusCode: 409,
+      code: 'conflict',
+      message: 'The operation conflicted with a concurrent change; try again',
+    });
+  });
+
+  it.each([
+    ['another known code', known('P2021')],
     [
       'a validation error',
       Object.assign(new Error('Unknown argument `secret`'), {
@@ -123,7 +159,7 @@ describe('prismaErrorToFilaError', () => {
   });
 
   it('never forwards Prisma messages', () => {
-    for (const code of ['P2002', 'P2025', 'P2003', 'P2000']) {
+    for (const code of ['P2002', 'P2025', 'P2003', 'P2000', 'P2007', 'P2011', 'P2020', 'P2034']) {
       expect(JSON.stringify(prismaErrorToFilaError(known(code), fixtureMetadata))).not.toMatch(
         /prisma|SELECT|secret/i,
       );

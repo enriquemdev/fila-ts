@@ -89,6 +89,24 @@ columns, a `belongsTo` field that is not the foreign key, an input with refineme
 `update`), type ones in `deriveWhitelist` (a `dateRange` filter on a string, a badge color for a value the
 enum does not have, a field that does not exist in the database).
 
+**Cyclic relations** (`Category.parent`, `users.team` ↔ `teams.owner`): TypeScript cannot infer a
+resource whose type depends on itself (TS7022). Give `belongsTo` the target's record schema as the type
+argument and annotate the thunk; paths and `InferRecord` are still checked against that schema:
+
+```ts
+const categorySchema = z.object({ id: z.number().int(), name: z.string(), parentId: z.number().int().nullable() });
+export const categories = defineResource('categories', {
+  schema: categorySchema,
+  relations: {
+    parent: belongsTo<typeof categorySchema>((): AnyResource => categories, {
+      foreignKey: 'parentId',
+      titleAttribute: 'name',
+    }),
+  },
+  // … table: { columns: [{ type: 'text', field: 'parent.name' }] }
+});
+```
+
 Types:
 
 ```ts
@@ -141,6 +159,17 @@ result.value; // ParsedListQuery: defaults applied, values coerced to each field
   `MAX_IN_VALUES`, `MAX_BULK_IDS`, … (docs/protocol.md §7).
 - Requests and responses: `ListQuery` (`Pagination` + `sort`, `filters`, `search`), `ParsedListQuery`,
   `ListResponse<T>`, `BulkResponse`, `OptionsResponse`.
+
+Options of a `belongsTo` (`GET /:resource/options/:relation`, docs/protocol.md §10.4):
+
+```ts
+// client: a search, or the labels of the current values (each id is its own `ids` parameter)
+fetch(`/api/admin/orders/options/customer?${serializeOptionsQuery({ ids: [3, 7] })}`); // ?ids=3&ids=7
+
+// server (never throws): ids are parsed with the target's codec, at most MAX_IN_VALUES
+const result = parseOptionsQuery(params, relation.idCodec, { splitTerms: true });
+result.value; // ParsedOptionsQuery: { search?, searchTerms, ids? }
+```
 
 ## Ids
 
