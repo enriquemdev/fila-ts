@@ -43,6 +43,7 @@ const INTERNAL = 'Internal server error';
  * - `HttpException` whose response already is a protocol body (`{ statusCode, message, errors?,
  *   code? }` and nothing else) → as is. Any other (Nest's defaults: `{ message: string[], error }`,
  *   `Cannot GET /x`, body-parser errors) → normalized, with the `code` of its status (F0 gate N3).
+ *   A 5xx keeps its status with the generic message (`code: 'internal'`).
  * - Prisma errors → `prismaErrorToFilaError` (P2002 → 422 on the field, P2025 → 404, P2003 → 409…).
  * - Anything else → 500 `internal`.
  */
@@ -70,7 +71,9 @@ export function toFilaErrorBody(
 
 function normalizeHttpException(status: number, response: unknown): FilaErrorBody {
   const code = CODE_BY_STATUS[status];
-  if (status >= 500) return filaError('internal', INTERNAL);
+  // A 5xx keeps its status (502 from an upstream, 503 in maintenance…) but never its text: it may
+  // name internals (WP1.2 review I3).
+  if (status >= 500) return { statusCode: status, message: INTERNAL, code: 'internal' };
   const raw =
     typeof response === 'string'
       ? response

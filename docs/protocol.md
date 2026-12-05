@@ -312,7 +312,7 @@ Es un superconjunto de `HttpError` de Refine: el data provider lo reenvía tal c
 | `conflict` | 409 | P2003 (está en uso) o un hook lo veta; mensaje genérico |
 | `payload_too_large` | 413 | Cuerpo demasiado grande |
 | `unsupported_media_type` | 415 | Cuerpo que no es JSON |
-| `internal` | 500 | Todo lo demás; mensaje genérico, el detalle solo en el log |
+| `internal` | 500 (o el 5xx de una `HttpException`) | Todo lo demás; mensaje genérico, el detalle solo en el log. Una `HttpException` 5xx de `getUser` o de un hook conserva su status (502, 503…) con el mensaje genérico |
 
 `FORM_ERROR_KEY = '_form'` está reservado: ningún campo puede llamarse así (`defineResource` lo rechaza).
 Helpers: `filaError`, `validationError`, `invalidQueryError`, `notFoundError`, `issuesToFieldErrors`
