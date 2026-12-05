@@ -17,6 +17,14 @@ import { createRecordSerializer, type RecordSerializer } from '../prisma/seriali
 import { createListQueryCompiler, type ListQueryCompiler } from '../query/compile.ts';
 import { isResourceServer } from './define-resource-server.ts';
 
+const HOOK_NAMES: ReadonlySet<string> = new Set([
+  'beforeCreate',
+  'beforeUpdate',
+  'afterSave',
+  'beforeDelete',
+  'afterDelete',
+]);
+
 export interface ResourceRuntime {
   readonly name: string;
   readonly resource: AnyResource;
@@ -94,7 +102,12 @@ export function buildRegistry(extras: Partial<FilaModuleExtras>): FilaRegistry {
       report(name, 'scope must be a function');
     }
     for (const [hook, fn] of Object.entries(server.hooks ?? {})) {
-      if (typeof fn !== 'function') report(name, `hooks.${hook} must be a function`);
+      if (!HOOK_NAMES.has(hook)) {
+        report(name, `hooks.${hook} is not a hook (expected ${[...HOOK_NAMES].join(', ')})`);
+      } else if (fn !== undefined && typeof fn !== 'function') {
+        // `undefined` is a hook that is off (`beforeCreate: enabled ? fn : undefined`).
+        report(name, `hooks.${hook} must be a function`);
+      }
     }
     if (server.controller !== undefined && typeof server.controller !== 'boolean') {
       report(name, 'controller must be a boolean');

@@ -27,7 +27,14 @@ export function defineResourceServer<
     kind: 'resourceServer',
     resource,
     ...(options.scope ? { scope: options.scope } : {}),
-    ...(options.hooks ? { hooks: Object.freeze({ ...options.hooks }) } : {}),
+    ...(options.hooks
+      ? {
+          // A hook set to `undefined` is a hook that is off: drop the key.
+          hooks: Object.freeze(
+            Object.fromEntries(Object.entries(options.hooks).filter(([, fn]) => fn !== undefined)),
+          ),
+        }
+      : {}),
     ...(options.controller === undefined ? {} : { controller: options.controller }),
   });
 }

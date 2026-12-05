@@ -226,6 +226,39 @@ describe('FilaModule startup validation (one ResourceDefinitionError)', () => {
     ]);
   });
 
+  it('accepts a hook set to undefined (a hook that is off) (WP1.2 review I7)', () => {
+    const enabled = false as boolean;
+    const server = defineResourceServer(teams, {
+      hooks: { beforeCreate: enabled ? (data) => data : undefined, afterSave: () => {} },
+    });
+    expect(Object.keys(server.hooks ?? {})).toEqual(['afterSave']);
+    expect(() =>
+      FilaModule.forRoot({
+        prisma: fakePrisma(),
+        getUser,
+        // Not through defineResourceServer: the registry itself must tolerate the undefined.
+        resources: [{ ...server, hooks: { beforeCreate: undefined, afterSave: () => {} } }],
+        metadata: fixtureMetadata,
+      }),
+    ).not.toThrow();
+  });
+
+  it('rejects unknown hook names (WP1.2 review N5)', () => {
+    const error = definitionError(() =>
+      FilaModule.forRoot({
+        prisma: fakePrisma(),
+        getUser,
+        resources: [
+          { kind: 'resourceServer', resource: teams, hooks: { beforeSave: () => {} } } as never,
+        ],
+        metadata: fixtureMetadata,
+      }),
+    );
+    expect(error.issues).toEqual([
+      'hooks.beforeSave is not a hook (expected beforeCreate, beforeUpdate, afterSave, beforeDelete, afterDelete)',
+    ]);
+  });
+
   it('checks the Prisma client delegates when the module starts', async () => {
     const dynamic = FilaModule.forRoot({
       prisma: fakePrisma(['team']),
