@@ -359,7 +359,9 @@ orden de la respuesta no está garantizado; el cliente reordena por id.
 - `:relation` DEBE ser una relación `belongsTo` del resource; si no → 404.
 - `?search=texto`: hasta `MAX_OPTIONS` registros del resource destino cuyo `searchFields` coincida (misma
   semántica que §6), ordenados por `titleAttribute` asc y luego `id`. Sin `search`, los primeros
-  `MAX_OPTIONS` en ese orden.
+  `MAX_OPTIONS` en ese orden. `searchFields` nunca está vacío: `belongsTo(…, { searchable: [] })` es un
+  `ResourceDefinitionError` al arrancar (sin `searchable` se busca por `titleAttribute`), así que `?search=`
+  nunca llega a compilarse sin campos (WP1.2 I5).
 - `?ids=1&ids=2&ids=3` (un parámetro `ids` **por id**, WP1.2): resuelve las etiquetas de los valores
   actuales (form de edición, filtro desde la URL). Un id puede contener `,` (`stringId()`), así que la coma
   nunca separa. Como mucho `MAX_IN_VALUES` ids (lo que admite un filtro select múltiple), cada uno con la
