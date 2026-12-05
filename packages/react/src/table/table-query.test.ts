@@ -7,7 +7,7 @@ import {
 } from '@fila-ts/core';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { fromFilterCondition, toFilterCondition } from './filters.ts';
+import { fromFilterCondition, fromFilterConditions, toFilterCondition } from './filters.ts';
 import {
   badgeLabel,
   formatDateValue,
@@ -212,6 +212,33 @@ describe('filters', () => {
     expect(read(['2026-12-04', '2026-12-01'])).toBeUndefined();
     expect(read(['2026-12-01T00:00:00Z', null])).toBeUndefined();
   });
+});
+
+describe('filters named like Object.prototype members (review WP1.5 I3)', () => {
+  const named = (name: string) =>
+    defineResource('tricky', {
+      model: 'Tricky',
+      schema: z.object({ id: z.number().int(), name: z.string() }),
+      input: z.object({ name: z.string() }),
+      table: {
+        columns: [{ type: 'text', field: 'name' }],
+        filters: [{ type: 'text', field: 'name', name, operator: 'startswith' }],
+      },
+      form: { fields: [] },
+    });
+
+  it.each(['toString', 'constructor', '__proto__', 'hasOwnProperty'])(
+    'hydrates a filter named "%s" from its condition',
+    (name) => {
+      const resource = named(name);
+      const values = fromFilterConditions(resource, clientWhitelist(resource), [
+        { field: 'name', operator: 'startswith', value: 'ada' },
+      ]);
+      expect(Object.hasOwn(values, name)).toBe(true);
+      expect(Object.getOwnPropertyDescriptor(values, name)?.value).toBe('ada');
+      expect(Object.getPrototypeOf(values)).not.toBe('ada');
+    },
+  );
 });
 
 describe('nextSort', () => {

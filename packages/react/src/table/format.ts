@@ -132,11 +132,16 @@ export function formatTextValue(value: unknown, limit?: number): string {
 
 export function badgeLabel(column: Column & { type: 'badge' }, value: unknown): string {
   const key = String(value);
-  return column.labels?.[key] ?? fieldLabel(key);
+  const label = column.labels && Object.hasOwn(column.labels, key) ? column.labels[key] : undefined;
+  return label ?? fieldLabel(key);
 }
 
 export function badgeColor(column: Column & { type: 'badge' }, value: unknown): BadgeColor {
-  return column.colors?.[String(value)] ?? 'gray';
+  const key = String(value);
+  // Own keys only: a free-text value like "toString" must not find `Object.prototype.toString`.
+  return (
+    (column.colors && Object.hasOwn(column.colors, key) ? column.colors[key] : undefined) ?? 'gray'
+  );
 }
 
 /** Default alignment: numbers and money at the end, as in a spreadsheet. */

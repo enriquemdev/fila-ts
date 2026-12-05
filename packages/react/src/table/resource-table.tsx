@@ -26,7 +26,7 @@ import { Skeleton } from '../ui/skeleton.tsx';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../ui/table.tsx';
 import { ColumnCell } from './column-cell.tsx';
 import { BulkActionsBar, DeleteRecordButton } from './delete-actions.tsx';
-import { isEmptyFilterUiValue, type TableFilterValue } from './filters.ts';
+import { isEmptyFilterUiValue, setFilterValue, type TableFilterValue } from './filters.ts';
 import { columnAlignment, columnLabel, DEFAULT_TABLE_LOCALE } from './format.ts';
 import { TablePagination } from './table-pagination.tsx';
 import { defaultTableQuery, nextSort } from './table-query.ts';
@@ -119,7 +119,7 @@ export function ResourceTable({
     (key: string, value: TableFilterValue | undefined) => {
       const filters = { ...state.filters };
       if (value === undefined || isEmptyFilterUiValue(value)) delete filters[key];
-      else filters[key] = value;
+      else setFilterValue(filters, key, value);
       update({ filters });
     },
     [state.filters, update],

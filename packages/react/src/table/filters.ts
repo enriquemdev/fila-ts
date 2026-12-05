@@ -196,6 +196,23 @@ export function fromFilterCondition(
 }
 
 /**
+ * Sets `values[key]` as an own data property: a plain assignment to `__proto__` would replace the
+ * object's prototype instead of adding a value.
+ */
+export function setFilterValue(
+  values: Record<string, TableFilterValue>,
+  key: string,
+  value: TableFilterValue,
+): void {
+  Object.defineProperty(values, key, {
+    value,
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  });
+}
+
+/**
  * Splits conditions (from the URL) into the values of the declared filters. Conditions that no
  * filter produces (or a second one for the same filter) are dropped: a table never filters by
  * something its UI does not show.
@@ -210,14 +227,14 @@ export function fromFilterConditions(
     if (!('field' in condition)) continue;
     for (const filter of resource.table.filters) {
       const key = filterKey(filter);
-      if (key in values) continue;
+      if (Object.hasOwn(values, key)) continue;
       const value = fromFilterCondition(
         filter,
         condition as FilterCondition,
         whitelist.fields.get(filter.field),
       );
       if (value !== undefined && !isEmptyFilterUiValue(value)) {
-        values[key] = value;
+        setFilterValue(values, key, value);
         break;
       }
     }

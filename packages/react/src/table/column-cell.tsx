@@ -55,7 +55,10 @@ export function ColumnCell({ column, record, locale }: ColumnCellProps) {
 
   switch (column.type) {
     case 'badge': {
-      const { variant, className } = BADGE_CLASSES[badgeColor(column, value)];
+      const color = badgeColor(column, value);
+      const { variant, className } = Object.hasOwn(BADGE_CLASSES, color)
+        ? BADGE_CLASSES[color]
+        : BADGE_CLASSES.gray;
       return (
         <Badge variant={variant} className={className}>
           {badgeLabel(column, value)}
