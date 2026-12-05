@@ -61,13 +61,15 @@ test('list shows real data from the API with one request, and paginates', async 
   ).toBeVisible();
   // F0 gate U1: one list request per page load (no duplicate, no retry).
   expect(apiCalls(/\/api\/admin\/customers$/)).toBe(1);
-  expect(new URL(apiRequests[0]?.url() ?? '').search).toBe('?page=1&perPage=25&sort=-createdAt');
+  // The resource's default sort is applied by the server (ResourceTable sends no `sort` for it).
+  expect(new URL(apiRequests[0]?.url() ?? '').search).toBe('?page=1&perPage=25');
 
   const pagination = page.getByRole('navigation', { name: 'Pagination' });
-  await expect(pagination).toContainText(/Page 1 of 2 · \d+ records/);
-  await pagination.getByRole('button', { name: 'Next' }).click();
+  await expect(pagination).toContainText(/Showing 1–25 of \d+/);
+  await expect(pagination).toContainText('Page 1 of 2');
+  await pagination.getByRole('button', { name: 'Next page' }).click();
   await expect(pagination).toContainText('Page 2 of 2');
-  await expect(pagination.getByRole('button', { name: 'Next' })).toBeDisabled();
+  await expect(pagination.getByRole('button', { name: 'Next page' })).toBeDisabled();
   expect(new URL(apiRequests.at(-1)?.url() ?? '').searchParams.get('page')).toBe('2');
 });
 
@@ -142,8 +144,10 @@ test('products and orders load from the generated FilaModule endpoints', async (
     await page.goto(path);
     await expect(heading(page)).toHaveText(name);
     expect((await response).status()).toBe(200);
-    await expect(page.getByRole('table', { name })).toBeVisible();
-    await expect(page.getByRole('navigation', { name: 'Pagination' })).toContainText(/records/);
+    // fila_test may have no products/orders: the table or its empty state, never an error.
+    await expect(
+      page.getByRole('table', { name }).or(page.getByText(`No ${name.toLowerCase()} yet`)),
+    ).toBeVisible();
     await expect(page.getByRole('main').getByRole('alert')).toHaveCount(0);
   }
 });
