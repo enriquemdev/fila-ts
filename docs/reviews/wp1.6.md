@@ -220,3 +220,29 @@ terminar.
    del refetch.
 4. **I3**: `ref` en `belongsTo`/`toggle` y foco al primer error del servidor.
 5. Recomendado: N1–N5 y N9 en este commit; N6–N8 y N10 en WP1.7 o en core.
+
+## 6. Correcciones
+
+Rama `wp/1.6-review-fixes` (sobre `7159a6b`):
+
+| Hallazgo | Estado | Commit | Detalle |
+|---|---|---|---|
+| **B1** (`number` no decimal) | ✅ Arreglado | `353d516` (+ ajuste caret en e2e en `89b0871`) | `NumericInput` (`type="text" inputMode="numeric" \| "decimal"`) con estado de texto local sincronizado solo ante cambios externos; conserva `1.05`, `0.05`, `2.50` y valores intermedios (`-`, `1.`), convirtiendo a `number` o preservando el string inválido para rechazo por Zod. Tests unitario y Playwright en Chrome real. |
+| **I2** (refetch pisa borrador) | ✅ Arreglado | `02ef27e` | Sustituido `@refinedev/react-hook-form` por `useForm` headless de `@refinedev/core` + `useForm` de `react-hook-form` con `values: serverValues` y `resetOptions: { keepDirtyValues: true, keepDirty: true, keepErrors: true }` (y `FULL_RESET` en resets explícitos). Se elimina la hidratación por `queueMicrotask` y se añade aviso `role="status"` con botón *Reload latest* cuando un refetch cambia el registro en servidor mientras hay cambios sin guardar. Test de refetch + guardado + *Reload latest*. |
+| **I3** (foco al primer error) | ✅ Arreglado | `dcb7e66` | `inputRef` en `BelongsToFieldControl` → `ComboboxInput` y `ref={rhf.ref}` en `Switch`; `onMutationError` ordena por `resource.form.fields`, marca `{ shouldFocus: true }` en el primero y difiere `setFocus()` / foco del banner (`tabIndex={-1}`) a `!isSubmitting` para no perder el foco mientras los controles están `disabled`. Tests unitarios (`belongsTo`, `toggle`, 422 campo y `_form`) y aserciones Playwright en Chrome real. |
+| **I1** (atrás/adelante + `<Activity>`) | ✅ Arreglado | `cb2487b`, `89b0871` | `useUnsavedChangesGuard` registra un listener global de `popstate` (diferido un macrotask en cleanup para que el ocultado síncrono de `<Activity>` por Next no lo desinstale en mitad del `popstate`), pregunta con `confirm`, llama a `onDiscard` al confirmar y revierte con `history.go(delta)` usando `window.navigation.currentEntry.index` al cancelar; `<Activity>` deja de resetear borradores sucios no confirmados. Límites documentados en JSDoc y `packages/react/README.md`. Tests unitarios y Playwright en Chrome real (Forward y Back). |
+| **N1, N4, N5, N6, N7** | ✅ Arreglados | `f2da083` | N1: `zodResolver(..., { raw: true })`; N4: `redirect={false}` mantiene la guardia activa y resetea create a defaults; N5: re-sincroniza `setWarnWhen(true)` en `catch`; N6: documentado en `packages/react/README.md`; N7: `step="1"` y segundos en `toDateTimeLocalInput` + test con `TZ=America/New_York`. |
+| **N2** (`custom()` URL `#` y claves repetidas) | ✅ Arreglado | `32b2a59` | Composición con `new URL(...)` antes del fragmento `#` y rechazo de duplicados de `search`/`sort`/`filters` con `invalid_request`. |
+| **N3, N9** (errores anidados y claves del banner) | ✅ Arreglados | `dcb7e66` | Agrupación de mensajes por campo raíz en `onMutationError` y clave única por índice en el banner. |
+| **N8** (desacoplar build de `@fila-ts/react` de Nest) | ✅ Arreglado | `0d9f416` | Test de contrato movido a `apps/contract-tests` (`@fila-ts/contract-tests`) y retiradas devDeps de Nest en `packages/react`. `turbo run build --filter=@fila-ts/react --dry` solo construye `@fila-ts/core` y `@fila-ts/react`. |
+| **N10** (mensaje `belongsTo` vacío) | ⏳ Pendiente | — | Cambio en codecs de `@fila-ts/core` (diferido a core / WP1.7 según §4–§5). |
+
+### Verificación tras correcciones
+
+BD aislada `fila_test_wp16fix` en Postgres nativo `:5432` (`prisma migrate deploy`, sin `migrate reset`, eliminada al finalizar) y puertos API `4660` / web `3660` vía `playwright.lane.config.ts` local (`NEXT_DIST_DIR=.next-e2e-wp16fix`, limpiado junto con `.env` y `apps/example-web/tsconfig.json`):
+
+- `pnpm turbo build typecheck lint test --force`: ✅ 28/28 (`@fila-ts/react` 27 archivos / 322 tests; `@fila-ts/contract-tests` 1 archivo / 3 tests).
+- `pnpm turbo run build --filter=@fila-ts/react --dry`: ✅ solo `@fila-ts/core` y `@fila-ts/react`.
+- `pnpm --filter @fila-ts/nest test:e2e`: ✅ 68/68.
+- `pnpm --filter @fila-ts/example-api test:e2e`: ✅ 110/110.
+- Playwright en Chrome real (lane 4660/3660): ✅ 26/26 (incluidos los 5 de `resource-form.spec.ts`: B1, I1 Back/Forward, I3 foco cliente y 422, not-found).
