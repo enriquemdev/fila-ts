@@ -2,7 +2,6 @@ import {
   defineResource,
   deriveWhitelist,
   MAX_IN_VALUES,
-  MAX_OPTIONS,
   MAX_PER_PAGE,
   MAX_STRING_LENGTH,
   type OptionsResponse,
@@ -381,7 +380,7 @@ describe('MSW end-to-end provider methods (real fetch Request/Response)', () => 
     });
     const url = new URL(seenUrl);
     expect(url.searchParams.get('dryRun')).toBe('false');
-    expect(url.searchParams.get('tags')).toBe('urgent,vip');
+    expect(url.searchParams.getAll('tags')).toEqual(['urgent', 'vip']);
     expect(url.searchParams.get('sort')).toBe('a,-b,c');
 
     // N4: GET with payload fails as invalid_request before fetch (MSW never receives it).
@@ -390,15 +389,15 @@ describe('MSW end-to-end provider methods (real fetch Request/Response)', () => 
     ).rejects.toMatchObject({ statusCode: 0, code: 'invalid_request' });
   });
 
-  it('relation options go over real fetch: search sanitized, ids chunked, ids: [] makes zero calls', async () => {
+  it('relation options go over real fetch: search sanitized, repeated ids chunked by MAX_IN_VALUES, ids: [] makes zero calls', async () => {
     const receivedUrls: string[] = [];
     server.use(
       http.get(`${API}/orders/options/customer`, ({ request }) => {
         receivedUrls.push(request.url);
         const params = new URL(request.url).searchParams;
-        const idsParam = params.get('ids');
-        if (idsParam) {
-          const ids = idsParam.split(',').filter((id) => id !== '12');
+        const idsParams = params.getAll('ids');
+        if (idsParams.length > 0) {
+          const ids = idsParams.filter((id) => id !== '12');
           return HttpResponse.json({
             data: ids.reverse().map((id) => ({ value: Number(id), label: `Customer #${id}` })),
           });
@@ -427,14 +426,16 @@ describe('MSW end-to-end provider methods (real fetch Request/Response)', () => 
     });
     expect(searched).toEqual([{ value: 1, label: `Match:${'😀'.repeat(MAX_STRING_LENGTH)}` }]);
 
-    // > MAX_OPTIONS ids: chunked and reordered.
-    const ids = Array.from({ length: MAX_OPTIONS + 5 }, (_, i) => i + 1);
+    // > MAX_IN_VALUES ids: chunked and reordered, each id as its own `ids` parameter.
+    const ids = Array.from({ length: MAX_IN_VALUES + 5 }, (_, i) => i + 1);
     const byIds = await fetchRelationOptions(dp, {
       resource: 'orders',
       relation: 'customer',
       ids,
     });
     expect(receivedUrls).toHaveLength(3); // 1 search + 2 id chunks
+    expect(new URL(receivedUrls[1] ?? '').searchParams.getAll('ids')).toHaveLength(MAX_IN_VALUES);
+    expect(new URL(receivedUrls[2] ?? '').searchParams.getAll('ids')).toHaveLength(5);
     expect(byIds.map((o) => o.value)).toEqual(ids.filter((id) => id !== 12));
 
     // Type-level check: WP1.6's `useCustom` pattern compiles cleanly with `relationOptionsParams`.
@@ -442,7 +443,7 @@ describe('MSW end-to-end provider methods (real fetch Request/Response)', () => 
     const customProps: UseCustomProps<
       OptionsResponse,
       FilaHttpError,
-      Record<string, string>,
+      Record<string, string | string[]>,
       unknown,
       OptionsResponse
     > = {

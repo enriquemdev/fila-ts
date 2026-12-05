@@ -51,6 +51,7 @@
   "peerDependencies": {
     "@base-ui/react": "^1.9.0",
     "@fila-ts/core": "workspace:^",
+    "@hookform/resolvers": "^7.0.0",
     "@refinedev/core": "^5.0.12",
     "@refinedev/nextjs-router": "^7.0.5",
     "@refinedev/react-hook-form": "^5.0.4",
@@ -68,6 +69,7 @@
   "devDependencies": {
     "@base-ui/react": "1.9.0",
     "@fila-ts/core": "workspace:*",
+    "@hookform/resolvers": "7.0.10",
     "@refinedev/core": "5.0.12",
     "@refinedev/nextjs-router": "7.0.5",
     "@refinedev/react-hook-form": "5.0.4",

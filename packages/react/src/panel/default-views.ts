@@ -1,13 +1,8 @@
 'use client';
 
+import { ResourceCreateView, ResourceEditView } from '../form/resource-form.tsx';
 import { ResourceTable } from '../table/resource-table.tsx';
-import {
-  DefaultNotFound,
-  PlaceholderCreate,
-  PlaceholderEdit,
-  PlaceholderHome,
-  PlaceholderShow,
-} from './placeholder-views.tsx';
+import { DefaultNotFound, PlaceholderHome, PlaceholderShow } from './placeholder-views.tsx';
 import type { ResolvedFilaViews } from './views.ts';
 
 /**
@@ -17,8 +12,8 @@ import type { ResolvedFilaViews } from './views.ts';
 export const defaultViews: ResolvedFilaViews = {
   home: PlaceholderHome,
   list: ResourceTable,
-  create: PlaceholderCreate,
+  create: ResourceCreateView,
   show: PlaceholderShow,
-  edit: PlaceholderEdit,
+  edit: ResourceEditView,
   notFound: DefaultNotFound,
 };
