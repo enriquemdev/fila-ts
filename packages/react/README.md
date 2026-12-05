@@ -192,9 +192,11 @@ import { orders } from '@my-app/resources';
 ```
 
 - **Fields**: `text`, `email`, `textarea`, `number` (keeps `decimalString()` as a canonical string
-  with `inputMode="decimal"`; `int`/`float` as numbers), `select` (explicit `options` or enum values
+  with `type="text" inputMode="decimal"` — note `min`/`step` HTML attributes are not applied on
+  decimal inputs, enforce bounds in the Zod schema; `int`/`float` preserve typed text and parse to
+  finite numbers for validation/submit), `select` (explicit `options` or enum values
   from `resource.input`), `toggle` (`Switch`), `date` (`DatePicker` with `DateOnly` `YYYY-MM-DD`,
-  never `new Date()`), `datetime` (`datetime-local` ↔ ISO UTC), and `belongsTo`
+  never `new Date()`), `datetime` (`datetime-local` with `step="1"` ↔ ISO UTC), and `belongsTo`
   (`BelongsToFieldControl`: searchable `Combobox` against `options/:relation` with `?ids=` initial
   label resolution and target `splitSearchTerms` bounding).
 - **Partial `PATCH`**: on `edit`, only dirty fields present in `resource.update` are sent

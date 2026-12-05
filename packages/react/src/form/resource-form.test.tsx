@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { belongsTo, decimalString, defineResource, INT32_MAX } from '@fila-ts/core';
+import { useWarnAboutChange } from '@refinedev/core';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import axe from 'axe-core';
@@ -9,7 +10,7 @@ import { ThemeProvider } from 'next-themes';
 import type { ComponentProps, Ref } from 'react';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import { createFilaQueryClient, FilaPanel, FilaView } from '../index.ts';
+import { createFilaQueryClient, FilaPanel, FilaView, ResourceForm } from '../index.ts';
 
 const API = 'http://form.fila.test/api/admin';
 
@@ -150,6 +151,11 @@ afterEach(() => {
 });
 afterAll(() => server.close());
 
+function WarnProbe() {
+  const { warnWhen } = useWarnAboutChange();
+  return <output data-testid="warn-when">{String(warnWhen)}</output>;
+}
+
 function renderRoute(slug: string[]) {
   router.pathname = `/admin/${slug.join('/')}`;
   const queryClient = createFilaQueryClient();
@@ -218,7 +224,7 @@ describe('ResourceForm (mounted in <FilaPanel> / <Refine>)', () => {
 
     await waitFor(() => expect(postedBody).toBeDefined());
     expect(postedBody).toEqual({
-      reference: 'ORD-100',
+      reference: 'ord-100',
       status: 'pending',
       customerId: 26,
       tagId: null,
@@ -829,5 +835,89 @@ describe('ResourceForm (mounted in <FilaPanel> / <Refine>)', () => {
       Reflect.deleteProperty(window, 'navigation');
       window.history.replaceState({}, '', '/');
     }
+  });
+
+  it('sends raw values without double-applying zod transforms (N1), keeps guard active on redirect={false} (N4), and re-syncs warnWhen on failed submit (N5)', async () => {
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    const postedBodies: unknown[] = [];
+    let failNext = true;
+
+    const coupons = defineResource('coupons', {
+      model: 'Coupon',
+      recordTitle: 'code',
+      schema: z.object({ id: z.number().int(), code: z.string(), amount: z.number() }),
+      input: z.object({
+        code: z
+          .string()
+          .min(2)
+          .transform((v) => `PRE-${v}`),
+        amount: z
+          .number()
+          .positive()
+          .transform((v) => v * 100),
+      }),
+      table: { columns: [{ type: 'text', field: 'code' }] },
+      form: {
+        fields: [
+          { type: 'text', name: 'code' },
+          { type: 'number', name: 'amount' },
+        ],
+      },
+    });
+
+    server.use(
+      http.post(`${API}/coupons`, async ({ request }) => {
+        if (failNext) {
+          failNext = false;
+          return HttpResponse.json(
+            {
+              statusCode: 422,
+              code: 'validation',
+              message: 'Validation failed',
+              errors: { code: ['Code rejected'] },
+            },
+            { status: 422 },
+          );
+        }
+        const body = (await request.json()) as Record<string, unknown>;
+        postedBodies.push(body);
+        return HttpResponse.json({ id: postedBodies.length, ...body }, { status: 201 });
+      }),
+    );
+
+    router.pathname = '/admin/coupons/create';
+    render(
+      <ThemeProvider attribute="class">
+        <FilaPanel apiUrl={API} resources={[coupons]} queryClient={createFilaQueryClient()}>
+          <WarnProbe />
+          <ResourceForm resource={coupons} action="create" redirect={false} />
+        </FilaPanel>
+      </ThemeProvider>,
+    );
+
+    const code = screen.getByLabelText('Code') as HTMLInputElement;
+    const amount = screen.getByLabelText('Amount') as HTMLInputElement;
+    await user.type(code, 'SAVE');
+    await user.type(amount, '12');
+    expect(screen.getByTestId('warn-when').textContent).toBe('true');
+
+    // Attempt 1 fails with 422 → Refine's `warnWhen` stays re-synced to `true` (N5).
+    await user.click(screen.getByRole('button', { name: 'Create' }));
+    expect(await screen.findByText('Code rejected')).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId('warn-when').textContent).toBe('true'));
+
+    // Attempt 2 succeeds with `redirect={false}` → raw values sent (no double transform, N1),
+    // form resets to empty create defaults, and editing again re-arms the unsaved guard (N4).
+    await user.click(screen.getByRole('button', { name: 'Create' }));
+    await waitFor(() => expect(postedBodies).toEqual([{ code: 'SAVE', amount: 12 }]));
+    await waitFor(() => expect(code.value).toBe(''));
+    expect(amount.value).toBe('');
+    expect(screen.getByTestId('warn-when').textContent).toBe('false');
+
+    await user.type(code, 'NEXT');
+    await waitFor(() => expect(screen.getByTestId('warn-when').textContent).toBe('true'));
+    const unload = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(unload);
+    expect(unload.defaultPrevented).toBe(true);
   });
 });

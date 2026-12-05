@@ -218,16 +218,16 @@ export function extractEmbeddedRelationOption(
   return { value: foreignKeyValue, label };
 }
 
-/** Converts an ISO 8601 UTC string to a `datetime-local` input string (`YYYY-MM-DDTHH:mm`). */
+/** Converts an ISO 8601 UTC string to a `datetime-local` input string (`YYYY-MM-DDTHH:mm:ss`). */
 export function toDateTimeLocalInput(iso: unknown): string {
   if (typeof iso !== 'string' || iso.trim() === '') return '';
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '';
   const pad = (n: number) => String(n).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
 }
 
-/** Converts a `datetime-local` input string (`YYYY-MM-DDTHH:mm`) to an ISO 8601 UTC string. */
+/** Converts a `datetime-local` input string (`YYYY-MM-DDTHH:mm[:ss]`) to an ISO 8601 UTC string. */
 export function fromDateTimeLocalInput(local: string): string | null {
   if (!local.trim()) return null;
   const date = new Date(local);

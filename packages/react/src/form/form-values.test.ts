@@ -203,11 +203,28 @@ describe('form-values helpers', () => {
     expect(extractEmbeddedRelationOption(invoices, 'customer', null, {})).toBeNull();
   });
 
-  it('round-trips datetime-local strings cleanly', () => {
-    const iso = fromDateTimeLocalInput('2026-12-05T14:30');
-    expect(iso).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
-    expect(toDateTimeLocalInput(iso)).toBe('2026-12-05T14:30');
+  it('round-trips datetime-local strings cleanly including seconds and non-UTC timezones (N7)', () => {
+    const iso = fromDateTimeLocalInput('2026-12-05T14:30:45');
+    expect(iso).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:45\.000Z$/);
+    expect(toDateTimeLocalInput(iso)).toBe('2026-12-05T14:30:45');
+    expect(fromDateTimeLocalInput('2026-12-05T14:30')).toMatch(
+      /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:00\.000Z$/,
+    );
     expect(fromDateTimeLocalInput('')).toBeNull();
     expect(toDateTimeLocalInput('not-a-date')).toBe('');
+
+    const previousTz = process.env.TZ;
+    try {
+      process.env.TZ = 'America/New_York';
+      // EST (UTC-5) in December preserves seconds without truncating to :00.
+      expect(toDateTimeLocalInput('2026-12-05T19:30:45.000Z')).toBe('2026-12-05T14:30:45');
+      expect(fromDateTimeLocalInput('2026-12-05T14:30:45')).toBe('2026-12-05T19:30:45.000Z');
+      // EDT (UTC-4) in July.
+      expect(toDateTimeLocalInput('2026-07-15T18:15:30.000Z')).toBe('2026-07-15T14:15:30');
+      expect(fromDateTimeLocalInput('2026-07-15T14:15:30')).toBe('2026-07-15T18:15:30.000Z');
+    } finally {
+      if (previousTz === undefined) delete process.env.TZ;
+      else process.env.TZ = previousTz;
+    }
   });
 });

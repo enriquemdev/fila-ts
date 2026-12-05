@@ -307,6 +307,7 @@ function renderControl({
           name={rhf.name}
           ref={rhf.ref}
           type="datetime-local"
+          step="1"
           placeholder={field.placeholder}
           disabled={disabled}
           aria-invalid={invalid || undefined}

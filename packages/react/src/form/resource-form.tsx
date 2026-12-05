@@ -2,7 +2,12 @@
 
 import type { AnyResource, RecordId } from '@fila-ts/core';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { type BaseRecord, type RedirectAction, useForm as useRefineForm } from '@refinedev/core';
+import {
+  type BaseRecord,
+  type RedirectAction,
+  useForm as useRefineForm,
+  useWarnAboutChange,
+} from '@refinedev/core';
 import { cn } from 'cn';
 import { CircleAlertIcon } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -110,9 +115,13 @@ export function ResourceForm({
   const resolver = useMemo<Resolver<FormValues>>(() => {
     const schema = action === 'create' ? resource.input : resource.update;
     // Zod 4 `ObjectSchema` satisfies `@hookform/resolvers/zod` at runtime; cast bridges generic variance.
-    return zodResolver(schema as never) as unknown as Resolver<FormValues>;
+    // `raw: true` validates without double-applying non-idempotent zod transforms on client + server (N1).
+    return zodResolver(schema as never, undefined, {
+      raw: true,
+    }) as unknown as Resolver<FormValues>;
   }, [action, resource.input, resource.update]);
 
+  const { setWarnWhen } = useWarnAboutChange();
   const [serverFormErrors, setServerFormErrors] = useState<readonly string[]>([]);
   const [savedRedirecting, setSavedRedirecting] = useState(false);
   const [serverUpdated, setServerUpdated] = useState(false);
@@ -194,12 +203,14 @@ export function ResourceForm({
 
   onMutationSuccessRef.current = (data) => {
     setServerUpdated(false);
-    setSavedRedirecting(true);
+    if (redirect !== false) {
+      setSavedRedirecting(true);
+    }
     if (action === 'edit' && data?.data) {
       const next = recordToFormValues(resource, data.data as Record<string, unknown>);
       lastServerSnapshotRef.current = JSON.stringify(next);
       reset(next, FULL_RESET);
-    } else if (redirect === false) {
+    } else if (action === 'create') {
       reset(createDefaultValues(resource), FULL_RESET);
     }
   };
@@ -327,12 +338,16 @@ export function ResourceForm({
     const payload = action === 'edit' ? pickDirtyPatch(values, dirtyFields, resource) : values;
     try {
       const result = await onFinish(payload);
-      if (result !== undefined) {
+      if (result !== undefined && redirect !== false) {
         setSavedRedirecting(true);
       }
     } catch {
-      // `onMutationError` maps field and form errors; keep `isDirty` so the unsaved guard stays on.
+      // `onMutationError` maps field and form errors; Refine's `onFinish` resets `warnWhen`
+      // before running the mutation, so re-sync it while the form remains dirty (N5).
       setSavedRedirecting(false);
+      if (warnWhenUnsavedChanges && dirtyRef.current) {
+        setWarnWhen(true);
+      }
     }
   });
 
