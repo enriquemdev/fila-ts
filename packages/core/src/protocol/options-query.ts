@@ -133,7 +133,8 @@ export function parseOptionsQuery(
       ids = [...seen];
     }
   }
-  if (raw.search !== undefined && raw.ids !== undefined) {
+  // A blank `search` counts as absent (as `?search=` does), so `?search=%20&ids=1` is fine (N1).
+  if (raw.search?.trim() && raw.ids !== undefined) {
     fail('ids', '`search` and `ids` cannot be combined');
   }
 

@@ -40,6 +40,11 @@ describe('parseOptionsQuery', () => {
     expect(parse('search=&ids=')).toEqual({ searchTerms: [] });
   });
 
+  it('a blank search is absent, also next to ids (WP1.2 review N1)', () => {
+    expect(parse('search=%20%20&ids=1')).toEqual({ searchTerms: [], ids: [1] });
+    expect(parse('search=&ids=1')).toEqual({ searchTerms: [], ids: [1] });
+  });
+
   it('search: trimmed, split into unique terms (or one term)', () => {
     expect(parse('search=%20Ada%20%20love%20ada%20')).toEqual({
       search: 'Ada  love ada',
