@@ -309,3 +309,36 @@ Condiciones, antes de cerrar la primera lane de Fase 2 (las tres son baratas y l
 
 Los nits (N1–N5) y los pendientes de §4 pueden ir en cualquier lane de Fase 2 o en la preparación de la
 publicación.
+
+## 7. Correcciones
+
+> Rama `gate/f1-fixes` (sobre `review/f1-gate-claude`). Cada arreglo lleva un test que falla sin él
+> (comprobado revirtiendo el cambio de código y dejando el test).
+
+| Hallazgo | Arreglo | Test |
+|---|---|---|
+| **I2** `getUser` falsy | `FilaGuard` responde 401 a cualquier valor falsy (`null`, `undefined`, `false`, `0`, `''`, `NaN`, `0n`), no solo a `null`/`undefined`. Protocol §11.1 y la doc de `GetUser` lo dicen. Un valor truthy (incluidos primitivos) se acepta tal cual: la forma del usuario sigue siendo del host | `packages/nest/src/module/fila.guard.test.ts` (nuevo): 6 de los 9 casos fallan sin el arreglo |
+| **I1** FK sin `belongsTo` | Estructural: con metadata, una clave de `input`/`update` que es la FK de una relación to-one del modelo sin `belongsTo` que la declare da `ResourceDefinitionError` al arrancar, con un mensaje que pide declarar `belongsTo` o quitarla. Así toda FK aceptada en el cuerpo pasa por el scope del destino. **FKs que añade un hook**: decisión de documentarlo, no de revalidar (protocol §11.3): el hook es código de host de confianza dentro de la transacción y puede escribir legítimamente una FK que el scope `options` del destino no listaría (p. ej. `createdById`); revalidar rompería ese uso. Un hook que deriva una FK de datos del cliente la comprueba él (tiene `tx`) | `whitelist.test.ts` (input, update, con `belongsTo`, sin el campo, sin metadata) y `apps/example-api/test/fila-startup.e2e-spec.ts`: el `raw-orders` del probe ya no arranca |
+| **I3** nulabilidad | Con metadata, `deriveWhitelist` rechaza que `.nullable()`/`.optional()` de una clave del `schema` no coincida con `isRequired` de la columna, en los dos sentidos, con mensaje que dice qué quitar o añadir (protocol §3). Los campos de relación y las listas quedan fuera | `whitelist.test.ts` (ambos sentidos, y sin metadata no es error); `apps/example-resources/src/resources.test.ts`: para cada uno de los 4 resources, invertir la nulabilidad de cada campo del schema hace fallar el arranque, y los 4 arrancan tal cual (ya cubierto) |
+| **N1** oráculo `unique`/FK | Documentado en protocol §11.2 | (doc) |
+| **N2** `/api/health` | `{ status, database: { connected }, fila }`, sin conteos | `health.controller.spec.ts`, `health.e2e-spec.ts` |
+| **N5** texto de `JSON.parse` | Un 400 cuya causa es un `SyntaxError` del body parser responde `Malformed JSON body` | `exception.filter.test.ts` y `fila.e2e-spec.ts` |
+
+Efecto lateral: la fixture `order-filters` de `compile.e2e-spec.ts` (nest) declaraba `customerId` en `input`
+sin `relations`; ahora declara `orders.relations`.
+
+**Pendiente (no bloquea)**:
+- N3 (cabeceras de seguridad / `X-Powered-By` en la app de ejemplo) y N4 (límite efectivo de la URL, 431): sin tocar.
+- Los pendientes de §4 siguen como estaban.
+- Con I1 cerrado, la regla del gate "una FK solo se escribe a través de `belongsTo`" es un error de arranque,
+  no una convención: la DSL de Fase 3 debería generarla desde un solo sitio.
+
+### Verificación
+
+Postgres nativo de DBngin (`:5432`), BD `fila_test_f1fix` (y `fila_dev_f1fix` para el `.env` temporal), borradas al
+terminar; `fila_dev`/`fila_test` no se tocaron.
+
+| Comando | Resultado |
+|---|---|
+| `pnpm turbo build typecheck lint test --force` | **27/27 OK**: core 477, nest 301, react 368, example-resources 29, contract-tests 3, example-api 1 |
+| `E2E_API_PORT=4730 E2E_WEB_PORT=3730 E2E_NEXT_DIST_DIR=.next-e2e-f1fix pnpm e2e` | **7/7 OK**: `@fila-ts/nest` 68/68, `@fila-ts/example-api` 130/130, Playwright 34/34. Se revirtió el cambio de Next en `apps/example-web/tsconfig.json` |
