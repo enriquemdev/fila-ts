@@ -324,6 +324,14 @@ publicación.
 | **N2** `/api/health` | `{ status, database: { connected }, fila }`, sin conteos | `health.controller.spec.ts`, `health.e2e-spec.ts` |
 | **N5** texto de `JSON.parse` | Un 400 cuya causa es un `SyntaxError` del body parser responde `Malformed JSON body` | `exception.filter.test.ts` y `fila.e2e-spec.ts` |
 
+**Hallazgos de la revisión de Gemini** (`docs/reviews/F1-gate-gemini.md`, en la rama `review/f1-gate-gemini`; su I3 es el I2 de esta revisión, su I4 e I6 son del frontend y los trata otra lane):
+
+| Hallazgo | Arreglo | Test |
+|---|---|---|
+| **Gemini I1** 404/400/413 antes de 401 bajo `/api/admin` | Dos piezas. (1) Por defecto, `FilaModule` añade al final un controlador de fallback por el prefijo (con `path: ''`, uno por resource, para no capturar el resto de la app) con `FilaGuard`: una ruta desconocida es 401 sin usuario y 404 con el cuerpo del protocolo con usuario; cierra el oráculo de enumeración de resources. (2) `FilaAuthMiddleware` (opt-in, exportado): `app.use(app.get(FilaAuthMiddleware).handler)` antes de `init()` y después de CORS responde 401 antes del body parser (Nest lo registra en `app.init()`, antes de cualquier guard o middleware de módulo, así que el módulo no puede adelantarse por sí solo). `FilaGuard` reutiliza el usuario: `getUser` corre una vez. Un error de `getUser` en el middleware se contesta con el mismo cuerpo que en el guard. La app de ejemplo lo instala en `configureApp`. Sin instalarlo, queda un 400/413 de un cuerpo inválido sin usuario, que no revela ningún resource (el parser es global); protocol §1 y §11.1 lo documentan | `apps/example-api/test/fila-auth-order.e2e-spec.ts` (nuevo, 28 casos, con y sin middleware, `path` `admin` y `''`); `fila.module.test.ts` |
+| **Gemini I2** P2002 de otro modelo / columnas ocultas | `prismaErrorToFilaError(error, metadata, scope?)`: con un `UniqueScope` `{ model, fields }` (el modelo del resource llamado y las claves de su `input`/`update`; lo fija `FilaGuard` por petición y lo lee `FilaExceptionFilter`), un P2002 de otro modelo (un hook que escribe en otra tabla) o con alguna columna fuera de esas claves va a `errors._form` con el mensaje genérico, sin nombrar columnas. Cierra WP1.2 N2. Sin scope (hosts que mapean ellos mismos) no cambia | `errors.test.ts` (5), `exception.filter.test.ts` (3), `apps/example-api/test/fila-unique.e2e-spec.ts` (hook sobre `Customer.email` desde `POST /orders`) |
+| **Gemini I5** `FormField.disabled` | Decidido: documentarlo y avisar en desarrollo. JSDoc de `FieldBase.disabled`, `packages/core/README.md` y `docs/usage.md`: es solo visual; un campo de solo lectura se deja fuera de `input`/`update` o se rechaza en un hook. `defineResource` hace `console.warn` (fuera de `NODE_ENV=production`) por cada campo `disabled` que sigue en `input`/`update`, diciendo en cuál | `define-resource.test.ts` (3) |
+
 Efecto lateral: la fixture `order-filters` de `compile.e2e-spec.ts` (nest) declaraba `customerId` en `input`
 sin `relations`; ahora declara `orders.relations`.
 
@@ -340,5 +348,5 @@ terminar; `fila_dev`/`fila_test` no se tocaron.
 
 | Comando | Resultado |
 |---|---|
-| `pnpm turbo build typecheck lint test --force` | **27/27 OK**: core 477, nest 301, react 368, example-resources 29, contract-tests 3, example-api 1 |
-| `E2E_API_PORT=4730 E2E_WEB_PORT=3730 E2E_NEXT_DIST_DIR=.next-e2e-f1fix pnpm e2e` | **7/7 OK**: `@fila-ts/nest` 68/68, `@fila-ts/example-api` 130/130, Playwright 34/34. Se revirtió el cambio de Next en `apps/example-web/tsconfig.json` |
+| `pnpm turbo build typecheck lint test --force` | **27/27 OK**: core 480, nest 309, react 368, example-resources 29, contract-tests 3, example-api 1 |
+| `E2E_API_PORT=4730 E2E_WEB_PORT=3730 E2E_NEXT_DIST_DIR=.next-e2e-f1fix pnpm e2e` | **7/7 OK**: `@fila-ts/nest` 68/68, `@fila-ts/example-api` 161/161, Playwright 34/34. Se revirtió el cambio de Next en `apps/example-web/tsconfig.json` |
