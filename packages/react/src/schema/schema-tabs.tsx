@@ -103,7 +103,8 @@ export function SchemaTabs<L extends { readonly type: string }, C>({
               value={key}
               data-slot="schema-tab"
               className={cn(
-                'inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 font-medium text-sm outline-none transition-colors',
+                // `text-foreground/70`, not `text-muted-foreground`: the list is `bg-muted` (WCAG AA).
+                'inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 font-medium text-foreground/70 text-sm outline-none transition-colors',
                 'hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50',
                 'data-active:bg-background data-active:text-foreground data-active:shadow-xs',
               )}

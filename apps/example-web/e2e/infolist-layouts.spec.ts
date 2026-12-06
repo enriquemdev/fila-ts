@@ -78,22 +78,26 @@ const steps = (page: Page) => page.getByRole('navigation', { name: 'Steps' });
 
 async function expectNoAxeViolations(page: Page, label: string) {
   await page.addScriptTag({ content: axeSource });
-  const violations = await page.evaluate(async () => {
-    // biome-ignore lint/suspicious/noExplicitAny: axe is injected as a global.
-    const axe = (window as any).axe;
-    const result = await axe.run(document.querySelector('main'), {
-      runOnly: {
-        type: 'tag',
-        values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'best-practice'],
-      },
-      rules: { 'label-content-name-mismatch': { enabled: true } },
+  for (const scheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    const violations = await page.evaluate(async () => {
+      // biome-ignore lint/suspicious/noExplicitAny: axe is injected as a global.
+      const axe = (window as any).axe;
+      const result = await axe.run(document.querySelector('main'), {
+        runOnly: {
+          type: 'tag',
+          values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'best-practice'],
+        },
+        rules: { 'label-content-name-mismatch': { enabled: true } },
+      });
+      return result.violations.map(
+        (v: { id: string; nodes: { target: string[] }[] }) =>
+          `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`,
+      );
     });
-    return result.violations.map(
-      (v: { id: string; nodes: { target: string[] }[] }) =>
-        `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`,
-    );
-  });
-  expect(violations, label).toEqual([]);
+    expect(violations, `${label} (${scheme})`).toEqual([]);
+  }
+  await page.emulateMedia({ colorScheme: 'light' });
 }
 
 test('view of an order: sections, copyable reference and a link to the customer', async ({

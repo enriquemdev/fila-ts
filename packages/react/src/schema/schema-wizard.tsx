@@ -240,8 +240,10 @@ export function SchemaWizard<L extends { readonly type: string }, C>({
                       'inline-flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm transition-colors outline-none',
                       'focus-visible:ring-3 focus-visible:ring-ring/50',
                       'disabled:pointer-events-none disabled:opacity-50',
+                      // The description inherits this color: muted text on a tinted background
+                      // would fall below WCAG AA contrast.
                       isCurrent
-                        ? 'bg-primary/10 font-medium text-foreground'
+                        ? 'bg-muted font-medium text-foreground'
                         : 'text-muted-foreground hover:bg-muted hover:text-foreground',
                     )}
                   >
@@ -273,9 +275,7 @@ export function SchemaWizard<L extends { readonly type: string }, C>({
                         )}
                       </span>
                       {item.step.description && (
-                        <span className="font-normal text-muted-foreground text-xs">
-                          {item.step.description}
-                        </span>
+                        <span className="font-normal text-xs">{item.step.description}</span>
                       )}
                     </span>
                   </button>
