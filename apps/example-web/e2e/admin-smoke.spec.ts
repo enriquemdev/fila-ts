@@ -125,7 +125,11 @@ for (const r of resources) {
     await expect(heading).toHaveText(r.pluralLabel);
 
     // Create
-    await page.getByRole('link', { name: `New ${r.label.toLowerCase()}` }).click();
+    // `.first()`: with an empty list the empty state adds a second "New …" link (WP2.1 review N6).
+    await page
+      .getByRole('link', { name: `New ${r.label.toLowerCase()}` })
+      .first()
+      .click();
     await expect(page).toHaveURL(new RegExp(`/admin/${r.name}/create$`));
     await expect(heading).toHaveText(`Create ${r.label.toLowerCase()}`);
     await r.fill(page);

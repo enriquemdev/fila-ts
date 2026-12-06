@@ -76,3 +76,11 @@ Ninguno.
 ## 4. Decisión
 
 **MERGE tras I1**: `RepeatableRead` en `update`/`remove` (al menos con policy) + e2e de regresión. N1–N7 no bloquean: N1, N2 y N6 son baratos de hacer ya; N3, N4 y N5 pasan como relevo a 2.4, 2.2/2.3 o Fase 3 y conviene anotarlos en WORKPLAN §7 al integrar.
+
+## Correcciones (orquestador)
+
+| Hallazgo | Arreglo |
+|---|---|
+| **I1** | `update` y `remove` corren en `RepeatableRead` (`RECORD_ISOLATION` en `resource.service.ts`), como `bulkDelete`: un cambio concurrente entre la decisión de la policy y la escritura es P2034 → 409 y el registro queda intacto. Regresión en `fila-policy-rules.e2e-spec.ts` (usuario `racer`: la regla decide y otra conexión cambia el registro antes de escribir); ambos tests fallan sin el arreglo. |
+| **N6** | `admin-smoke.spec.ts`: el enlace "New …" se elige con `.first()` (la lista vacía añade un segundo enlace). e2e completo tras I1 y N6: API 195/195, Playwright 40/40. |
+| N1–N5, N7 | Sin cambios en esta lane. N3, N4 y N5 pasan como relevo: N4 a 2.4 (`applyFormRules` en lugar de `dropDeniedFields`), N5 a 2.3/2.2 (guarda de `show` con `view: false`), N3 a Fase 3 (`viewAny` del destino al escribir una FK). |
