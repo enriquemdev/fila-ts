@@ -435,6 +435,10 @@ excepciones:
   declare es un `ResourceDefinitionError` al arrancar ("declare `belongsTo` o quítela del input"). Así toda
   FK aceptada en una escritura pasa por la comprobación del scope del destino (arriba).
 - `undefined` = sin restricción. Si lanza, la petición se aborta.
+- **Restricciones de la base de datos** (Gate F1 N1): un `unique` (422) o una clave foránea (409) se
+  comprueban en la base de datos, no en el scope: pueden revelar que existe un registro fuera de él (un
+  email repetido de otro tenant). Es inherente a los constraints; un host que no pueda aceptarlo lo trata en
+  un hook.
 - **Lecturas a través de una relación** (decisión v0, revisión WP1.0 I6): la relación embebida en el
   record (`customer: { id, name }`) y los filtros, el orden y la búsqueda por `rel.campo` aplican **solo
   el scope del resource padre**, no el del destino. La coherencia la garantiza la validación de claves
