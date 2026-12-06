@@ -1,6 +1,13 @@
 'use client';
 
-import type { AnyResource, FormField, RecordId, RelationOption } from '@fila-ts/core';
+import type {
+  AnyResource,
+  FieldState,
+  FormField,
+  RecordId,
+  RelationOption,
+  SelectOption,
+} from '@fila-ts/core';
 import { useId, useState } from 'react';
 import { type Control, Controller } from 'react-hook-form';
 import { isDateOnly } from '../ui/date-only.ts';
@@ -29,6 +36,8 @@ export interface FormFieldRendererProps {
   /** Embedded relation option for `belongsTo` initial label before `?ids=` finishes. */
   initialRelationOption?: RelationOption | null;
   disabled?: boolean;
+  /** Fixed-point evaluated state from `@fila-ts/core`'s `resolveFormState` (WP2.3). */
+  fieldState?: FieldState;
 }
 
 /**
@@ -42,15 +51,26 @@ export function FormFieldRenderer({
   action,
   initialRelationOption = null,
   disabled: formDisabled = false,
+  fieldState: resolvedState,
 }: FormFieldRendererProps) {
   const inputId = useId();
   const descriptionId = useId();
   const errorId = useId();
 
+  if (resolvedState && !resolvedState.visible) {
+    return null;
+  }
+
   const meta = resolveFieldMeta(resource, field);
   const disabled = Boolean(
-    formDisabled || field.disabled || (action === 'edit' && !meta.updatable),
+    formDisabled ||
+      (resolvedState ? resolvedState.disabled : field.disabled === true) ||
+      (action === 'edit' && !meta.updatable),
   );
+  const selectOptions =
+    field.type === 'select' && resolvedState?.options !== undefined
+      ? resolvedState.options
+      : undefined;
 
   return (
     <Controller
@@ -106,6 +126,7 @@ export function FormFieldRenderer({
               describedBy,
               rhf,
               initialRelationOption,
+              selectOptions,
             })}
             {field.helperText && (
               <FieldDescription id={descriptionId}>{field.helperText}</FieldDescription>
@@ -134,6 +155,7 @@ interface RenderControlArgs {
     ref: React.Ref<never>;
   };
   initialRelationOption: RelationOption | null;
+  selectOptions: readonly SelectOption[] | undefined;
 }
 
 function renderControl({
@@ -146,6 +168,7 @@ function renderControl({
   describedBy,
   rhf,
   initialRelationOption,
+  selectOptions,
 }: RenderControlArgs) {
   switch (field.type) {
     case 'text':
@@ -238,7 +261,7 @@ function renderControl({
     }
 
     case 'select': {
-      const options = resolveSelectOptions(resource, field);
+      const options = selectOptions ?? resolveSelectOptions(resource, field);
       const items = meta.info.nullable
         ? [{ value: EMPTY_SELECT_SENTINEL, label: field.placeholder ?? 'None' }, ...options]
         : options;

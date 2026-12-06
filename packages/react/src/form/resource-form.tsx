@@ -1,6 +1,13 @@
 'use client';
 
-import type { AnyResource, RecordId } from '@fila-ts/core';
+import {
+  type Ability,
+  type AnyResource,
+  type FormField,
+  isEmptyFormValue,
+  REQUIRED_MESSAGE,
+  type RecordId,
+} from '@fila-ts/core';
 import { zodResolver } from '@hookform/resolvers/zod';
 import {
   type BaseRecord,
@@ -10,9 +17,18 @@ import {
 } from '@refinedev/core';
 import { cn } from 'cn';
 import { CircleAlertIcon } from 'lucide-react';
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { type Resolver, useForm as useHookForm } from 'react-hook-form';
+import {
+  type FormEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { type FieldErrors, type Resolver, useForm as useHookForm, useWatch } from 'react-hook-form';
 import { type FilaHttpError, getFormErrors, isFilaHttpError } from '../data/errors.ts';
+import type { FilaIconRegistry } from '../layout/icon-registry.tsx';
 import { PageHeader } from '../layout/page-header.tsx';
 import { ErrorState, LoadingState } from '../layout/states.tsx';
 import { recordTitleOf } from '../panel/breadcrumbs.ts';
@@ -21,10 +37,12 @@ import { useFilaPageHeader } from '../panel/page-header.ts';
 import { FilaPageHeaderActions } from '../panel/page-header-actions.tsx';
 import { PanelLink } from '../panel/panel-link.tsx';
 import type { FilaRecordViewProps, FilaResourceViewProps } from '../panel/views.ts';
+import { formNodeVisibility, resolveClientFormState } from '../schema/form-state.ts';
+import { hasSurfaceLayout, isWizardSchema, SchemaRenderer } from '../schema/schema-renderer.tsx';
+import type { SchemaWizardController } from '../schema/schema-wizard.tsx';
 import { Button } from '../ui/button.tsx';
 import { buttonVariants } from '../ui/button-variants.ts';
 import { Card, CardContent, CardFooter } from '../ui/card.tsx';
-import { FieldGroup } from '../ui/field.tsx';
 import { Spinner } from '../ui/spinner.tsx';
 import { FormFieldRenderer } from './form-field-renderer.tsx';
 import {
@@ -61,6 +79,12 @@ export interface ResourceFormLabels {
   readonly serverUpdated?: string;
   /** Button label inside the server-updated notice. Default: `Reload latest`. */
   readonly reloadLatest?: string;
+  /** Previous step label in a wizard form. Default: `Previous`. */
+  readonly previousStep?: string;
+  /** Next step label in a wizard form. Default: `Next`. */
+  readonly nextStep?: string;
+  /** Accessible name of the wizard steps navigation. Default: `Steps`. */
+  readonly steps?: string;
 }
 
 export interface ResourceFormProps {
@@ -74,6 +98,12 @@ export interface ResourceFormProps {
   readonly redirect?: RedirectAction;
   /** Warn before navigating away with unsaved edits. Default `true`. */
   readonly warnWhenUnsavedChanges?: boolean;
+  /** Ability checker passed to `resolveFormState` for reactive closures. */
+  readonly can?: (ability: Ability) => boolean;
+  /** Field-write ability checker passed to `resolveFormState`. */
+  readonly canWriteField?: (name: string) => boolean;
+  /** Optional icon registry override for section/tab/wizard icons. */
+  readonly icons?: FilaIconRegistry;
   /** Custom top-bar actions rendered through `<FilaPageHeaderActions>`. */
   readonly headerActions?: ReactNode;
   /** Override built-in English strings (i18n). */
@@ -100,6 +130,9 @@ export function ResourceForm({
   id,
   redirect = 'list',
   warnWhenUnsavedChanges = true,
+  can,
+  canWriteField,
+  icons,
   headerActions,
   labels,
   className,
@@ -195,8 +228,33 @@ export function ResourceForm({
     reset,
     setError,
     setFocus,
-    formState: { isDirty, isSubmitting, dirtyFields },
+    trigger,
+    getValues,
+    getFieldState,
+    formState: { isDirty, isSubmitting, dirtyFields, errors },
   } = form;
+
+  // Evaluate field & layout closures with `@fila-ts/core`'s fixed-point `resolveFormState`
+  // (never `evaluateFormState`, docs/protocol.md §14.2).
+  const watchedValues = useWatch({ control });
+  const liveValues = useMemo<FormValues>(
+    () => ({ ...initialCreateValues, ...(serverValues ?? {}), ...watchedValues }),
+    [initialCreateValues, serverValues, watchedValues],
+  );
+  const clientFormState = useMemo(
+    () =>
+      resolveClientFormState(resource.form.schema, {
+        operation: action,
+        values: liveValues,
+        record,
+        schema: action === 'create' ? resource.input : undefined,
+        can,
+        canWriteField,
+      }),
+    [action, can, canWriteField, liveValues, record, resource.form.schema, resource.input],
+  );
+  const clientFormStateRef = useRef(clientFormState);
+  clientFormStateRef.current = clientFormState;
 
   const dirtyRef = useRef(isDirty);
   dirtyRef.current = isDirty;
@@ -205,9 +263,20 @@ export function ResourceForm({
   const lastRecordIdRef = useRef<RecordId | undefined>(id);
   const lastServerSnapshotRef = useRef<string | null>(null);
   const formErrorsBannerRef = useRef<HTMLDivElement>(null);
+  const wizardControllerRef = useRef<SchemaWizardController | null>(null);
+  const revealSeqRef = useRef(0);
+  const [revealLeaf, setRevealLeaf] = useState<{
+    readonly id: string;
+    readonly seq: number;
+  } | null>(null);
   const [pendingFocus, setPendingFocus] = useState<
     { kind: 'field'; name: string } | { kind: 'banner' } | null
   >(null);
+
+  const requestReveal = useCallback((fieldName: string) => {
+    revealSeqRef.current += 1;
+    setRevealLeaf({ id: fieldName, seq: revealSeqRef.current });
+  }, []);
 
   onMutationSuccessRef.current = (data) => {
     setServerUpdated(false);
@@ -249,6 +318,7 @@ export function ResourceForm({
     }
     setServerFormErrors(formErrors);
     if (firstErrorField !== null) {
+      requestReveal(firstErrorField);
       setPendingFocus({ kind: 'field', name: firstErrorField });
     } else if (formErrors.length > 0) {
       setPendingFocus({ kind: 'banner' });
@@ -341,8 +411,34 @@ export function ResourceForm({
   const cancelLabel = labels?.cancel ?? 'Cancel';
   const listHref = urls.list(resource);
 
+  const onInvalid = useCallback(
+    (formFieldErrors: FieldErrors<FormValues>) => {
+      const firstErrorField = fieldNames.find((name) => Boolean(formFieldErrors[name]));
+      if (firstErrorField) {
+        requestReveal(firstErrorField);
+        setPendingFocus({ kind: 'field', name: firstErrorField });
+      }
+    },
+    [fieldNames, requestReveal],
+  );
+
   const onSubmit = handleSubmit(async (values) => {
     setServerFormErrors([]);
+    // Enforce dynamic `required` rules from `resolveFormState` on writable fields before submit.
+    let firstRequiredError: string | null = null;
+    for (const state of clientFormStateRef.current.fields) {
+      if (!state.writable || !state.required) continue;
+      if (isEmptyFormValue(values[state.name])) {
+        setError(state.name, { type: 'required', message: REQUIRED_MESSAGE });
+        if (firstRequiredError === null) firstRequiredError = state.name;
+      }
+    }
+    if (firstRequiredError !== null) {
+      requestReveal(firstRequiredError);
+      setPendingFocus({ kind: 'field', name: firstRequiredError });
+      return;
+    }
+
     const payload = action === 'edit' ? pickDirtyPatch(values, dirtyFields, resource) : values;
     try {
       const result = await onFinish(payload);
@@ -357,7 +453,59 @@ export function ResourceForm({
         setWarnWhen(true);
       }
     }
-  });
+  }, onInvalid);
+
+  const wizardSchema = isWizardSchema(resource.form.schema);
+  const surfaceLayout = hasSurfaceLayout(resource.form.schema);
+  const containerWidth = surfaceLayout ? 'max-w-4xl' : 'max-w-2xl';
+
+  const errorLeafIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const key of Object.keys(errors)) {
+      if (errors[key]) ids.add(key);
+    }
+    return ids;
+  }, [errors]);
+
+  const validateWizardStep = useCallback(
+    async (leaves: readonly FormField[]): Promise<boolean> => {
+      const activeLeaves = leaves.filter((leaf) => {
+        const state = clientFormStateRef.current.byName.get(leaf.name);
+        return state ? state.visible && !state.disabled : true;
+      });
+      const stepNames = activeLeaves.map((leaf) => leaf.name);
+      if (stepNames.length === 0) return true;
+      const zodValid = await trigger(stepNames);
+      let firstFailed: string | null = null;
+      const currentValues = getValues();
+      for (const leaf of activeLeaves) {
+        const state = clientFormStateRef.current.byName.get(leaf.name);
+        if (state?.required && isEmptyFormValue(currentValues[leaf.name])) {
+          setError(leaf.name, { type: 'required', message: REQUIRED_MESSAGE });
+          if (firstFailed === null) firstFailed = leaf.name;
+        }
+      }
+      if (!zodValid || firstFailed !== null) {
+        const target = firstFailed ?? stepNames.find((name) => Boolean(getFieldState(name).error));
+        if (target) {
+          requestReveal(target);
+          setPendingFocus({ kind: 'field', name: target });
+        }
+        return false;
+      }
+      return true;
+    },
+    [getFieldState, getValues, requestReveal, setError, trigger],
+  );
+
+  const handleFormSubmit = (event: FormEvent<HTMLFormElement>) => {
+    if (wizardSchema && wizardControllerRef.current && !wizardControllerRef.current.isLastStep()) {
+      event.preventDefault();
+      void wizardControllerRef.current.next();
+      return;
+    }
+    void onSubmit(event);
+  };
 
   // Top-bar actions rendered via portal inside the page's React subtree (WP1.3b I2).
   const topBarActions =
@@ -375,7 +523,7 @@ export function ResourceForm({
     const error = query.error;
     const isNotFound = isFilaHttpError(error) && error.statusCode === 404;
     return (
-      <div className={cn('mx-auto flex w-full max-w-2xl flex-col gap-4', className)}>
+      <div className={cn('mx-auto flex w-full flex-col gap-4', containerWidth, className)}>
         <PageHeader title={title} />
         <ErrorState
           title={
@@ -397,101 +545,175 @@ export function ResourceForm({
 
   const isLoadingRecord = action === 'edit' && (query?.isLoading || !record);
 
+  const statusBanners = (
+    <>
+      {serverUpdated && (
+        <div
+          role="status"
+          data-slot="server-updated-notice"
+          className="flex items-center justify-between gap-3 rounded-lg border border-border bg-muted/50 px-3 py-2 text-muted-foreground text-sm"
+        >
+          <span>
+            {labels?.serverUpdated ??
+              'This record was updated on the server. Your unsaved changes have been kept.'}
+          </span>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              if (serverValues) {
+                reset(serverValues, FULL_RESET);
+                setServerUpdated(false);
+              }
+            }}
+          >
+            {labels?.reloadLatest ?? 'Reload latest'}
+          </Button>
+        </div>
+      )}
+      {serverFormErrors.length > 0 && (
+        <div
+          ref={formErrorsBannerRef}
+          tabIndex={-1}
+          role="alert"
+          data-slot="form-errors"
+          className="flex items-start gap-2.5 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-destructive text-sm outline-none focus-visible:ring-3 focus-visible:ring-destructive/30"
+        >
+          <CircleAlertIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
+          {serverFormErrors.length === 1 ? (
+            <p>{serverFormErrors[0]}</p>
+          ) : (
+            <ul className="list-inside list-disc space-y-1">
+              {serverFormErrors.map((message, index) => (
+                // biome-ignore lint/suspicious/noArrayIndexKey: server may emit duplicate form messages (N9).
+                <li key={`${index}-${message}`}>{message}</li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </>
+  );
+
+  const cancelButton = (
+    <PanelLink href={listHref} className={buttonVariants({ variant: 'outline' })}>
+      {cancelLabel}
+    </PanelLink>
+  );
+
+  const submitButton = (
+    <Button type="submit" disabled={isLoadingRecord || formLoading || isSubmitting}>
+      {(formLoading || isSubmitting) && <Spinner aria-hidden data-icon="inline-start" />}
+      {submitLabel}
+    </Button>
+  );
+
+  const schemaContent = (
+    <SchemaRenderer
+      nodes={resource.form.schema}
+      isNodeVisible={formNodeVisibility(clientFormState)}
+      getLeafKey={(field) => field.name}
+      getLeafId={(field) => field.name}
+      errorLeafIds={errorLeafIds}
+      revealLeaf={revealLeaf}
+      keepMounted
+      icons={icons}
+      wizard={
+        wizardSchema
+          ? {
+              validateStep: validateWizardStep,
+              submitAction: submitButton,
+              cancelAction: cancelButton,
+              controllerRef: wizardControllerRef,
+              nextSubmits: true,
+              labels: {
+                previous: labels?.previousStep,
+                next: labels?.nextStep,
+                steps: labels?.steps,
+              },
+            }
+          : undefined
+      }
+      renderLeaf={(field) =>
+        clientFormState.byName.get(field.name)?.visible !== false && (
+          <FormFieldRenderer
+            resource={resource}
+            field={field}
+            control={control}
+            action={action}
+            disabled={isSubmitting}
+            fieldState={clientFormState.byName.get(field.name)}
+            initialRelationOption={
+              field.type === 'belongsTo' && record
+                ? extractEmbeddedRelationOption(
+                    resource,
+                    field.relation,
+                    record[field.name],
+                    record,
+                  )
+                : null
+            }
+          />
+        )
+      }
+    />
+  );
+
   return (
-    <div className={cn('mx-auto flex w-full max-w-2xl flex-col gap-4', className)}>
+    <div className={cn('mx-auto flex w-full flex-col gap-4', containerWidth, className)}>
       {topBarActions && <FilaPageHeaderActions>{topBarActions}</FilaPageHeaderActions>}
       <PageHeader title={title} />
-      <Card>
-        <form noValidate aria-label={title} onSubmit={onSubmit}>
-          <CardContent className="flex flex-col gap-4 pt-6 pb-4">
-            {serverUpdated && (
-              <div
-                role="status"
-                data-slot="server-updated-notice"
-                className="flex items-center justify-between gap-3 rounded-lg border border-border bg-muted/50 px-3 py-2 text-muted-foreground text-sm"
-              >
-                <span>
-                  {labels?.serverUpdated ??
-                    'This record was updated on the server. Your unsaved changes have been kept.'}
-                </span>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => {
-                    if (serverValues) {
-                      reset(serverValues, FULL_RESET);
-                      setServerUpdated(false);
-                    }
-                  }}
-                >
-                  {labels?.reloadLatest ?? 'Reload latest'}
-                </Button>
-              </div>
-            )}
-            {serverFormErrors.length > 0 && (
-              <div
-                ref={formErrorsBannerRef}
-                tabIndex={-1}
-                role="alert"
-                data-slot="form-errors"
-                className="flex items-start gap-2.5 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-destructive text-sm outline-none focus-visible:ring-3 focus-visible:ring-destructive/30"
-              >
-                <CircleAlertIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
-                {serverFormErrors.length === 1 ? (
-                  <p>{serverFormErrors[0]}</p>
-                ) : (
-                  <ul className="list-inside list-disc space-y-1">
-                    {serverFormErrors.map((message, index) => (
-                      // biome-ignore lint/suspicious/noArrayIndexKey: server may emit duplicate form messages (N9).
-                      <li key={`${index}-${message}`}>{message}</li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            )}
-            {isLoadingRecord ? (
-              <LoadingState
-                variant="skeleton"
-                rows={Math.max(3, resource.form.fields.length)}
-                label={`Loading ${resource.label.toLowerCase()}…`}
-              />
-            ) : (
-              <FieldGroup>
-                {resource.form.fields.map((field) => (
-                  <FormFieldRenderer
-                    key={field.name}
-                    resource={resource}
-                    field={field}
-                    control={control}
-                    action={action}
-                    disabled={isSubmitting}
-                    initialRelationOption={
-                      field.type === 'belongsTo' && record
-                        ? extractEmbeddedRelationOption(
-                            resource,
-                            field.relation,
-                            record[field.name],
-                            record,
-                          )
-                        : null
-                    }
-                  />
-                ))}
-              </FieldGroup>
-            )}
-          </CardContent>
-          <CardFooter className="justify-end gap-2">
-            <PanelLink href={listHref} className={buttonVariants({ variant: 'outline' })}>
-              {cancelLabel}
-            </PanelLink>
-            <Button type="submit" disabled={isLoadingRecord || formLoading || isSubmitting}>
-              {(formLoading || isSubmitting) && <Spinner aria-hidden data-icon="inline-start" />}
-              {submitLabel}
-            </Button>
-          </CardFooter>
+      {surfaceLayout ? (
+        <form
+          noValidate
+          aria-label={title}
+          onSubmit={handleFormSubmit}
+          className="flex flex-col gap-6"
+        >
+          {statusBanners}
+          {isLoadingRecord ? (
+            <Card>
+              <CardContent className="pt-6 pb-4">
+                <LoadingState
+                  variant="skeleton"
+                  rows={Math.max(3, resource.form.fields.length)}
+                  label={`Loading ${resource.label.toLowerCase()}…`}
+                />
+              </CardContent>
+            </Card>
+          ) : (
+            schemaContent
+          )}
+          {!wizardSchema && (
+            <div className="flex items-center justify-end gap-2">
+              {cancelButton}
+              {submitButton}
+            </div>
+          )}
         </form>
-      </Card>
+      ) : (
+        <Card>
+          <form noValidate aria-label={title} onSubmit={handleFormSubmit}>
+            <CardContent className="flex flex-col gap-4 pt-6 pb-4">
+              {statusBanners}
+              {isLoadingRecord ? (
+                <LoadingState
+                  variant="skeleton"
+                  rows={Math.max(3, resource.form.fields.length)}
+                  label={`Loading ${resource.label.toLowerCase()}…`}
+                />
+              ) : (
+                schemaContent
+              )}
+            </CardContent>
+            <CardFooter className="justify-end gap-2">
+              {cancelButton}
+              {submitButton}
+            </CardFooter>
+          </form>
+        </Card>
+      )}
     </div>
   );
 }

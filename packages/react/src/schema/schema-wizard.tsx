@@ -48,6 +48,12 @@ export interface SchemaWizardConfig<L> {
   };
   /** Imperative controller (lets a parent form intercept Enter on non-final steps). */
   readonly controllerRef?: RefObject<SchemaWizardController | null>;
+  /**
+   * Render "Next" as a submit button, so Enter in a field advances the wizard (implicit form
+   * submission). The host form's `onSubmit` MUST call `controllerRef.current.next()` instead of
+   * submitting while `isLastStep()` is false.
+   */
+  readonly nextSubmits?: boolean;
 }
 
 export interface SchemaWizardProps<L extends { readonly type: string }, C> {
@@ -308,7 +314,11 @@ export function SchemaWizard<L extends { readonly type: string }, C>({
           {isLastStep ? (
             config?.submitAction
           ) : (
-            <Button type="button" disabled={validating} onClick={() => void goNext()}>
+            <Button
+              type={config?.nextSubmits ? 'submit' : 'button'}
+              disabled={validating}
+              onClick={config?.nextSubmits ? undefined : () => void goNext()}
+            >
               {nextLabel}
               <ChevronRightIcon aria-hidden data-icon="inline-end" />
             </Button>
