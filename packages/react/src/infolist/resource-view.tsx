@@ -1,10 +1,10 @@
 'use client';
 
-import { type Ability, getRecordAbilities } from '@fila-ts/core';
+import type { Ability } from '@fila-ts/core';
 import { type BaseRecord, useOne } from '@refinedev/core';
 import { cn } from 'cn';
-import { PencilIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
+import { RecordPageActions } from '../actions/action-buttons.tsx';
 import { type FilaHttpError, isFilaHttpError } from '../data/errors.ts';
 import type { FilaIconRegistry } from '../layout/icon-registry.tsx';
 import { PageHeader } from '../layout/page-header.tsx';
@@ -27,7 +27,10 @@ export interface ResourceViewProps extends FilaRecordViewProps {
   readonly can?: (ability: Ability) => boolean;
   /** Replace the default `<PageHeader>` (`null` for none). */
   readonly header?: ReactNode;
-  /** Replace the default page-header actions (`Edit` link when record is loaded). */
+  /**
+   * Replace the default page-header actions: `resolveActions(resource, 'view')` filtered by the
+   * record's `$abilities` (Edit, Delete and custom row actions with `placement.page`, WP2.2).
+   */
   readonly headerActions?: ReactNode;
   /** Optional top-bar actions portaled into `<FilaPageHeaderActions>`. */
   readonly topBarActions?: ReactNode;
@@ -68,19 +71,23 @@ export function ResourceView({
   const heading = recordTitle ?? `${resource.label} ${String(id)}`;
   const listHref = urls.list(resource);
 
-  // Edit only when the record does not deny it (`$abilities.update`; unknown → shown, WP2.3 review I1).
-  const canEdit = getRecordAbilities(result)?.update !== false;
+  // Each button only when the record's `$abilities` allow it (unknown → shown; WP2.3 review I1).
   const defaultActions =
-    result && !query.isError && canEdit ? (
-      <PanelLink href={urls.edit(resource, id)} className={buttonVariants({ variant: 'outline' })}>
-        <PencilIcon aria-hidden data-icon="inline-start" />
-        Edit
-      </PanelLink>
+    result && !query.isError ? (
+      <RecordPageActions
+        resource={resource}
+        id={id}
+        record={result as Record<string, unknown>}
+        place="view"
+      />
     ) : null;
 
   if (query.isError) {
     const error = query.error;
     const isNotFound = isFilaHttpError(error) && error.statusCode === 404;
+    // The policy denies `view` (§12.5: rows of a list may say `$abilities.view: false`): "Not
+    // allowed", like the other pages the user may not open (WP2.1 review N5).
+    const isForbidden = isFilaHttpError(error) && error.statusCode === 403;
     return (
       <div className={cn('mx-auto flex w-full max-w-4xl flex-col gap-4', className)}>
         {header === undefined ? <PageHeader title={heading} /> : header}
@@ -88,10 +95,18 @@ export function ResourceView({
           title={
             isNotFound
               ? `${resource.label} not found`
-              : `Could not load ${resource.label.toLowerCase()}`
+              : isForbidden
+                ? 'Not allowed'
+                : `Could not load ${resource.label.toLowerCase()}`
           }
-          description={isFilaHttpError(error) ? error.message : 'Unexpected error'}
-          onRetry={isNotFound ? undefined : () => void query.refetch()}
+          description={
+            isForbidden
+              ? `You do not have permission to view this ${resource.label.toLowerCase()}.`
+              : isFilaHttpError(error)
+                ? error.message
+                : 'Unexpected error'
+          }
+          onRetry={isNotFound || isForbidden ? undefined : () => void query.refetch()}
           action={
             <PanelLink href={listHref} className={buttonVariants({ variant: 'outline' })}>
               Back to {resource.pluralLabel.toLowerCase()}
