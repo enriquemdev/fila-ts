@@ -176,7 +176,8 @@ result.value; // ParsedOptionsQuery: { search?, searchTerms, ids? }
 ```ts
 const codec = intId();           // or uuidId(), stringId({ maxLength, pattern })
 codec.parse('42');               // { ok: true, value: 42 }; '042', '0x2', ' 42' → { ok: false }
-codec.schema;                    // strict body schema (no coercion)
+codec.schema;                    // strict body schema (no coercion); undefined/null → ID_REQUIRED_MESSAGE ("Required")
+codec.itemSchema;                // same, for list elements: undefined/null → the format message
 codec.filterSchema;              // also accepts the canonical string ("42"), for URL round trips
 bulkRequestSchema(codec);        // { ids: [...] }, 1..MAX_BULK_IDS, de-duplicated
 ```

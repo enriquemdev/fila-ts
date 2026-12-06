@@ -24,6 +24,7 @@ export {
 } from './protocol/filters.ts';
 export {
   bulkRequestSchema,
+  ID_REQUIRED_MESSAGE,
   type IdCodec,
   type IdKind,
   intId,

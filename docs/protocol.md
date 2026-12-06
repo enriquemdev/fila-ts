@@ -279,8 +279,12 @@ Cada resource tiene un codec (`IdCodec`) para su clave primaria, que en v0 es si
 - El codec se usa en `GET/PATCH/DELETE /:id`, en `bulk` (`bulkRequestSchema(codec)`), en las claves
   foráneas de `belongsTo` (el input del resource usa `target.id.schema`) y en `options?ids=`.
 - `format(id)` da el segmento de ruta (sin codificar).
-- En un cuerpo, un id ausente (`undefined`/`null`, p. ej. un `belongsTo` vacío) da el mensaje `Required`;
-  cualquier otro valor inválido, el mensaje de formato del codec (WP1.7).
+- Mensaje de un id inválido: **una sola regla** en los tres codecs (WP1.7, review I3). `Required`
+  (`ID_REQUIRED_MESSAGE`, exportado por `@fila-ts/core`) solo cuando falta (`undefined`/`null`) un id **de un
+  cuerpo de escritura** (`schema`, p. ej. un `belongsTo` vacío). En los filtros (`filterSchema`) y en los
+  elementos de una lista (`itemSchema`, es decir, `ids` de `bulk`: `{ ids: [null] }` → `ids.0`) un valor
+  inválido, `null` incluido, da siempre el mensaje de formato del codec; igual que cualquier otro valor
+  inválido de un cuerpo.
 - Los UUID se comparan exactos tras normalizarlos a minúsculas: deben guardarse en minúsculas (lo hacen
   `@db.Uuid` y `@default(uuid())`).
 
