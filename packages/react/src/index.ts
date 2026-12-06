@@ -162,6 +162,28 @@ export {
   resolveFilaRoute,
   routeKey,
 } from './routing/routes.ts';
+// ── Schema layouts (WP2.3): shared SchemaNode renderer for forms, infolists and action modals ───
+export {
+  evaluateVisible,
+  type ResolvedClientFormState,
+  resolveClientFormState,
+} from './schema/form-state.ts';
+export { columnSpanClass, gridColumnsClass } from './schema/grid.ts';
+export { SchemaIcon } from './schema/schema-icon.tsx';
+export {
+  hasSurfaceLayout,
+  isWizardSchema,
+  SchemaRenderer,
+  type SchemaRendererProps,
+} from './schema/schema-renderer.tsx';
+export { SchemaSection, type SchemaSectionProps } from './schema/schema-section.tsx';
+export { SchemaTabs, type SchemaTabsProps } from './schema/schema-tabs.tsx';
+export {
+  SchemaWizard,
+  type SchemaWizardConfig,
+  type SchemaWizardController,
+  type SchemaWizardProps,
+} from './schema/schema-wizard.tsx';
 // ── Table (WP1.5): ResourceTable, the default list view ──────────────────────────────────────────
 export { ColumnCell, type ColumnCellProps } from './table/column-cell.tsx';
 export {
