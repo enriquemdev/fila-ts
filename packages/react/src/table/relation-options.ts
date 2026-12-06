@@ -6,13 +6,12 @@
 import {
   type AnyResource,
   MAX_IN_VALUES,
-  MAX_SEARCH_TERMS,
   type RelationOption,
   type ScalarValue,
   serializeOptionsQuery,
 } from '@fila-ts/core';
 import type { DataProvider } from '@refinedev/core';
-import { boundSearchInput } from './table-query.ts';
+import { boundSearch } from '../data/list-query.ts';
 
 function isOption(value: unknown): value is RelationOption {
   if (typeof value !== 'object' || value === null) return false;
@@ -22,13 +21,11 @@ function isOption(value: unknown): value is RelationOption {
 
 /**
  * The search as the target resource's options endpoint accepts it: NUL stripped, bounded length
- * and, when the target splits terms, at most `MAX_SEARCH_TERMS` words (the server answers 400 past
- * that instead of truncating).
+ * and, when the target splits terms, at most `MAX_SEARCH_TERMS` unique words (the server answers
+ * 400 past that instead of truncating).
  */
 export function boundOptionsSearch(search: string, target: AnyResource | undefined): string {
-  const bounded = boundSearchInput(search).trim();
-  if (target && !target.table.splitSearchTerms) return bounded;
-  return bounded.split(/\s+/).filter(Boolean).slice(0, MAX_SEARCH_TERMS).join(' ');
+  return boundSearch(search, target?.table.splitSearchTerms ?? true) ?? '';
 }
 
 export interface FilterOptionsRequest {

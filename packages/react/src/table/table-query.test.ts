@@ -425,7 +425,9 @@ describe('format', () => {
     expect(badgeLabel({ type: 'badge', field: 'status' }, 'in_progress')).toBe('In progress');
   });
 
-  it('bounds an options search to MAX_SEARCH_TERMS words', () => {
+  it('bounds an options search to MAX_SEARCH_TERMS unique words (Gate F1 Gemini N3)', () => {
     expect(boundOptionsSearch('a b c d e f g h i j', customers)).toBe('a b c d e f g h');
+    expect(boundOptionsSearch('a A b c d e f g h', customers)).toBe('a A b c d e f g h');
+    expect(boundOptionsSearch('a A b c d e f g h i', customers)).toBe('a b c d e f g h');
   });
 });
