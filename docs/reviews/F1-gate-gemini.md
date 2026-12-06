@@ -184,3 +184,23 @@ La arquitectura de Fase 1 cumple sus objetivos de seguridad, aislamiento y DX: l
 3. **I4**: acotar `RelationFilter`/`MultiSelectFilter` a `MAX_IN_VALUES` y las condiciones combinadas en `readTableQuery` a `MAX_FILTERS` / `MAX_FILTERS_PARAM_LENGTH`.
 4. **I6**: ajustar el toast de 422 en `ResourceForm` cuando no haya errores de campo (cierra el último fleco de F0-gate I7).
 5. **I1 e I5**: cerrar el oráculo 404/401 bajo `path` (controlador catch-all autenticado) y documentar tanto el orden `express.json()` → `FilaGuard` en `protocol.md` como el carácter estrictamente visual de `FormField.disabled`.
+
+---
+
+## 7. Correcciones
+
+### Frontend (`gate/f1-fixes-web`)
+
+Sobre `origin/review/f1-gate-gemini` (`93801cc`). Cada arreglo incluye tests verificados en rojo antes de aplicar la corrección.
+
+| Hallazgo | Commit | Qué se hizo | Test |
+|---|---|---|---|
+| **I4** | `fb86e21`, `779aec4` | `OptionList` (`MultiSelectFilter` y `RelationFilter` múltiple) limita selecciones a `MAX_IN_VALUES` (100), deshabilita opciones no marcadas al llegar al tope y muestra aviso `role="status"` (*«Maximum of 100 selections reached.»*). `toFilterCondition`/`fromFilterCondition` acotan a `MAX_IN_VALUES`. `fitsFilterLimits`/`boundTableFilters` acotan `MAX_FILTERS` y `MAX_FILTERS_PARAM_LENGTH` combinados: `TableToolbar` rechaza cambios que superen el tope revirtiendo el borrador y mostrando aviso `role="status"`; `readTableQuery` descarta `?filters=` > `MAX_FILTERS_PARAM_LENGTH` antes de `JSON.parse` (cierra también WP1.5 N2) y `writeTableQuery`/`toCrudFilters`/`useResourceTable` acotan el conjunto combinado. | `table-query.test.ts` (4 tests), `table-toolbar.test.tsx` (3 tests), `resource-table.test.tsx` (1 test), `apps/example-web/e2e/resource-table.spec.ts` (1 test Playwright) |
+| **I6** | `a6b2f0f`, `779aec4` | `ResourceForm.errorNotification` evalúa `getFormErrors(error, fieldNames)` en 422: solo emite *«Please fix the highlighted fields»* si hay errores de campos visibles; si solo hay `_form` o campos no renderizados, muestra *«Could not save»* con `formErrors[0] ?? error.message` junto al banner `role="alert"`. | `resource-form.test.tsx` (`_form`, campo no renderizado y campo visible), `apps/example-web/e2e/resource-form.spec.ts` (1 test Playwright) |
+| **N3** | `c040350` | `boundOptionsSearch` reutiliza `boundSearch` (`packages/react/src/data/list-query.ts`), deduplicando términos antes de truncar a `MAX_SEARCH_TERMS`. | `table-query.test.ts` (`"a A b c d e f g h"` conserva `'h'`) |
+
+**Verificación (frontend)**:
+- BD aislada `fila_test_f1web` en DBngin `:5432`, puertos `E2E_API_PORT=4740` / `E2E_WEB_PORT=3740`, `E2E_NEXT_DIST_DIR=.next-e2e-f1web`.
+- `pnpm turbo build typecheck lint test --force`: **27/27 OK** (`@fila-ts/react` 377 tests en 32 archivos; total 1 166 unit tests).
+- `pnpm e2e`: **7/7 OK** (`@fila-ts/nest` 68/68 integración, `@fila-ts/example-api` 127/127 supertest, `@fila-ts/example-web` 36/36 Playwright en Chrome real).
+- Pendiente en la lane paralela de backend: **I1, I2, I3, I5** (y nits de backend/empaquetado **N1, N2, N4–N8**).

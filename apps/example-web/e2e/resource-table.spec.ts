@@ -297,6 +297,43 @@ test('date range and relation filters', async ({ page }) => {
   await expect(page.getByText('No orders found')).toBeVisible();
 });
 
+test('bounds relation filter at 100 selections and drops oversized ?filters= URLs without 400 (Gate F1 Gemini I4)', async ({
+  page,
+}) => {
+  // 1. RelationFilter at MAX_IN_VALUES (100): valid 200 GET, shows limit feedback and disables new options.
+  const hundredIds = Array.from({ length: 100 }, (_, i) => 900_001 + i);
+  const filters = encodeURIComponent(
+    JSON.stringify([{ field: 'customerId', operator: 'in', value: hundredIds }]),
+  );
+  const ordersResPromise = page.waitForResponse(
+    (res) => new URL(res.url()).pathname === '/api/admin/orders',
+  );
+  await page.goto(`/admin/orders?filters=${filters}`);
+  expect((await ordersResPromise).status()).toBe(200);
+
+  await page
+    .getByRole('search')
+    .getByRole('button', { name: /Customer/ })
+    .click();
+  const popup = page.getByRole('dialog', { name: 'Customer' });
+  await expect(popup.getByRole('status')).toContainText('Maximum of 100 selections reached.');
+  await popup.getByRole('searchbox').fill(`${TAG} Idle`);
+  await expect(popup.getByRole('checkbox', { name: `${TAG} Idle` })).toBeDisabled();
+  await page.keyboard.press('Escape');
+
+  // 2. ?filters= exceeding MAX_FILTERS_PARAM_LENGTH (10 000 chars): dropped client-side, API returns 200.
+  const oversized = encodeURIComponent(
+    JSON.stringify([{ field: 'sku', operator: 'startswith', value: 'a'.repeat(10_001) }]),
+  );
+  const productsResPromise = page.waitForResponse(
+    (res) => new URL(res.url()).pathname === '/api/admin/products',
+  );
+  await page.goto(`/admin/products?filters=${oversized}`);
+  expect((await productsResPromise).status()).toBe(200);
+  await expect(page).not.toHaveURL(/filters=/);
+  await expect(table(page, 'Products')).toBeVisible();
+});
+
 test('a failed list shows an error state (not "no results") and can retry', async ({ page }) => {
   let fail = true;
   await page.route(/\/api\/admin\/products\?/, (route) =>

@@ -1,5 +1,13 @@
 // @vitest-environment jsdom
-import { belongsTo, defineResource, MAX_SEARCH_TERMS, MAX_STRING_LENGTH } from '@fila-ts/core';
+import {
+  type AnyResource,
+  belongsTo,
+  defineResource,
+  MAX_FILTERS_PARAM_LENGTH,
+  MAX_IN_VALUES,
+  MAX_SEARCH_TERMS,
+  MAX_STRING_LENGTH,
+} from '@fila-ts/core';
 import { Refine } from '@refinedev/core';
 import { render, screen, waitFor } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
@@ -43,11 +51,11 @@ const orders = defineResource('orders', {
   },
   form: { fields: [] },
 });
-const whitelist = clientWhitelist(orders);
 
 type Custom = (params: { query?: URLSearchParams }) => Promise<{ data: unknown }>;
 
 function Harness({
+  resource = orders,
   initialSearch = '',
   initialFilters = {},
   onSearch = () => {},
@@ -55,6 +63,7 @@ function Harness({
   locale,
   custom = async () => ({ data: { data: [] } }),
 }: {
+  resource?: AnyResource;
   initialSearch?: string;
   initialFilters?: TableFilterValues;
   onSearch?: (search: string) => void;
@@ -68,8 +77,8 @@ function Harness({
     <ThemeProvider attribute="class">
       <Refine dataProvider={{ default: { custom } as never }} options={{ disableTelemetry: true }}>
         <TableToolbar
-          resource={orders}
-          whitelist={whitelist}
+          resource={resource}
+          whitelist={clientWhitelist(resource)}
           search={search}
           onSearchChange={(next) => {
             onSearch(next);
@@ -218,5 +227,146 @@ describe('date range filter (review WP1.5 I8)', () => {
       `${new Intl.DateTimeFormat('es-ES', { dateStyle: 'medium', timeZone: 'UTC' }).format(new Date('2026-12-01T00:00:00Z'))} – ${new Intl.DateTimeFormat('es-ES', { dateStyle: 'medium', timeZone: 'UTC' }).format(new Date('2026-12-04T00:00:00Z'))}`,
     );
     expect(button.textContent).not.toContain('Dec');
+  });
+});
+
+describe('filter protocol limits in TableToolbar (Gate F1 Gemini I4)', () => {
+  it('caps RelationFilter at MAX_IN_VALUES, shows feedback, and re-enables after unchecking', async () => {
+    const selectedIds = Array.from({ length: MAX_IN_VALUES }, (_, i) => i + 1);
+    const custom = vi.fn<Custom>(async ({ query }) => {
+      if (query?.has('ids')) {
+        return {
+          data: {
+            data: selectedIds.map((id) => ({ value: id, label: `Customer ${id}` })),
+          },
+        };
+      }
+      return {
+        data: {
+          data: [{ value: MAX_IN_VALUES + 1, label: 'Customer 101' }],
+        },
+      };
+    });
+    const onFilters = vi.fn();
+    render(
+      <Harness
+        initialFilters={{ customerId: selectedIds }}
+        onFilters={onFilters}
+        custom={custom}
+      />,
+    );
+
+    const u = user();
+    await u.click(await screen.findByRole('button', { name: /Customer/ }));
+    expect((await screen.findByRole('status')).textContent).toContain(
+      `Maximum of ${MAX_IN_VALUES} selections reached.`,
+    );
+
+    const extra = await screen.findByRole('checkbox', { name: 'Customer 101' });
+    expect(extra.getAttribute('aria-disabled')).toBe('true');
+    await u.click(extra);
+    expect(onFilters).not.toHaveBeenCalled();
+
+    // Unchecking one existing selection drops below the cap and re-enables option 101.
+    const first = screen.getByRole('checkbox', { name: 'Customer 1' });
+    await u.click(first);
+    expect(onFilters).toHaveBeenCalledTimes(1);
+    expect(onFilters.mock.lastCall?.[0].customerId).toHaveLength(MAX_IN_VALUES - 1);
+    expect(screen.queryByText(`Maximum of ${MAX_IN_VALUES} selections reached.`)).toBeNull();
+    expect(extra.getAttribute('aria-disabled')).not.toBe('true');
+  });
+
+  it('caps MultiSelectFilter at MAX_IN_VALUES with user feedback', async () => {
+    const manyOptions = Array.from({ length: MAX_IN_VALUES + 2 }, (_, i) => ({
+      value: `opt_${i + 1}`,
+      label: `Option ${i + 1}`,
+    }));
+    const tagged = defineResource('tagged', {
+      model: 'Tagged',
+      schema: z.object({ id: z.number().int(), tag: z.string() }),
+      input: z.object({ tag: z.string() }),
+      table: {
+        columns: [{ type: 'text', field: 'tag' }],
+        filters: [{ type: 'select', field: 'tag', multiple: true, options: manyOptions }],
+      },
+      form: { fields: [] },
+    });
+    const selected = manyOptions.slice(0, MAX_IN_VALUES).map((o) => o.value);
+    const onFilters = vi.fn();
+    render(<Harness resource={tagged} initialFilters={{ tag: selected }} onFilters={onFilters} />);
+
+    const u = user();
+    await u.click(screen.getByRole('button', { name: /Tag/ }));
+    expect(screen.getByRole('status').textContent).toContain(
+      `Maximum of ${MAX_IN_VALUES} selections reached.`,
+    );
+    const extra = screen.getByRole('checkbox', { name: 'Option 101' });
+    expect(extra.getAttribute('aria-disabled')).toBe('true');
+    await u.click(extra);
+    expect(onFilters).not.toHaveBeenCalled();
+  });
+
+  it('refuses a filter change that would exceed MAX_FILTERS_PARAM_LENGTH and shows a status notice', async () => {
+    const fieldCount = 40;
+    const shape = Object.fromEntries([
+      ['id', z.number().int()],
+      ...Array.from({ length: fieldCount }, (_, i) => [`f${i}`, z.string()]),
+    ]);
+    const wide = defineResource('wide', {
+      model: 'Wide',
+      schema: z.object(shape),
+      input: z.object({ f0: z.string() }),
+      table: {
+        columns: [{ type: 'text', field: 'f0' }],
+        filters: Array.from({ length: fieldCount }, (_, i) => ({
+          type: 'text' as const,
+          field: `f${i}`,
+          label: `Field ${i}`,
+        })),
+      },
+      form: { fields: [] },
+    });
+
+    // Fill as many 255-char filters as fit within MAX_FILTERS_PARAM_LENGTH.
+    const initial: Record<string, string> = {};
+    let nextIndex = 0;
+    for (let i = 0; i < fieldCount; i++) {
+      const candidate = { ...initial, [`f${i}`]: 'a'.repeat(MAX_STRING_LENGTH) };
+      const json = JSON.stringify(
+        Object.entries(candidate).map(([field, value]) => ({
+          field,
+          operator: 'contains',
+          value,
+        })),
+      );
+      if (json.length > MAX_FILTERS_PARAM_LENGTH) {
+        nextIndex = i;
+        break;
+      }
+      initial[`f${i}`] = 'a'.repeat(MAX_STRING_LENGTH);
+    }
+    expect(nextIndex).toBeGreaterThan(0);
+
+    const onFilters = vi.fn();
+    render(<Harness resource={wide} initialFilters={initial} onFilters={onFilters} />);
+
+    const u = user();
+    const extraInput = screen.getByRole('textbox', {
+      name: `Field ${nextIndex}`,
+    }) as HTMLInputElement;
+    await u.click(extraInput);
+    await u.paste('b'.repeat(MAX_STRING_LENGTH));
+    await u.keyboard('{Enter}');
+
+    expect(onFilters).not.toHaveBeenCalled();
+    expect(extraInput.value).toBe('');
+    expect(screen.getByRole('status').textContent).toMatch(/Filter limit reached/i);
+
+    // Clearing one existing filter clears the notice.
+    const firstInput = screen.getByRole('textbox', { name: 'Field 0' });
+    await u.clear(firstInput);
+    await u.keyboard('{Enter}');
+    expect(onFilters).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(/Filter limit reached/i)).toBeNull();
   });
 });

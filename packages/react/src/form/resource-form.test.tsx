@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { belongsTo, decimalString, defineResource, INT32_MAX } from '@fila-ts/core';
-import { useWarnAboutChange } from '@refinedev/core';
+import { type NotificationProvider, useWarnAboutChange } from '@refinedev/core';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import axe from 'axe-core';
@@ -156,12 +156,17 @@ function WarnProbe() {
   return <output data-testid="warn-when">{String(warnWhen)}</output>;
 }
 
-function renderRoute(slug: string[]) {
+function renderRoute(slug: string[], notificationProvider?: NotificationProvider) {
   router.pathname = `/admin/${slug.join('/')}`;
   const queryClient = createFilaQueryClient();
   return render(
     <ThemeProvider attribute="class">
-      <FilaPanel apiUrl={API} resources={resources} queryClient={queryClient}>
+      <FilaPanel
+        apiUrl={API}
+        resources={resources}
+        queryClient={queryClient}
+        {...(notificationProvider ? { notificationProvider } : {})}
+      >
         <FilaView slug={slug} />
       </FilaPanel>
     </ThemeProvider>,
@@ -919,5 +924,89 @@ describe('ResourceForm (mounted in <FilaPanel> / <Refine>)', () => {
     const unload = new Event('beforeunload', { cancelable: true });
     window.dispatchEvent(unload);
     expect(unload.defaultPrevented).toBe(true);
+  });
+
+  it('does not toast "Please fix the highlighted fields" on a 422 without visible field errors (Gate F1 Gemini I6)', async () => {
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    const open = vi.fn();
+    const notifications: NotificationProvider = { open, close: vi.fn() };
+    let attempt = 0;
+
+    server.use(
+      http.get(`${API}/orders/options/customer`, () =>
+        HttpResponse.json({ data: [{ value: 26, label: 'Ada Lovelace' }] }),
+      ),
+      http.post(`${API}/orders`, () => {
+        attempt++;
+        if (attempt === 1) {
+          return HttpResponse.json(
+            {
+              statusCode: 422,
+              code: 'validation',
+              message: 'Validation failed',
+              errors: { _form: ['Quota reached'] },
+            },
+            { status: 422 },
+          );
+        }
+        if (attempt === 2) {
+          return HttpResponse.json(
+            {
+              statusCode: 422,
+              code: 'validation',
+              message: 'Validation failed',
+              errors: { hiddenField: ['Must be enabled'] },
+            },
+            { status: 422 },
+          );
+        }
+        return HttpResponse.json(
+          {
+            statusCode: 422,
+            code: 'unique',
+            message: 'Validation failed',
+            errors: { reference: ['Has already been taken'], _form: ['Check reference'] },
+          },
+          { status: 422 },
+        );
+      }),
+    );
+
+    renderRoute(['orders', 'create'], notifications);
+    await user.type(screen.getByLabelText('Reference'), 'ORD-I6');
+    const customerInput = screen.getByRole('combobox', { name: 'Customer' });
+    await user.click(customerInput);
+    await user.click(await screen.findByRole('option', { name: 'Ada Lovelace' }));
+    await user.type(screen.getByLabelText('Total'), '50.00');
+
+    // Attempt 1: 422 with only `_form` → alert banner + matching error toast, never "highlighted fields".
+    await user.click(screen.getByRole('button', { name: 'Create' }));
+    await waitFor(() => expect(open).toHaveBeenCalledTimes(1));
+    expect(open.mock.lastCall?.[0]).toMatchObject({
+      type: 'error',
+      message: 'Could not save',
+      description: 'Quota reached',
+    });
+    expect(open.mock.lastCall?.[0]?.message).not.toMatch(/highlighted/i);
+    expect(document.querySelector('[data-slot="form-errors"]')?.textContent).toContain(
+      'Quota reached',
+    );
+
+    // Attempt 2: 422 with only an unrendered field → same, no highlighted fields exist.
+    await user.click(screen.getByRole('button', { name: 'Create' }));
+    await waitFor(() => expect(open).toHaveBeenCalledTimes(2));
+    expect(open.mock.lastCall?.[0]).toMatchObject({
+      type: 'error',
+      message: 'Could not save',
+      description: 'hiddenField: Must be enabled',
+    });
+
+    // Attempt 3: 422 with a rendered field error → keeps "Please fix the highlighted fields".
+    await user.click(screen.getByRole('button', { name: 'Create' }));
+    await waitFor(() => expect(open).toHaveBeenCalledTimes(3));
+    expect(open.mock.lastCall?.[0]).toMatchObject({
+      type: 'error',
+      message: 'Please fix the highlighted fields',
+    });
   });
 });

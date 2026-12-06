@@ -7,6 +7,10 @@ import {
   type AnyResource,
   type Filter,
   fieldLabel,
+  MAX_FILTERS,
+  MAX_FILTERS_PARAM_LENGTH,
+  MAX_IN_VALUES,
+  normalizeFilters,
   type ResourceWhitelist,
   type ScalarValue,
   type SelectOption,
@@ -84,7 +88,7 @@ export function toFilterCondition(
   switch (filter.type) {
     case 'select': {
       const values = value as SelectFilterValue;
-      if (filter.multiple) return { field, operator: 'in', value: [...values] };
+      if (filter.multiple) return { field, operator: 'in', value: values.slice(0, MAX_IN_VALUES) };
       return { field, operator: 'eq', value: values[0] };
     }
     case 'ternary': {
@@ -112,10 +116,78 @@ export function toFilterConditions(
 ): FilterCondition[] {
   const conditions: FilterCondition[] = [];
   for (const filter of filters) {
-    const condition = toFilterCondition(filter, values[filterKey(filter)]);
+    const key = filterKey(filter);
+    if (!Object.hasOwn(values, key)) continue;
+    const condition = toFilterCondition(filter, values[key]);
     if (condition) conditions.push(condition);
   }
   return conditions;
+}
+
+/**
+ * Whether `values` stays within the protocol's combined filter limits (`MAX_IN_VALUES` per
+ * multi-select, `MAX_FILTERS` conditions total, `MAX_FILTERS_PARAM_LENGTH` serialized JSON
+ * characters; docs/protocol.md §7).
+ */
+export function fitsFilterLimits(
+  filters: readonly TableFilter[],
+  values: TableFilterValues,
+): boolean {
+  const conditions: Filter[] = [];
+  for (const filter of filters) {
+    const key = filterKey(filter);
+    if (!Object.hasOwn(values, key)) continue;
+    const value = values[key];
+    if (isEmptyFilterUiValue(value)) continue;
+    if (
+      filter.type === 'select' &&
+      filter.multiple &&
+      Array.isArray(value) &&
+      value.length > MAX_IN_VALUES
+    ) {
+      return false;
+    }
+    const condition = toFilterCondition(filter, value);
+    if (!condition) continue;
+    const [normalized] = normalizeFilters([condition as Filter]);
+    if (!normalized) continue;
+    conditions.push(normalized);
+    if (conditions.length > MAX_FILTERS) return false;
+  }
+  return conditions.length === 0 || JSON.stringify(conditions).length <= MAX_FILTERS_PARAM_LENGTH;
+}
+
+/**
+ * Keeps active filter values that fit within the protocol's combined limits (`MAX_IN_VALUES`,
+ * `MAX_FILTERS`, `MAX_FILTERS_PARAM_LENGTH`), in declaration order, dropping anything that would
+ * push the serialized query past what the server accepts.
+ */
+export function boundTableFilters(
+  filters: readonly TableFilter[],
+  values: TableFilterValues,
+): TableFilterValues {
+  const bounded: Record<string, TableFilterValue> = {};
+  const accepted: Filter[] = [];
+  for (const filter of filters) {
+    if (accepted.length >= MAX_FILTERS) break;
+    const key = filterKey(filter);
+    if (!Object.hasOwn(values, key)) continue;
+    const raw = values[key];
+    if (raw === undefined || isEmptyFilterUiValue(raw)) continue;
+    const value: TableFilterValue =
+      filter.type === 'select' && filter.multiple && Array.isArray(raw)
+        ? (raw.slice(0, MAX_IN_VALUES) as SelectFilterValue)
+        : raw;
+    const condition = toFilterCondition(filter, value);
+    if (!condition) continue;
+    const [normalized] = normalizeFilters([condition as Filter]);
+    if (!normalized) continue;
+    const next = [...accepted, normalized];
+    if (JSON.stringify(next).length > MAX_FILTERS_PARAM_LENGTH) continue;
+    accepted.push(normalized);
+    setFilterValue(bounded, key, value);
+  }
+  return bounded;
 }
 
 function asScalar(value: unknown): ScalarValue | undefined {
@@ -169,7 +241,7 @@ export function fromFilterCondition(
         }
       }
       if (values.length === 0) return undefined;
-      return filter.multiple ? values : values.slice(0, 1);
+      return filter.multiple ? values.slice(0, MAX_IN_VALUES) : values.slice(0, 1);
     }
     case 'ternary': {
       if (filter.nullable) {
