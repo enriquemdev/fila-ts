@@ -2,9 +2,14 @@
 export {
   ABILITIES_KEY,
   type Ability,
+  type AbilityCheckerOptions,
   type AbilityEvaluationOptions,
+  type ActionPolicyRule,
+  type ActionVisibilityCheck,
   type Awaitable,
   abilityChecker,
+  type BulkActionPolicy,
+  type BulkActionPolicyRule,
   canWriteField,
   checkAbility,
   evaluateRecordAbilities,
@@ -18,6 +23,7 @@ export {
   type RecordAbilities,
   type RecordAbility,
   type RecordAbilityOptions,
+  type RecordPolicyRule,
   type ResourceAbilities,
   type ResourceAbility,
   type ResourceAbilityOptions,
@@ -25,6 +31,7 @@ export {
   recordAbilitiesSchema,
   resourceAbilitiesSchema,
   SOFT_DELETE_ABILITIES,
+  type UserPolicyRule,
 } from './policy/abilities.ts';
 // Protocol: actions, _me, global search (WP2.0, docs/protocol.md §12–§18).
 export {
