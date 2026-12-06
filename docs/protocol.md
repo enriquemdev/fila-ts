@@ -40,7 +40,7 @@ Fase 2 (contratos de WP2.0; los implementan las lanes 2.1–2.6, hasta entonces 
 
 | Método | Ruta | Cuerpo | Respuesta |
 |---|---|---|---|
-| `GET` | `/_me` | — | 200 `{ user, resources: { [name]: ResourceAbilities } }` (§12.3) |
+| `GET` | `/_me` | — | 200 `{ user, resources: { [name]: ResourceAbilities } }` (§12.3; implementado en WP2.1) |
 | `POST` | `/:resource/actions/:action` | `{ data? }` · `{ id, data? }` · `{ ids, data? }` | 200 `ActionResponse` (§13) |
 | `GET` | `/:resource/:id/relations/:relation` | — (query de §4 del resource destino) | 200 `{ data: Record[], total }` (§16) |
 | `GET` | `/_search` | — (`?q=`) | 200 `{ data: GlobalSearchGroup[] }` (§17) |
@@ -522,7 +522,9 @@ ni se notifica) (WP1.2 I6).
 ## 12. Policies y abilities
 
 Contratos: `packages/core/src/policy/abilities.ts` (tipos, evaluación) y `ResourceServerOptions.policy` en
-`packages/nest/src/contracts.ts`. Implementa: **WP2.1** (hasta entonces `defineResourceServer` rechaza `policy`).
+`packages/nest/src/contracts.ts`. Implementado en **WP2.1**: servidor en `packages/nest/src/policy/policy.ts`
+(+ `FilaResourceService`, `GET /_me` en `module/me.controller.ts`); cliente en
+`packages/react/src/panel/abilities.tsx` y `routing/route-access.tsx` (§12.6).
 
 ### 12.1 Modelo
 
@@ -636,6 +638,31 @@ queda para Fase 3 (re-check R-N1).
   404 aunque la policy lo denegara, así la policy nunca revela que existe.
 - Las abilities nunca filtran datos: una lista no oculta las filas cuyo `view` deniega la policy; eso es el
   scope. Las filas salen con `$abilities.view: false` y la UI deshabilita su enlace.
+
+### 12.6 Servidor y cliente (WP2.1)
+
+- **Arranque**: `buildRegistry` valida cada `policy` (objeto plano con las reglas como propiedades
+  propias; una regla desconocida, una action o un campo inexistente, o un bulk `{ any }` sin `record`
+  → `ResourceDefinitionError`). `strictPolicies` y `describeUser` se validan en `onModuleInit`.
+- **Cuerpos**: `create`, `update` y `POST /bulk/delete` reciben el cuerpo crudo y lo validan en
+  `FilaResourceService` **después** de la policy (`FilaValidationPipe` sin `@Body` pipe), con el orden
+  §12.2. `update` y `delete` evalúan la regla sobre el registro leído en la transacción de la escritura;
+  el bulk delete con `policy` (o hooks) lee los registros en `RepeatableRead` y borra solo los permitidos.
+- **`policy.fields` en WP2.1**: antes de validar, las claves denegadas se quitan del cuerpo (create →
+  default del schema; update → conserva el valor). WP2.4 lo integra en `applyFormRules` (`canWriteField`).
+- **`$abilities`**: listas (salvo `listRecordAbilities: false`) y respuestas de un registro (`get`,
+  `create`, `update`, con `fields`). El `DELETE` devuelve el registro borrado sin `$abilities`.
+- **`GET /_me`**: `describeUser` solo aporta `id`, `name`, `email`, `avatarUrl` (las demás claves se
+  descartan); un valor que no cumple `meUserSchema` es un 500 (error del host, nunca se envía). Con
+  `path: ''` vive en `/{globalPrefix}/_me`.
+- **Cliente** (`FilaPanel`, `useAbilities()`): pide `_me` una vez por sesión por `dataProvider.custom`
+  (mismos headers y credenciales; clave `FILA_ME_QUERY_KEY`, sin reintentos) y lo valida con
+  `meResponseSchema`. Mientras no lo sabe (cargando, error, data provider sin `custom`,
+  `abilities={false}`) es **optimista**: muestra todo y el servidor responde 403. Con `_me` cargado:
+  la navegación y la home quitan los resources con `viewAny: false`, y `FilaView` muestra "Not allowed"
+  en la lista sin `viewAny`, en create sin `create` y en edit cuando el registro que cargó la página
+  (caché de Refine, sin otra petición) trae `$abilities.update: false`. Los botones de tabla/fila los
+  cablea WP2.2 con `resolveActions`. El data provider nunca reenvía `$abilities` en un cuerpo.
 
 ## 13. Actions
 

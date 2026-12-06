@@ -57,7 +57,8 @@ the panel context.
 | `brand`, `icons`, `linkComponent`, `defaultSidebarOpen`, `shell` | `'Admin'`, defaults, `PanelLink`, cookie, `{}` | Options of the default layout, see [Panel layout](#panel-layout). |
 | `views` | `defaultViews` | Views for every resource (`list`, `create`, `show`, `edit`) and `home`, `notFound`. |
 | `resourceViews` | `{}` | Views for one resource by name; they win over `views`. |
-| `authProvider`, `accessControlProvider` | — | Passed to Refine. A 401/403 reaches `authProvider.onError`. Note: `accessControlProvider` does not filter sidebar navigation items yet (planned for WP2.1). |
+| `authProvider`, `accessControlProvider` | — | Passed to Refine. A 401/403 reaches `authProvider.onError`. The navigation is filtered by the server's abilities (`abilities`), not by `accessControlProvider`. |
+| `abilities` | `true` | Load `GET {apiUrl}/_me` once per session (`useAbilities()`): the navigation and the home hide resources without `viewAny`; list/create/edit pages the user may not open show "Not allowed" (`FilaForbidden`). Optimistic while unknown (loading, error, no `custom` in the data provider): the server's 403 is the authority. `false` for a server without `_me`. |
 | `notificationProvider` | `sonnerNotificationProvider` | |
 | `queryClient` | one `createFilaQueryClient()` per panel | Share a client with the host; create it once (`useState`). |
 | `options` | `syncWithLocation`, `warnWhenUnsavedChanges`, pessimistic mutations, no telemetry | Refine options merged over the defaults. |
@@ -97,6 +98,13 @@ data (show, edit as JSON) with loading, error and not-found states until WP1.6 r
 />
 // A view: (props: FilaRecordViewProps) => …  — use props.resource / props.id, not useResourceParams()
 ```
+
+**Access (WP2.1).** `FilaView` asks `useRouteAccess(route)`: the list needs `viewAny`, create needs
+`create` (both from `_me`), edit needs the `$abilities.update` of the record the edit page loaded
+(read from Refine's cache, no extra request). A denied page renders `FilaForbidden` instead of the
+view. `useAbilities()` gives `status` (`loading` | `ready` | `unavailable`), `user`, `resources`,
+`forResource(name)` (pass it to core's `abilityChecker` for a schema's `can`), `allows(name, ability)`
+and `refetch()`; invalidate `FILA_ME_QUERY_KEY` after a login change.
 
 Hooks (inside `FilaPanel`): `useFilaPanel()` (basePath, resources, `resourcesByName`, urls, views),
 `useFilaResource(name)`, `useFilaUrls()` (`home()`, `list(r)`, `create(r)`, `show(r, id)`,

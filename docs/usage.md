@@ -20,8 +20,8 @@ my-web (Next.js)    <FilaPanel resources={...}> + one catch-all route
 A resource is a plain object (`defineResource`): the record schema (what the API returns), the input
 schema (what create accepts; update is derived without defaults), table columns/filters/search/sort,
 form fields and navigation. Nest builds the endpoints, validation and whitelist from it; React builds
-the list, create and edit pages from it. Server-only behaviour (scope, hooks) is added in the API with
-`defineResourceServer`, so no ORM code reaches the browser bundle.
+the list, create and edit pages from it. Server-only behaviour (scope, hooks, policies) is added in the
+API with `defineResourceServer`, so no ORM or authorization code reaches the browser bundle.
 
 ## One-time setup
 
@@ -62,7 +62,7 @@ import { PrismaService } from '../prisma/prisma.service.js';
 
 declare module '@fila-ts/nest' {
   interface FilaRegister {
-    user: DemoUser;               // what getUser returns; typed in scope and hooks
+    user: DemoUser;               // what getUser returns; typed in scope, hooks and policies
     tx: Prisma.TransactionClient; // `tx` in hooks
   }
 }
@@ -73,8 +73,13 @@ export const filaOptions: FilaModuleForRootAsyncOptions = {
   path: 'admin',
   isGlobal: true,
   inject: [PrismaService],
-  // getUser is required and fails closed: return null → 401. The demo is open on purpose.
-  useFactory: (prisma: PrismaService) => ({ prisma, getUser: () => DEMO_USER }),
+  // getUser is required and fails closed: return null → 401. The demo is open on purpose (its
+  // role comes from a header or cookie, see demo-user.ts; never do that in a real app).
+  useFactory: (prisma: PrismaService) => ({
+    prisma,
+    getUser: getDemoUser,
+    describeUser: (user) => ({ id: user.id, name: 'Demo admin' }), // the `user` of GET /_me
+  }),
 };
 
 // apps/example-api/src/app.module.ts
@@ -100,7 +105,7 @@ app.use(app.get(FilaAuthMiddleware).handler);
 Use an explicit origin (never `*`, which browsers refuse together with credentials). With
 `setGlobalPrefix('api')` every resource lives at `/api/admin/<name>`:
 `GET /` (list), `GET /:id`, `POST /`, `PATCH /:id`, `DELETE /:id`, `POST /bulk/delete` and
-`GET /options/:relation`.
+`GET /options/:relation`, plus `GET /api/admin/_me` (the user's abilities, for the panel).
 
 **Resources with server-only behaviour.** `resources` lists each resource **once**: wrap it in place
 with `defineResourceServer` instead of also keeping the bare one (a resource registered twice makes
@@ -109,6 +114,40 @@ with `defineResourceServer` instead of also keeping the bare one (a resource reg
 ```ts
 resources: [customers, products, orders, defineResourceServer(users, { scope, hooks })], // not [...exampleResources, wrappedUsers]
 ```
+
+**Policies (who may do what).** A `policy` in `defineResourceServer` (server-only, inspired by
+Laravel/Filament model policies; docs/protocol.md §12) is checked on every request: a denied
+operation is 403 `forbidden`, before the body is validated and after the `scope` (a row outside the
+scope stays 404). The panel only receives the result — `GET /_me` hides the resources the user cannot
+list and blocks the create/edit pages; each record carries `$abilities` — and never decides:
+
+```ts
+// apps/example-api/src/fila/policies.ts
+const isAdmin = (user: DemoUser) => user.role === 'admin';
+export const orderPolicy: ResourcePolicy<typeof orders, DemoUser> = {
+  viewAny: () => true,             // list, options of a belongsTo, navigation
+  view: () => true,                // GET /:id (a record rule; never filters a list: that is `scope`)
+  create: isAdmin,
+  update: isAdmin,                 // (user, record) => boolean also works
+  delete: (user, order) => isAdmin(user) && !['shipped', 'delivered'].includes(order.status),
+  deleteAny: isAdmin,              // bulk delete as a whole; each record also goes through `delete`
+  // before: (user) => (user.superAdmin ? true : undefined), // Gate::before
+  // fields: { notes: (user) => isAdmin(user) },             // who writes a field (opt-in)
+};
+
+resources: [defineResourceServer(orders, { policy: orderPolicy }), …]
+```
+
+- **Fail closed:** with a `policy`, a missing rule denies (here a missing `restore` would). Without a
+  `policy` everything is allowed, unless `strictPolicies: true` in the module options requires one on
+  every resource. Only `true` allows; a rule that throws aborts the request.
+- **Plain objects** with the rules as own properties: an unknown rule, action or field name is a
+  startup error, so `deleteany` never denies in silence.
+- **`fields`** is opt-in: a field without a rule is writable; a denied one is dropped from the body
+  (create gets its default, update keeps the stored value).
+- `options/:relation` needs `viewAny || create` on the parent **and** `viewAny` on the target.
+- Lists attach `$abilities` to every row; with expensive rules set `listRecordAbilities: false` on that
+  resource (single-record responses always carry them).
 
 ### 3. Web (Next.js 16, App Router)
 
@@ -137,6 +176,8 @@ Then three files under the panel's base path, and never another route file:
 export function ExamplePanel({ children }: { children: ReactNode }) {
   return (
     <FilaPanel basePath="/admin" apiUrl={API_URL} resources={exampleResources}
+      // cookies to the API on another origin (the demo's role cookie; a real app's session)
+      dataProviderOptions={{ credentials: 'include' }}
       brand={brand} linkComponent={Link} shell={shell}>
       {children}
     </FilaPanel>
@@ -274,14 +315,14 @@ defineResourceServer<typeof users, AppUser, Prisma.UserWhereInput>(users, {
 >   them stay out of the response and cannot be written, filtered or sorted by: keep it that way, and
 >   handle passwords in your auth module, not through the generic CRUD.
 > - **`role` is a privilege.** As written, any caller of `PATCH /users/:id` can make themselves
->   `admin`. Leave `role` out of `input`, or guard it in the API with `defineResourceServer`
->   (`hooks.beforeUpdate`/`beforeCreate` rejecting changes unless `user.role === 'admin'`), and block
->   self-delete and deleting the last admin the same way.
+>   `admin`. Leave `role` out of `input`, or guard it with a field policy
+>   (`policy: { …, fields: { role: (user) => user.role === 'admin' } }`), and block self-delete and
+>   deleting the last admin with `delete: (user, record) => …` (or a `beforeDelete` hook).
 > - **Scope every query.** `scope` (see above) is the row-level filter ANDed into every list, read,
 >   write and `options` call; use it so an editor cannot read or modify other accounts.
-> - **`getUser` fails closed:** return `null` for unauthenticated requests (→ 401). The generic
->   policies/permissions layer arrives in Fase 2 (WP2.1); until then `scope` and hooks are the only
->   authorization the toolkit gives you, so treat `users` as unsafe to expose without them.
+> - **`getUser` fails closed:** return `null` for unauthenticated requests (→ 401). Then `scope`
+>   (which rows exist), `policy` (what may be done with them) and hooks are the authorization the
+>   toolkit gives you; the example API only shows `users` to its demo admin (`adminOnly` policy).
 
 ### 4. Tests
 
