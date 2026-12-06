@@ -15,6 +15,14 @@ export type OrderStatus = (typeof ORDER_STATUSES)[number];
 /** `@db.Decimal(12, 2)`, never negative. */
 const TOTAL = /^\d{1,10}(?:\.\d{1,2})?$/;
 
+const STATUS_COLORS = {
+  pending: 'gray',
+  processing: 'info',
+  shipped: 'primary',
+  delivered: 'success',
+  cancelled: 'danger',
+} as const;
+
 export const orders = defineResource('orders', {
   model: 'Order',
   recordTitle: 'reference',
@@ -57,17 +65,7 @@ export const orders = defineResource('orders', {
     columns: [
       { type: 'text', field: 'reference', sortable: true },
       { type: 'text', field: 'customer.name', label: 'Customer', sortable: true },
-      {
-        type: 'badge',
-        field: 'status',
-        colors: {
-          pending: 'gray',
-          processing: 'info',
-          shipped: 'primary',
-          delivered: 'success',
-          cancelled: 'danger',
-        },
-      },
+      { type: 'badge', field: 'status', colors: STATUS_COLORS },
       { type: 'money', field: 'total', currency: 'EUR', sortable: true },
       { type: 'datetime', field: 'createdAt', label: 'Created', sortable: true },
     ],
@@ -84,14 +82,99 @@ export const orders = defineResource('orders', {
     ],
     search: ['reference', 'customer.name', 'customer.email'],
     defaultSort: [{ field: 'createdAt', order: 'desc' }],
+    // `view` is not a default row action (WP2.0 N6); the reference column links to the view too.
+    actions: ['view', 'edit', 'delete'],
   },
+  // A wizard (create validates each step; edit reaches every step and saves from any of them) with
+  // tabs inside its second step: fields of the inactive tab are still validated and submitted.
   form: {
-    fields: [
-      { type: 'text', name: 'reference', placeholder: 'ORD-000001' },
-      { type: 'belongsTo', name: 'customerId', relation: 'customer', searchable: true },
-      { type: 'select', name: 'status' },
-      { type: 'number', name: 'total', min: 0, step: 0.01 },
-      { type: 'textarea', name: 'notes', rows: 4 },
+    schema: [
+      {
+        type: 'wizard',
+        key: 'order-wizard',
+        steps: [
+          {
+            key: 'order',
+            label: 'Order',
+            description: 'Reference, customer and amount',
+            icon: 'shopping-cart',
+            columns: { default: 1, md: 2 },
+            schema: [
+              { type: 'text', name: 'reference', placeholder: 'ORD-000001' },
+              { type: 'belongsTo', name: 'customerId', relation: 'customer', searchable: true },
+              { type: 'number', name: 'total', min: 0, step: 0.01 },
+            ],
+          },
+          {
+            key: 'details',
+            label: 'Details',
+            description: 'Status and notes',
+            icon: 'file-text',
+            schema: [
+              {
+                type: 'tabs',
+                key: 'order-details',
+                tabs: [
+                  {
+                    key: 'status',
+                    label: 'Status',
+                    icon: 'truck',
+                    schema: [{ type: 'select', name: 'status' }],
+                  },
+                  {
+                    key: 'notes',
+                    label: 'Notes',
+                    icon: 'message',
+                    schema: [{ type: 'textarea', name: 'notes', rows: 4 }],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  },
+  infolist: {
+    schema: [
+      {
+        type: 'section',
+        key: 'summary',
+        heading: 'Order',
+        icon: 'shopping-cart',
+        columns: { default: 1, md: 2 },
+        schema: [
+          { type: 'text', field: 'reference', copyable: true },
+          { type: 'badge', field: 'status', colors: STATUS_COLORS },
+          { type: 'money', field: 'total', currency: 'EUR' },
+        ],
+      },
+      {
+        type: 'section',
+        key: 'customer',
+        heading: 'Customer',
+        icon: 'user',
+        aside: true,
+        description: 'Who placed the order.',
+        schema: [{ type: 'text', field: 'customer.name', label: 'Name', link: true }],
+      },
+      {
+        type: 'section',
+        key: 'notes',
+        heading: 'Notes',
+        schema: [{ type: 'text', field: 'notes', hiddenLabel: true, placeholder: 'No notes' }],
+      },
+      {
+        type: 'section',
+        key: 'history',
+        heading: 'History',
+        collapsed: true,
+        columns: { default: 1, md: 2 },
+        schema: [
+          { type: 'datetime', field: 'createdAt', label: 'Created' },
+          { type: 'datetime', field: 'updatedAt', label: 'Updated' },
+        ],
+      },
     ],
   },
   navigation: { group: 'Shop', sort: 3, icon: 'shopping-cart' },
