@@ -13,7 +13,11 @@
   `FilaModuleExtras.path` (por defecto `admin`).
 - Cuerpos JSON en UTF-8. Peticiones con cuerpo DEBEN llevar `content-type: application/json`; si no,
   415 `unsupported_media_type`. Un cuerpo demasiado grande → 413 `payload_too_large`.
-- Toda petición pasa primero por `getUser` (§11.1): sin usuario → 401 antes de leer el query o el cuerpo.
+- Toda petición pasa primero por `getUser` (§11.1): sin usuario → 401 antes de leer el query, de tocar la base
+  de datos y de resolver la ruta: una ruta desconocida bajo el prefijo también es 401 sin usuario (nunca un 404
+  que delate qué resources existen). **Orden del body parser**: Nest registra el parser JSON en `app.init()`,
+  antes que cualquier guard; sin más, un cuerpo mal formado o enorme sin usuario sigue siendo 400/413 y no 401.
+  `FilaAuthMiddleware` (§11.1) lo cierra: se instala con `app.use` antes de `init()`.
 - El servidor **nunca** confía en el cliente: todo lo que el cliente valida (forms, filtros, límites) se
   vuelve a validar en el servidor con las mismas funciones de `@fila-ts/core`.
 - Nombres de campo: los de Prisma (`[A-Za-z][A-Za-z0-9_]*`). Un *path* es un campo del record (`name`) o
@@ -77,6 +81,10 @@ cualquier inconsistencia entre el resource y la base de datos es un error de arr
   confirma la metadata. La base de datos decide la nulabilidad, el tipo numérico (`Int` → `int`, `BigInt`,
   `Float`, `Decimal`) y los valores de los enums. `@db.Date` → `date`; el resto de `DateTime` → `datetime`.
   La clave primaria y las claves foráneas de `belongsTo` son `id` y usan el codec del resource (§8).
+- **Nulabilidad**: el cliente deriva su whitelist solo del schema zod; el servidor, de la base de datos.
+  Para que las dos sean iguales, la nulabilidad del `schema` (`.nullable()`/`.optional()`) DEBE coincidir con la
+  de la columna (`String?`): una discrepancia en cualquier sentido es un `ResourceDefinitionError` al arrancar
+  (Gate F1 I3).
 - Un path a través de una relación opcional (FK nullable) es nullable: sin registro relacionado, el atributo
   vale `NULL` a todos los efectos (§5.4).
 - Todo lo que no esté en la whitelist (campo, path, operador, relación, clave de orden) → 400.
@@ -311,7 +319,7 @@ Es un superconjunto de `HttpError` de Refine: el data provider lo reenvía tal c
 | `bad_request` | 400 | Petición mal formada que no es del query |
 | `invalid_query` | 400 | Query string fuera del protocolo o de la whitelist (`errors` por parámetro/path) |
 | `validation` | 422 | Cuerpo inválido (`errors` por path, `_form` para lo que no es de un campo) |
-| `unique` | 422 | P2002: `errors` en el campo del constraint (mapa constraint → campos de la metadata) |
+| `unique` | 422 | P2002: `errors` en los campos del constraint (mapa constraint → campos de la metadata), **solo si** el constraint es del modelo del resource y todos sus campos están en su `input`/`update`; si es de otro modelo (un hook que escribe en otra tabla) o toca columnas no expuestas, `errors._form` genérico sin nombrar ninguna columna (Gate F1, Gemini I2; WP1.2 N2) |
 | `unauthorized` | 401 | `getUser` no devolvió usuario |
 | `forbidden` | 403 | Policy o scope (§11.2) lo impide |
 | `not_found` | 404 | No existe, está fuera del scope, o el id de ruta está mal formado |
@@ -399,9 +407,25 @@ FilaModule.forRoot({
 });
 ```
 
-- `getUser` es **obligatorio** en `FilaModuleOptions`. Si devuelve `null`/`undefined`, la petición termina
-  con 401 `unauthorized` antes de cualquier otro trabajo (no se parsea el query ni se toca la base de datos).
+- `getUser` es **obligatorio** en `FilaModuleOptions`. Si devuelve un valor *falsy* (`null`, `undefined`, `false`, `0`, `''`, `NaN`), la petición termina
+  con 401 `unauthorized` antes de cualquier otro trabajo (no se parsea el query ni se toca la base de datos). Cualquier falsy, no solo `null`/`undefined`: el patrón de
+  Passport `req.isAuthenticated() && req.user` devuelve `false` sin sesión y NO debe entrar como usuario
+  (Gate F1 I2). Un valor truthy se acepta tal cual como usuario.
 - Si lanza, el error se propaga (una `HttpException` conserva su status; lo demás es 500).
+- **Sin usuario, todo lo que cuelga del prefijo es 401** (Gate F1, Gemini I1). `FilaModule` añade, después de
+  los controladores de los resources, un controlador final que pasa por `FilaGuard` y responde 404 con el
+  cuerpo del protocolo a lo no encontrado (con `path: ''`, uno por resource, para no capturar el resto de la
+  app): sin usuario es 401, con usuario 404, así que una sonda no enumera resources. Lo que el guard no puede
+  adelantar es el body parser. Para cortar antes de él, el host instala **`FilaAuthMiddleware`**:
+  ```ts
+  const app = await NestFactory.create(AppModule);
+  app.enableCors({ … });
+  app.use(app.get(FilaAuthMiddleware).handler); // antes de init()/listen(), después de CORS
+  ```
+  Bajo el prefijo llama a `getUser` (con un `ExecutionContext` HTTP sin handler ni clase) y responde 401 sin
+  usuario antes de leer el cuerpo; con usuario continúa y `FilaGuard` reutiliza el resultado (`getUser` se
+  ejecuta una vez). Fuera del prefijo no hace nada. Sin instalarlo, la única diferencia observable es el
+  400/413 de un cuerpo inválido, que no revela ningún resource (el parser es global).
 - No existe un modo "público". Una demo que quiera el panel abierto escribe `getUser: () => ({ id: 'demo' })`
   y esa decisión queda a la vista en su código.
 
@@ -424,7 +448,15 @@ excepciones:
   `update` del padre: el scope del destino no distingue "lo crean" de "lo referencian", WP1.2 I1): un id
   fuera de él → 422 en ese campo. Por eso un destino de `belongsTo` DEBE estar registrado
   en el módulo.
+- **Una clave foránea solo se escribe a través de un `belongsTo` declarado** (estructural, Gate F1 I1): con
+  metadata, una clave de `input`/`update` que sea la FK de una relación del modelo sin `belongsTo` que la
+  declare es un `ResourceDefinitionError` al arrancar ("declare `belongsTo` o quítela del input"). Así toda
+  FK aceptada en una escritura pasa por la comprobación del scope del destino (arriba).
 - `undefined` = sin restricción. Si lanza, la petición se aborta.
+- **Restricciones de la base de datos** (Gate F1 N1): un `unique` (422) o una clave foránea (409) se
+  comprueban en la base de datos, no en el scope: pueden revelar que existe un registro fuera de él (un
+  email repetido de otro tenant). Es inherente a los constraints; un host que no pueda aceptarlo lo trata en
+  un hook.
 - **Lecturas a través de una relación** (decisión v0, revisión WP1.0 I6): la relación embebida en el
   record (`customer: { id, name }`) y los filtros, el orden y la búsqueda por `rel.campo` aplican **solo
   el scope del resource padre**, no el del destino. La coherencia la garantiza la validación de claves
@@ -437,7 +469,11 @@ excepciones:
 `beforeCreate(data, ctx)`, `beforeUpdate(data, ctx + record)`, `afterSave(record, ctx)`,
 `beforeDelete(record, ctx)`, `afterDelete(record, ctx)` (los `mutateFormDataBefore*` y `after*` de las
 páginas de Filament). Se ejecutan dentro de la transacción de la escritura, después de validar. Los
-`before*` de escritura devuelven los datos a escribir y PUEDEN añadir columnas (`createdById`). Lanzar una
+`before*` de escritura devuelven los datos a escribir y PUEDEN añadir columnas (`createdById`). Lo que un
+hook añade o cambia **no se vuelve a validar**: las claves foráneas (y cualquier otra columna) que un hook
+escribe son responsabilidad del hook, que es código del host de confianza y corre dentro de la transacción;
+el servidor solo comprueba contra el scope del destino las FK que llegan en el cuerpo (Gate F1 I1). Si un hook
+deriva una FK de datos del cliente, debe comprobarla él (`tx` está en su contexto). Lanzar una
 `HttpException` aborta la escritura con ese status. El bulk delete ejecuta los hooks de delete por registro, en una sola transacción `RepeatableRead` (un
 cambio concurrente en un registro que los hooks ya vieron → 409 `conflict`, P2034); `afterDelete` solo se
 ejecuta para los registros que de verdad se borraron (si un `beforeDelete` saca uno del scope, no se borra

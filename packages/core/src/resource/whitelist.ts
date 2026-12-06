@@ -229,7 +229,7 @@ export function deriveWhitelist(
   }
 
   // ── writable keys and form ──
-  checkInput(resource, model, issues);
+  checkInput(resource, model, new Set(foreignKeys.keys()), issues);
 
   if (issues.length > 0) throw new ResourceDefinitionError(resource.name, [...new Set(issues)]);
 
@@ -559,7 +559,12 @@ const FORM_FIELD_TYPES: Partial<Record<string, readonly FieldType[]>> = {
 };
 
 /** Form fields fit their input types; with metadata, input/update keys are writable columns. */
-function checkInput(resource: AnyResource, model: ModelMeta | undefined, issues: string[]): void {
+function checkInput(
+  resource: AnyResource,
+  model: ModelMeta | undefined,
+  declaredForeignKeys: ReadonlySet<string>,
+  issues: string[],
+): void {
   for (const [index, field] of resource.form.fields.entries()) {
     const where = `form.fields[${index}]`;
     if (!Object.hasOwn(resource.input.shape, field.name)) continue;
@@ -575,6 +580,12 @@ function checkInput(resource: AnyResource, model: ModelMeta | undefined, issues:
     }
   }
   if (!model) return;
+  // Foreign-key scalars of the model → the relation that owns them (to-one relations only).
+  const foreignKeyOf = new Map<string, string>();
+  for (const field of Object.values(model.fields)) {
+    if (field.kind !== 'object' || field.isList) continue;
+    for (const key of field.relationFromFields ?? []) foreignKeyOf.set(key, field.name);
+  }
   for (const [label, schema] of [
     ['input', resource.input],
     ['update', resource.update],
@@ -588,6 +599,12 @@ function checkInput(resource: AnyResource, model: ModelMeta | undefined, issues:
         issues.push(`${label}: "${key}" is @updatedAt and cannot be written`);
       else if (field.isId && field.hasDefaultValue) {
         issues.push(`${label}: "${key}" is a generated primary key and cannot be written`);
+      } else if (foreignKeyOf.has(key) && !declaredForeignKeys.has(key)) {
+        // Only a declared `belongsTo` checks the key against the target's scope on write
+        // (docs/protocol.md §11.2): an undeclared foreign key would link records out of scope.
+        issues.push(
+          `${label}: "${key}" is the foreign key of relation "${foreignKeyOf.get(key)}" in the database; declare it with \`belongsTo\` in \`relations\` (its target's scope is checked on write) or remove it from ${label}`,
+        );
       }
     }
   }
@@ -596,5 +613,19 @@ function checkInput(resource: AnyResource, model: ModelMeta | undefined, issues:
     if (!field) issues.push(`schema: "${key}" does not exist in model ${resource.model}`);
     else if (field.kind === 'object')
       issues.push(`schema: "${key}" is a relation; declare it in \`relations\` instead`);
+    else if (!field.isList) {
+      // The client derives its whitelist from the schema alone, the server from the database; they
+      // only agree if both say the same about null (docs/protocol.md §3, Gate F1 I3).
+      const nullable = describeZodField(resource.schema.shape[key] as z.core.$ZodType).nullable;
+      if (nullable && field.isRequired) {
+        issues.push(
+          `schema: "${key}" is nullable in the schema but required in the database; remove \`.nullable()\`/\`.optional()\` or make the column optional`,
+        );
+      } else if (!nullable && !field.isRequired) {
+        issues.push(
+          `schema: "${key}" is optional in the database but not nullable in the schema; add \`.nullable()\` (the record can carry null)`,
+        );
+      }
+    }
   }
 }

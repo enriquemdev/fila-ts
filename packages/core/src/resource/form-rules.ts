@@ -2,8 +2,8 @@
  * The form-rule engine (WP2.0, docs/protocol.md §14): evaluates the reactive props of a form
  * (`visible`, `disabled`, `required`, `options`, layout `visible`) for some values, **the same way
  * in the browser and on the server**. The client uses `evaluateFormState` to render; the server
- * uses `applyFormRules` on every create, update and action before validating the body (wired in
- * WP2.4), so no rule is "visual only":
+ * uses `applyFormRules` on every create, update and action before validating the body. Once WP2.4
+ * wires it in (until then the props are visual only, Gate F1 I5), no rule is "visual only":
  *
  * - a field that is hidden (itself or a container), disabled, or denied by the field policy is
  *   **not writable**: its key is dropped from the body (update keeps the stored value, create gets

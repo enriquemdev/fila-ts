@@ -1,11 +1,16 @@
 import {
   belongsTo,
   defineResource,
+  MAX_FILTERS,
+  MAX_FILTERS_PARAM_LENGTH,
+  MAX_IN_VALUES,
   MAX_PER_PAGE,
+  MAX_STRING_LENGTH,
   parseListQuery,
+  serializeListQuery,
   type TableFilter,
 } from '@fila-ts/core';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { fromFilterCondition, fromFilterConditions, toFilterCondition } from './filters.ts';
 import {
@@ -248,6 +253,119 @@ describe('filters', () => {
   });
 });
 
+describe('protocol filter bounds (Gate F1 Gemini I4)', () => {
+  const wideFieldCount = MAX_FILTERS + 5;
+  const wideShape = Object.fromEntries([
+    ['id', z.number().int()],
+    ...Array.from({ length: wideFieldCount }, (_, i) => [`f${i}`, z.string()]),
+  ]);
+  const wideResource = defineResource('wide', {
+    model: 'Wide',
+    schema: z.object(wideShape),
+    input: z.object({ f0: z.string() }),
+    table: {
+      columns: [{ type: 'text', field: 'f0' }],
+      filters: Array.from({ length: wideFieldCount }, (_, i) => ({
+        type: 'text' as const,
+        field: `f${i}`,
+      })),
+    },
+    form: { fields: [] },
+  });
+  const wideWhitelist = clientWhitelist(wideResource);
+
+  it('caps multi-select and relation filter values at MAX_IN_VALUES', () => {
+    const customerFilter = orders.table.filters[2] as TableFilter;
+    const tooManyIds = Array.from({ length: MAX_IN_VALUES + 5 }, (_, i) => i + 1);
+
+    const condition = toFilterCondition(customerFilter, tooManyIds);
+    expect(condition?.operator).toBe('in');
+    expect(condition?.value).toHaveLength(MAX_IN_VALUES);
+    expect(
+      parseListQuery(
+        serializeListQuery({ filters: condition ? [condition as never] : [] }),
+        whitelist,
+      ).ok,
+    ).toBe(true);
+
+    const parsed = fromFilterCondition(
+      customerFilter,
+      { field: 'customerId', operator: 'in', value: tooManyIds },
+      whitelist.fields.get('customerId'),
+    );
+    expect(parsed).toHaveLength(MAX_IN_VALUES);
+  });
+
+  it('ignores ?filters= longer than MAX_FILTERS_PARAM_LENGTH before JSON.parse', () => {
+    const fortyFive = Array.from({ length: 45 }, (_, i) => ({
+      field: `f${i}`,
+      operator: 'contains',
+      value: 'a'.repeat(MAX_STRING_LENGTH),
+    }));
+    const raw = JSON.stringify(fortyFive);
+    expect(raw.length).toBeGreaterThan(MAX_FILTERS_PARAM_LENGTH);
+
+    const parseSpy = vi.spyOn(JSON, 'parse');
+    const state = readTableQuery(
+      new URLSearchParams({ filters: raw }),
+      wideResource,
+      wideWhitelist,
+    );
+    expect(parseSpy).not.toHaveBeenCalled();
+    parseSpy.mockRestore();
+
+    expect(state.filters).toEqual({});
+    expect(parseListQuery(writeTableQuery(state, wideResource), wideWhitelist).ok).toBe(true);
+  });
+
+  it('caps readTableQuery at MAX_FILTERS when raw filters fit in MAX_FILTERS_PARAM_LENGTH', () => {
+    const fiftyFive = Array.from({ length: wideFieldCount }, (_, i) => ({
+      field: `f${i}`,
+      operator: 'contains',
+      value: 'x',
+    }));
+    const raw = JSON.stringify(fiftyFive);
+    expect(raw.length).toBeLessThanOrEqual(MAX_FILTERS_PARAM_LENGTH);
+
+    const state = readTableQuery(
+      new URLSearchParams({ filters: raw }),
+      wideResource,
+      wideWhitelist,
+    );
+    expect(Object.keys(state.filters)).toHaveLength(MAX_FILTERS);
+    const params = writeTableQuery(state, wideResource);
+    expect(parseListQuery(params, wideWhitelist).ok).toBe(true);
+  });
+
+  it('bounds writeTableQuery and toCrudFilters to MAX_FILTERS and MAX_FILTERS_PARAM_LENGTH', () => {
+    const oversizedValues = Object.fromEntries(
+      Array.from({ length: 45 }, (_, i) => [`f${i}`, 'a'.repeat(MAX_STRING_LENGTH)]),
+    );
+    const state = { ...defaultTableQuery(wideResource), filters: oversizedValues };
+
+    const written = writeTableQuery(state, wideResource);
+    const filtersJson = written.get('filters') ?? '';
+    expect(filtersJson.length).toBeGreaterThan(0);
+    expect(filtersJson.length).toBeLessThanOrEqual(MAX_FILTERS_PARAM_LENGTH);
+    expect(parseListQuery(written, wideWhitelist).ok).toBe(true);
+
+    const crudFilters = toCrudFilters(state, wideResource);
+    const viaCrud = serializeListQuery({ filters: crudFilters as never });
+    expect((viaCrud.get('filters') ?? '').length).toBeLessThanOrEqual(MAX_FILTERS_PARAM_LENGTH);
+    expect(parseListQuery(viaCrud, wideWhitelist).ok).toBe(true);
+
+    const tooManyFilters = Object.fromEntries(
+      Array.from({ length: wideFieldCount }, (_, i) => [`f${i}`, 'x']),
+    );
+    const writtenCount = writeTableQuery(
+      { ...defaultTableQuery(wideResource), filters: tooManyFilters },
+      wideResource,
+    );
+    expect(JSON.parse(writtenCount.get('filters') ?? '[]')).toHaveLength(MAX_FILTERS);
+    expect(parseListQuery(writtenCount, wideWhitelist).ok).toBe(true);
+  });
+});
+
 describe('filters named like Object.prototype members (review WP1.5 I3)', () => {
   const named = (name: string) =>
     defineResource('tricky', {
@@ -307,7 +425,9 @@ describe('format', () => {
     expect(badgeLabel({ type: 'badge', field: 'status' }, 'in_progress')).toBe('In progress');
   });
 
-  it('bounds an options search to MAX_SEARCH_TERMS words', () => {
+  it('bounds an options search to MAX_SEARCH_TERMS unique words (Gate F1 Gemini N3)', () => {
     expect(boundOptionsSearch('a b c d e f g h i j', customers)).toBe('a b c d e f g h');
+    expect(boundOptionsSearch('a A b c d e f g h', customers)).toBe('a A b c d e f g h');
+    expect(boundOptionsSearch('a A b c d e f g h i', customers)).toBe('a b c d e f g h');
   });
 });

@@ -26,12 +26,8 @@ describe('GET /api/health (fila_test)', () => {
     const body = res.body as HealthResponse;
     expect(body.status).toBe('ok');
     expect(body.database.connected).toBe(true);
-    expect(body.database.counts).toEqual({
-      users: expect.any(Number),
-      customers: expect.any(Number),
-      products: expect.any(Number),
-      orders: expect.any(Number),
-    });
+    // Public endpoint: no row counts (Gate F1 N2).
+    expect(body.database).toEqual({ connected: true });
     expect(body.fila).toEqual({ version: expect.any(String), path: 'admin' });
   });
 

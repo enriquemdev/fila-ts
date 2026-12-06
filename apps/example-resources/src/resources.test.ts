@@ -5,6 +5,8 @@
 import {
   type AnyResource,
   deriveWhitelist,
+  getFieldMeta,
+  getModelMeta,
   type InferCreateData,
   type InferId,
   type InferRecord,
@@ -86,6 +88,39 @@ describe('example resources against the real schema', () => {
     '%s derives a whitelist with the Prisma metadata',
     (_name, resource: AnyResource) => {
       expect(() => deriveWhitelist(resource, metadata)).not.toThrow();
+    },
+  );
+
+  // Gate F1 I3: the client derives its whitelist from the zod schema, the server from the database;
+  // a resource whose nullability disagrees with the column does not start.
+  it.each(exampleResources.map((resource) => [resource.name, resource] as const))(
+    '%s: every schema field matches the nullability of its column',
+    (_name, resource: AnyResource) => {
+      const model = getModelMeta(metadata, resource.model);
+      if (!model) throw new Error(`model ${resource.model} is missing from the metadata`);
+      const columns = Object.keys(resource.schema.shape).flatMap((key) => {
+        const column = getFieldMeta(model, key);
+        return column ? [column] : [];
+      });
+      expect(columns.length).toBeGreaterThan(0);
+      for (const column of columns) {
+        const flipped: ModelMetadata = {
+          ...metadata,
+          models: {
+            ...metadata.models,
+            [resource.model]: {
+              ...model,
+              fields: {
+                ...model.fields,
+                [column.name]: { ...column, isRequired: !column.isRequired },
+              },
+            },
+          },
+        };
+        expect(() => deriveWhitelist(resource, flipped), `${resource.name}.${column.name}`).toThrow(
+          new RegExp(`schema: "${column.name}" is (nullable|optional)`),
+        );
+      }
     },
   );
 

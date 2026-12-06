@@ -38,6 +38,8 @@ const orderFilters = defineResource('order-filters', {
   model: 'Order',
   schema: orders.schema,
   input: orders.input,
+  // `customerId` is in `input`, so its `belongsTo` must be declared (Gate F1 I1).
+  relations: orders.relations,
   table: {
     columns: [{ type: 'text', field: 'reference' }],
     filters: [{ type: 'select', field: 'total', options: [{ value: 0, label: 'Zero' }] }],

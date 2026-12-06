@@ -315,11 +315,17 @@ interface FieldBase<N extends string, V, Rec> {
   readonly placeholder?: string;
   /** Hint under the field. */
   readonly helperText?: string;
-  /** Show the field. Hidden → not validated and not written (enforced, §14). Default `true`. */
+  /** Show the field. Hidden → not validated and not written (§14, enforced from WP2.4). Default `true`. */
   readonly visible?: Dynamic<boolean, FormContext<V, Rec>>;
-  /** Read-only. Disabled → not written, whatever the body says (enforced, §14). Default `false`. */
+  /**
+   * Read-only control. Contract (docs/protocol.md §14): a disabled field is not written, whatever
+   * the body says — **enforced from WP2.4**. Until then it is **visual only** (Gate F1, Gemini I5):
+   * the server still accepts the key while `input`/`update` contain it, and `defineResource` warns
+   * in development. To block writes today, leave the key out of `input`/`update` (or reject it in
+   * `beforeCreate`/`beforeUpdate`). Default `false`.
+   */
   readonly disabled?: Dynamic<boolean, FormContext<V, Rec>>;
-  /** Empty value → 422 `Required` (enforced, §14), on top of the input schema. */
+  /** Empty value → 422 `Required` (§14, enforced from WP2.4), on top of the input schema. */
   readonly required?: Dynamic<boolean, FormContext<V, Rec>>;
   /**
    * Initial value on **create** (UI only: the server default is the input schema's `.default()`).
@@ -360,7 +366,7 @@ export interface NumberField<N extends string = string, V = AnyValues, Rec = Any
 
 /**
  * Options: explicit `options` (static or computed from other fields), or the enum values of the
- * input field. Explicit options are **enforced**: the server rejects any other value (422, §14).
+ * input field. Explicit options are **enforced** from WP2.4: the server rejects any other value (422, §14).
  */
 export interface SelectField<N extends string = string, V = AnyValues, Rec = AnyValues>
   extends FieldBase<N, V, Rec> {

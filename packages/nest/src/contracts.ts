@@ -75,7 +75,8 @@ export type ExtraData = Readonly<Record<string, unknown>>;
 
 /**
  * Resolves the current user from the request. Mandatory, and it fails closed: when it returns
- * `null`/`undefined` every admin endpoint answers 401 `unauthorized` before any other work (no
+ * a falsy value (`null`, `undefined`, `false`, `0`, `''`; so the Passport pattern
+ * `req.isAuthenticated() && req.user` is safe) every admin endpoint answers 401 `unauthorized` before any other work (no
  * query parsing, no database access). Errors it throws propagate (an `HttpException` keeps its
  * status; anything else is a 500). There is deliberately no "public" switch: a demo that wants an
  * open panel writes `getUser: () => ({ id: 'demo' })` and owns that decision.

@@ -58,7 +58,10 @@ describe('FilaModule.forRoot', () => {
       'TeamsFilaController',
       'PeopleFilaController',
       'TicketsFilaController',
+      // Last: unmatched routes under the path answer 401, then 404 (Gate F1 Gemini I1).
+      'BackofficeFilaFallbackController',
     ]);
+    expect(Reflect.getMetadata(PATH_METADATA, controllers[3] as object)).toBe('backoffice');
     const teamsController = controllers[0] as NonNullable<(typeof controllers)[0]>;
     expect(Reflect.getMetadata(PATH_METADATA, teamsController)).toBe('backoffice/teams');
     expect(Reflect.getMetadata(FILA_RESOURCE, teamsController)).toBe('teams');
@@ -105,8 +108,13 @@ describe('FilaModule.forRoot', () => {
       path: '',
     });
     const controllers = dynamic.controllers ?? [];
-    expect(controllers.map((c) => c.name)).toEqual(['PeopleFilaController']);
+    // The fallback is per resource with a generated controller, never the whole app.
+    expect(controllers.map((c) => c.name)).toEqual([
+      'PeopleFilaController',
+      'PeopleFilaFallbackController',
+    ]);
     expect(Reflect.getMetadata(PATH_METADATA, controllers[0] as object)).toBe('people');
+    expect(Reflect.getMetadata(PATH_METADATA, controllers[1] as object)).toBe('people');
   });
 
   it('forRootAsync resolves the runtime options from a factory and honours isGlobal', async () => {
@@ -117,7 +125,10 @@ describe('FilaModule.forRoot', () => {
       useFactory: async () => ({ prisma: fakePrisma(), getUser }),
     });
     expect(dynamic.global).toBe(true);
-    expect(dynamic.controllers?.map((c) => c.name)).toEqual(['TeamsFilaController']);
+    expect(dynamic.controllers?.map((c) => c.name)).toEqual([
+      'TeamsFilaController',
+      'AdminFilaFallbackController',
+    ]);
     const ref = await Test.createTestingModule({ imports: [dynamic] }).compile();
     expect(ref.get(FilaService).path).toBe('admin');
     expect(Object.keys(ref.get(FILA_MODULE_OPTIONS)).sort()).toEqual(['getUser', 'prisma']);

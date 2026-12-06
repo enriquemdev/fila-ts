@@ -1,4 +1,4 @@
-import { describe, expect, expectTypeOf, it } from 'vitest';
+import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
 import { z } from 'zod';
 import { type IdCodec, intId, uuidId } from '../protocol/ids.ts';
 import { DEFAULT_PER_PAGE, DEFAULT_PER_PAGE_OPTIONS } from '../protocol/limits.ts';
@@ -172,6 +172,43 @@ describe('deriveUpdateSchema', () => {
       status: 'active',
       active: true,
     });
+  });
+});
+
+describe('defineResource · disabled form fields are visual only (Gate F1, Gemini I5)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+  });
+  const define = (
+    fields: readonly Record<string, unknown>[],
+    extra: Record<string, unknown> = {},
+  ) => defineResource('things', { ...minimal, form: { fields }, ...extra } as never);
+
+  it('warns in development about a disabled field that is still writable', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    define([{ type: 'text', name: 'name', disabled: true }]);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0]?.[0]).toMatch(
+      /resource "things": form field "name" is `disabled`, which is visual only.*in input and update/,
+    );
+  });
+
+  it('says which schemas accept it', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    // Create-only: left out of `update`, so a PATCH cannot change it (`disabled` is honest there).
+    define([{ type: 'text', name: 'name', disabled: true }], {
+      update: z.object({ count: z.number().int() }),
+    });
+    expect(warn.mock.calls[0]?.[0]).toMatch(/\(it is in input\)/);
+  });
+
+  it('is quiet when the field is not writable, not disabled, or in production', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    define([{ type: 'text', name: 'name' }]);
+    vi.stubEnv('NODE_ENV', 'production');
+    define([{ type: 'text', name: 'name', disabled: true }]);
+    expect(warn).not.toHaveBeenCalled();
   });
 });
 

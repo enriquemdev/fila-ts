@@ -8,9 +8,11 @@
  * three (`flattenSchema`, `walkSchema`).
  *
  * What each closure means on the server (docs/protocol.md §14): `visible`, `disabled`, `required`
- * and `options` of a form field are **enforced** (re-evaluated on every write, see
- * `applyFormRules`); `default`, `afterStateUpdated` and everything in an infolist are presentation
- * only. Nothing here is "visual only" without saying so in its doc comment.
+ * and `options` of a form field are **enforced** — re-evaluated on every write with
+ * `applyFormRules` — once WP2.4 wires the engine into the server; until then they are visual only
+ * (Gate F1, Gemini I5) and `defineResource` warns about writable disabled fields. `default`,
+ * `afterStateUpdated` and everything in an infolist are presentation only. Nothing here is
+ * "visual only" without saying so in its doc comment.
  */
 import type { Ability } from '../policy/abilities.ts';
 import type { KeysOf } from './types.ts';
@@ -94,7 +96,7 @@ interface LayoutBase<C> {
   readonly key?: string;
   /**
    * Show the node. In a form it hides **and disables** every field inside: they are not validated
-   * and not written (enforced). In an infolist it is presentation only.
+   * and not written (enforced from WP2.4, §14). In an infolist it is presentation only.
    */
   readonly visible?: Dynamic<boolean, C>;
   readonly columnSpan?: ColumnSpan;
@@ -134,7 +136,7 @@ export interface TabNode<L, C> {
   readonly key?: string;
   readonly label: string;
   readonly icon?: string;
-  /** Hides the tab and, in a form, disables every field inside (enforced). */
+  /** Hides the tab and, in a form, disables every field inside (enforced from WP2.4, §14). */
   readonly visible?: Dynamic<boolean, C>;
   readonly columns?: GridColumns;
   readonly schema: readonly SchemaNode<L, C>[];
@@ -154,7 +156,7 @@ export interface WizardStep<L, C> {
   readonly label: string;
   readonly description?: string;
   readonly icon?: string;
-  /** Hides the step and disables every field inside (enforced). */
+  /** Hides the step and disables every field inside (enforced from WP2.4, §14). */
   readonly visible?: Dynamic<boolean, C>;
   readonly columns?: GridColumns;
   readonly schema: readonly SchemaNode<L, C>[];

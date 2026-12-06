@@ -146,7 +146,15 @@ export function ResourceForm({
     }),
     errorNotification: (error) => {
       if (isFilaHttpError(error) && error.statusCode === 422) {
-        return { type: 'error', message: 'Please fix the highlighted fields' };
+        const { fieldErrors, formErrors } = getFormErrors(error, fieldNames);
+        if (Object.keys(fieldErrors).length > 0) {
+          return { type: 'error', message: 'Please fix the highlighted fields' };
+        }
+        return {
+          type: 'error',
+          message: 'Could not save',
+          description: formErrors[0] ?? error.message,
+        };
       }
       if (isFilaHttpError(error) && error.statusCode === 403) {
         return {

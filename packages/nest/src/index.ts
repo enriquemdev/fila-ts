@@ -31,6 +31,7 @@ export {
 } from './fila.module.ts';
 export { FILA_MODULE_OPTIONS } from './fila.module-definition.ts';
 export { FilaService } from './fila.service.ts';
+export { FilaAuthMiddleware } from './module/auth.middleware.ts';
 export { FILA_REGISTRY, FILA_RESOURCE } from './module/constants.ts';
 export { defineResourceServer, isResourceServer } from './module/define-resource-server.ts';
 export { FilaExceptionFilter, toFilaErrorBody } from './module/exception.filter.ts';
@@ -54,6 +55,7 @@ export {
   isPrismaError,
   prismaErrorToFilaError,
   UNIQUE_MESSAGE,
+  type UniqueScope,
   uniqueFields,
 } from './prisma/errors.ts';
 export { type RenderMetadataOptions, renderMetadataModule } from './prisma/render-metadata.ts';

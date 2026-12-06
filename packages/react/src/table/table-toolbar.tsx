@@ -1,14 +1,15 @@
 'use client';
 
-import type {
-  AnyResource,
-  RelationOption,
-  ResourceWhitelist,
-  ScalarValue,
-  SelectFilter,
-  SelectOption,
-  TableFilter,
-  TernaryFilter,
+import {
+  type AnyResource,
+  MAX_IN_VALUES,
+  type RelationOption,
+  type ResourceWhitelist,
+  type ScalarValue,
+  type SelectFilter,
+  type SelectOption,
+  type TableFilter,
+  type TernaryFilter,
 } from '@fila-ts/core';
 import { useDataProvider } from '@refinedev/core';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
@@ -34,8 +35,10 @@ import { boundSearchInput } from './bound-input.ts';
 import {
   filterKey,
   filterLabel,
+  fitsFilterLimits,
   isEmptyFilterUiValue,
   selectFilterOptions,
+  setFilterValue,
   type TableFilterValue,
   type TableFilterValues,
 } from './filters.ts';
@@ -71,9 +74,30 @@ export function TableToolbar({
 }: TableToolbarProps) {
   // Reset also discards what was typed and not yet committed (review WP1.5 I4).
   const [resetToken, setResetToken] = useState(0);
+  const [revertTokens, setRevertTokens] = useState<Readonly<Record<string, number>>>({});
+  const [limitNotice, setLimitNotice] = useState<string | null>(null);
   const resetAll = () => {
+    setLimitNotice(null);
+    setRevertTokens({});
     setResetToken((token) => token + 1);
     onReset();
+  };
+  const handleFilterChange = (key: string, value: TableFilterValue | undefined) => {
+    const removing = value === undefined || isEmptyFilterUiValue(value);
+    if (!removing) {
+      const candidate: Record<string, TableFilterValue> = { ...filters };
+      setFilterValue(candidate, key, value);
+      if (!fitsFilterLimits(resource.table.filters, candidate)) {
+        setLimitNotice('Filter limit reached. Clear or shorten an existing filter to add more.');
+        setRevertTokens((previous) => ({
+          ...previous,
+          [key]: (Object.hasOwn(previous, key) ? (previous[key] ?? 0) : 0) + 1,
+        }));
+        return;
+      }
+    }
+    setLimitNotice(null);
+    onFilterChange(key, value);
   };
   const active = Object.values(filters).some((value) => !isEmptyFilterUiValue(value));
   const searchable = resource.table.search.length > 0;
@@ -94,16 +118,18 @@ export function TableToolbar({
       )}
       {resource.table.filters.map((filter) => {
         const key = filterKey(filter);
+        const filterResetToken =
+          resetToken + (Object.hasOwn(revertTokens, key) ? (revertTokens[key] ?? 0) : 0);
         return (
           <FilterControl
             key={key}
             resource={resource}
             whitelist={whitelist}
             filter={filter}
-            value={filters[key]}
-            onChange={(value) => onFilterChange(key, value)}
+            value={Object.hasOwn(filters, key) ? filters[key] : undefined}
+            onChange={(value) => handleFilterChange(key, value)}
             locale={locale}
-            resetToken={resetToken}
+            resetToken={filterResetToken}
           />
         );
       })}
@@ -112,6 +138,11 @@ export function TableToolbar({
           <FilterXIcon data-icon="inline-start" aria-hidden />
           Reset
         </Button>
+      )}
+      {limitNotice && (
+        <p role="status" className="w-full text-muted-foreground text-xs">
+          {limitNotice}
+        </p>
       )}
     </search>
   );
@@ -370,42 +401,58 @@ function OptionList({
   options,
   value,
   onChange,
+  maxSelected,
 }: {
   label: string;
   options: readonly SelectOption[];
   value: readonly ScalarValue[];
   onChange: (value: ScalarValue[]) => void;
+  maxSelected?: number;
 }) {
   const selected = new Set(value.map(String));
+  const atLimit = maxSelected !== undefined && value.length >= maxSelected;
   if (options.length === 0) {
     return <p className="px-1 py-2 text-muted-foreground text-sm">No options</p>;
   }
   return (
-    <fieldset className="flex max-h-64 flex-col gap-0.5 overflow-y-auto">
-      <legend className="sr-only">{label}</legend>
-      {options.map((option) => {
-        const checked = selected.has(String(option.value));
-        return (
-          // biome-ignore lint/a11y/noLabelWithoutControl: Base UI's Checkbox renders the control (role="checkbox") inside the label.
-          <label
-            key={String(option.value)}
-            className="flex cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 hover:bg-muted"
-          >
-            <Checkbox
-              checked={checked}
-              onCheckedChange={(next) =>
-                onChange(
-                  next
-                    ? [...value, option.value]
-                    : value.filter((item) => String(item) !== String(option.value)),
-                )
-              }
-            />
-            <span className="truncate">{option.label}</span>
-          </label>
-        );
-      })}
-    </fieldset>
+    <div className="flex flex-col gap-1">
+      {atLimit && (
+        <p role="status" className="px-1 text-muted-foreground text-xs">
+          Maximum of {maxSelected} selections reached.
+        </p>
+      )}
+      <fieldset className="flex max-h-64 flex-col gap-0.5 overflow-y-auto">
+        <legend className="sr-only">{label}</legend>
+        {options.map((option) => {
+          const checked = selected.has(String(option.value));
+          const disabled = !checked && atLimit;
+          return (
+            // biome-ignore lint/a11y/noLabelWithoutControl: Base UI's Checkbox renders the control (role="checkbox") inside the label.
+            <label
+              key={String(option.value)}
+              className={cn(
+                'flex items-center gap-2 rounded-md px-1.5 py-1',
+                disabled ? 'cursor-not-allowed opacity-50' : 'cursor-pointer hover:bg-muted',
+              )}
+            >
+              <Checkbox
+                checked={checked}
+                disabled={disabled}
+                onCheckedChange={(next) => {
+                  if (next) {
+                    if (checked || atLimit) return;
+                    onChange([...value, option.value]);
+                  } else {
+                    onChange(value.filter((item) => String(item) !== String(option.value)));
+                  }
+                }}
+              />
+              <span className="truncate">{option.label}</span>
+            </label>
+          );
+        })}
+      </fieldset>
+    </div>
   );
 }
 
@@ -429,7 +476,11 @@ function MultiSelectFilter({
           label={label}
           options={options}
           value={values}
-          onChange={(next) => onChange(next.length ? next : undefined)}
+          maxSelected={MAX_IN_VALUES}
+          onChange={(next) => {
+            const picked = next.slice(0, MAX_IN_VALUES);
+            onChange(picked.length ? picked : undefined);
+          }}
         />
         {values.length > 0 && (
           <Button variant="ghost" size="sm" onClick={() => onChange(undefined)}>
@@ -558,8 +609,11 @@ function RelationFilter({
             label={label}
             options={options}
             value={values}
+            maxSelected={multiple ? MAX_IN_VALUES : undefined}
             onChange={(next) => {
-              const picked = multiple ? next : next.filter((v) => !values.includes(v)).slice(-1);
+              const picked = multiple
+                ? next.slice(0, MAX_IN_VALUES)
+                : next.filter((v) => !values.includes(v)).slice(-1);
               onChange(picked.length ? picked : undefined);
             }}
           />

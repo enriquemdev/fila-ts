@@ -16,11 +16,11 @@ import {
   Optional,
 } from '@nestjs/common';
 import { ApplicationConfig, BaseExceptionFilter, HttpAdapterHost } from '@nestjs/core';
-import { isPrismaError, prismaErrorToFilaError } from '../prisma/errors.ts';
+import { isPrismaError, prismaErrorToFilaError, type UniqueScope } from '../prisma/errors.ts';
 import { QueryCompileError } from '../query/compile.ts';
 import { FILA_REGISTRY } from './constants.ts';
 import type { FilaRegistry } from './registry.ts';
-import { type FilaRequest, isFilaRequest, requestPath } from './request.ts';
+import { type FilaRequest, isFilaRequest, requestPath, requestResource } from './request.ts';
 
 const CODE_BY_STATUS: Readonly<Record<number, FilaErrorCode>> = {
   400: 'bad_request',
@@ -35,6 +35,7 @@ const CODE_BY_STATUS: Readonly<Record<number, FilaErrorCode>> = {
 
 const PROTOCOL_KEYS = new Set(['statusCode', 'message', 'errors', 'code']);
 const INTERNAL = 'Internal server error';
+const MALFORMED_JSON = 'Malformed JSON body';
 
 /**
  * Maps any error to the protocol's error body (docs/protocol.md §9). Never sends a Prisma message,
@@ -50,7 +51,8 @@ const INTERNAL = 'Internal server error';
  */
 export function toFilaErrorBody(
   exception: unknown,
-  registry: Pick<FilaRegistry, 'metadata'>,
+  registry: Pick<FilaRegistry, 'metadata'> & Partial<Pick<FilaRegistry, 'runtimes'>>,
+  resource?: string,
 ): FilaErrorBody {
   if (exception instanceof HttpException) {
     const status = exception.getStatus();
@@ -62,19 +64,46 @@ export function toFilaErrorBody(
     ) {
       return response;
     }
-    return normalizeHttpException(status, response);
+    return normalizeHttpException(status, response, exception.cause);
   }
   if (isPrismaError(exception)) {
-    return prismaErrorToFilaError(exception, registry.metadata) ?? filaError('internal', INTERNAL);
+    return (
+      prismaErrorToFilaError(exception, registry.metadata, uniqueScope(registry, resource)) ??
+      filaError('internal', INTERNAL)
+    );
   }
   return filaError('internal', INTERNAL);
 }
 
-function normalizeHttpException(status: number, response: unknown): FilaErrorBody {
+/**
+ * A unique violation may only name the model and the writable fields of the resource that was
+ * called (Gate F1, Gemini I2): the keys of its `input` and `update`.
+ */
+function uniqueScope(
+  registry: Partial<Pick<FilaRegistry, 'runtimes'>>,
+  name: string | undefined,
+): UniqueScope | undefined {
+  const runtime = name === undefined ? undefined : registry.runtimes?.get(name);
+  if (!runtime) return undefined;
+  return {
+    model: runtime.resource.model,
+    fields: new Set([
+      ...Object.keys(runtime.resource.input.shape),
+      ...Object.keys(runtime.resource.update.shape),
+    ]),
+  };
+}
+
+function normalizeHttpException(status: number, response: unknown, cause: unknown): FilaErrorBody {
   const code = CODE_BY_STATUS[status];
   // A 5xx keeps its status (502 from an upstream, 503 in maintenance…) but never its text: it may
   // name internals (WP1.2 review I3).
   if (status >= 500) return { statusCode: status, message: INTERNAL, code: 'internal' };
+  // The body parser's 400 for malformed JSON carries the text of `JSON.parse` (`Unexpected token…`);
+  // the answer is a fixed message instead (Gate F1 N5).
+  if (status === 400 && cause instanceof SyntaxError) {
+    return { statusCode: 400, message: MALFORMED_JSON, code: 'bad_request' };
+  }
   const raw =
     typeof response === 'string'
       ? response
@@ -112,7 +141,7 @@ export function adminPrefixPattern(
 }
 
 /** The path as the router sees it (`/%61dmin` is `/admin`); malformed escapes stay as they are. */
-function decodePath(path: string): string {
+export function decodePath(path: string): string {
   try {
     return decodeURIComponent(path);
   } catch {
@@ -167,7 +196,7 @@ export class FilaExceptionFilter implements ExceptionFilter {
       this.fallback.catch(exception, host);
       return;
     }
-    const body = toFilaErrorBody(exception, this.registry);
+    const body = toFilaErrorBody(exception, this.registry, requestResource(request));
     if (body.statusCode >= 500) this.log(exception);
     this.adapterHost.httpAdapter.reply(http.getResponse(), body, body.statusCode);
   }

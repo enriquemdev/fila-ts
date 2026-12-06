@@ -158,7 +158,7 @@ export interface ActionDefinition<
   /** Initial form values from the record (UI only; the server validates whatever is sent). */
   readonly fillForm?: Bivariant<ActionContext<Rec>, Partial<ActionFormValues<F>>>;
   /**
-   * Whether the action applies (e.g. only to pending orders). **Enforced**: the server evaluates it
+   * Whether the action applies (e.g. only to pending orders). **Enforced** (WP2.2): the server evaluates it
    * with the record before the handler; `false` → 403 for a row or header action, and the record is
    * skipped in a bulk action (docs/protocol.md §13.3). Default `true`.
    */

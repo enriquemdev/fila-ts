@@ -93,6 +93,8 @@ app.setGlobalPrefix('api');
 // The panel runs on another origin (Next on :3000, API on :4000). Without CORS the browser blocks
 // every request; `credentials: true` is needed as soon as `getUser` reads a cookie or session.
 app.enableCors({ origin: process.env.WEB_ORIGIN ?? 'http://localhost:3000', credentials: true });
+// No user → 401 before the body is parsed or the route matched (after CORS, before `init()`):
+app.use(app.get(FilaAuthMiddleware).handler);
 ```
 
 Use an explicit origin (never `*`, which browsers refuse together with credentials). With
@@ -236,6 +238,10 @@ What each part buys:
 - Declaring a filter, a sortable column or a search field is what puts the field in the server
   whitelist; anything else in the query string is a 400. `id` is always filterable.
 - Unique constraints come from the metadata: a duplicate email is a 422 under `email`.
+- A form field's `disabled: true` is **visual only**: the server still accepts that key in
+  `POST`/`PATCH` while it is in `input`/`update`. For a read-only field, leave it out of `input` (and
+  `update`) or reject it in a hook; `defineResource` warns in development about a `disabled` field that
+  is still writable.
 - `select` fields on an enum take their options from `z.enum`; `belongsTo` fields
   (`belongsTo(() => customers, { foreignKey, titleAttribute, searchable })`, see `orders.ts`) get a
   searchable combobox backed by `GET /:resource/options/:relation`.

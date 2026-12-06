@@ -1,12 +1,13 @@
 import {
   BadGatewayException,
+  BadRequestException,
   HttpException,
   InternalServerErrorException,
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { describe, expect, it } from 'vitest';
-import { fixtureMetadata } from '../query/test/fixtures.ts';
+import { fixtureMetadata, tickets } from '../query/test/fixtures.ts';
 import { adminPrefixPattern, toFilaErrorBody } from './exception.filter.ts';
 
 const registry = { metadata: fixtureMetadata };
@@ -40,6 +41,58 @@ describe('toFilaErrorBody: HttpException 5xx keeps its status (WP1.2 review I3)'
       message: 'Internal server error',
       code: 'internal',
     });
+  });
+});
+
+describe('toFilaErrorBody: malformed JSON (Gate F1 N5)', () => {
+  it('answers a fixed message, not the text of JSON.parse', () => {
+    // What Nest's Express adapter builds from the body parser's SyntaxError (status 400).
+    const cause = new SyntaxError(`Unexpected token 'n', "null" is not valid JSON`);
+    const body = toFilaErrorBody(new BadRequestException(cause.message, { cause }), registry);
+    expect(body).toEqual({ statusCode: 400, message: 'Malformed JSON body', code: 'bad_request' });
+  });
+
+  it('keeps the message of any other 400', () => {
+    expect(toFilaErrorBody(new BadRequestException('Bad thing'), registry)).toEqual({
+      statusCode: 400,
+      message: 'Bad thing',
+      code: 'bad_request',
+    });
+  });
+});
+
+describe('toFilaErrorBody: unique violations are scoped to the called resource (Gemini I2)', () => {
+  const p2002 = (modelName: string, index: string) =>
+    Object.assign(new Error('Invalid `prisma.x.create()` invocation'), {
+      name: 'PrismaClientKnownRequestError',
+      code: 'P2002',
+      meta: {
+        modelName,
+        driverAdapterError: { cause: { constraint: { index } } },
+      },
+    });
+  const withTickets = {
+    ...registry,
+    runtimes: new Map([['tickets', { resource: tickets }]]) as never,
+  };
+
+  it('a P2002 of another model under the resource goes to _form', () => {
+    const body = toFilaErrorBody(p2002('Person', 'Person_pkey'), withTickets, 'tickets');
+    expect(body.errors).toEqual({ _form: ['Has already been taken'] });
+  });
+
+  it('its own writable fields are still named', () => {
+    const body = toFilaErrorBody(
+      p2002('Ticket', 'Ticket_title_assigneeId_key'),
+      withTickets,
+      'tickets',
+    );
+    expect(Object.keys(body.errors ?? {}).sort()).toEqual(['assigneeId', 'title']);
+  });
+
+  it('an unknown resource name falls back to the unscoped mapping', () => {
+    const body = toFilaErrorBody(p2002('Person', 'Person_pkey'), withTickets, 'nope');
+    expect(body.errors).toEqual({ id: ['Has already been taken'] });
   });
 });
 
