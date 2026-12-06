@@ -91,7 +91,8 @@ const resources: Smoke[] = [
     },
     edit: async (page) => {
       await field(page, 'Reference').fill(`${TAG}-ORD-2`);
-      await pick(page, 'Status', 'Shipped');
+      // Not shipped/delivered: those orders cannot be deleted (example policy, WP2.1).
+      await pick(page, 'Status', 'Processing');
     },
   },
   {
