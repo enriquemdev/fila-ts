@@ -1,7 +1,7 @@
 import { expect, type Locator, type Page, test } from '@playwright/test';
 
 /**
- * End-to-end tests for ResourceForm (WP1.6) at /panel against the real FilaModule API
+ * End-to-end tests for ResourceForm (WP1.6) at /admin against the real FilaModule API
  * (`products` and `orders`, with `belongsTo` customer).
  */
 test.describe.configure({ mode: 'serial' });
@@ -35,7 +35,7 @@ let createdOrderId = '';
 test('products: create, server 422 unique SKU under field, and partial PATCH edit', async ({
   page,
 }) => {
-  await page.goto('/panel/products/create');
+  await page.goto('/admin/products/create');
   await expect(heading(page)).toHaveText('Create product');
 
   // Client-side Zod validation
@@ -61,10 +61,10 @@ test('products: create, server 422 unique SKU under field, and partial PATCH edi
   expect(created.sku).toBe(productSku);
 
   await expect(toast(page, 'Product created')).toBeVisible();
-  await expect(page).toHaveURL(/\/panel\/products(\?|$)/);
+  await expect(page).toHaveURL(/\/admin\/products(\?|$)/);
 
   // Server-side 422 unique error mapped under SKU and focused (I3)
-  await page.goto('/panel/products/create');
+  await page.goto('/admin/products/create');
   await page.getByLabel('Name').fill('Duplicate SKU Product');
   await page.getByLabel('SKU').fill(productSku);
   await page.getByLabel('Price').fill('10.00');
@@ -73,10 +73,10 @@ test('products: create, server 422 unique SKU under field, and partial PATCH edi
   await expect(page.getByText('Has already been taken')).toBeVisible();
   await expect(page.getByLabel('SKU')).toHaveAttribute('aria-invalid', 'true');
   await expect(page.getByLabel('SKU')).toBeFocused();
-  await expect(page).toHaveURL(/\/panel\/products\/create$/);
+  await expect(page).toHaveURL(/\/admin\/products\/create$/);
 
   // Edit product: partial PATCH sends only the modified field (`price`)
-  await page.goto(`/panel/products/${createdProductId}/edit`);
+  await page.goto(`/admin/products/${createdProductId}/edit`);
   await expect(heading(page)).toHaveText(`Edit ${productName}`);
   await expect(breadcrumbs(page)).toHaveText(['Products', productName, 'Edit']);
   await expect(page.getByLabel('SKU')).toHaveValue(productSku);
@@ -93,17 +93,17 @@ test('products: create, server 422 unique SKU under field, and partial PATCH edi
   const patchReq = await patchPromise;
   expect(patchReq.postDataJSON()).toEqual({ price: '59.99' });
   await expect(toast(page, 'Product saved')).toBeVisible();
-  await expect(page).toHaveURL(/\/panel\/products(\?|$)/);
+  await expect(page).toHaveURL(/\/admin\/products(\?|$)/);
 
   // Reload edit page confirms persisted change
-  await page.goto(`/panel/products/${createdProductId}/edit`);
+  await page.goto(`/admin/products/${createdProductId}/edit`);
   await expect(page.getByLabel('Price')).toHaveValue('59.99');
 });
 
 test('orders: create with searchable belongsTo customer, server 422 under field, and edit with ?ids= resolution', async ({
   page,
 }) => {
-  await page.goto('/panel/orders/create');
+  await page.goto('/admin/orders/create');
   await expect(heading(page)).toHaveText('Create order');
 
   await page.getByLabel('Reference').fill('ORD-E2E-001');
@@ -144,12 +144,12 @@ test('orders: create with searchable belongsTo customer, server 422 under field,
   createdOrderId = String(created.id);
 
   await expect(toast(page, 'Order created')).toBeVisible();
-  await expect(page).toHaveURL(/\/panel\/orders(\?|$)/);
+  await expect(page).toHaveURL(/\/admin\/orders(\?|$)/);
   await expect(page.getByRole('table', { name: 'Orders' })).toContainText('ORD-E2E-001');
   await expect(page.getByRole('table', { name: 'Orders' })).toContainText('Ada Lovelace');
 
   // Duplicate reference → server 422 unique under Reference field
-  await page.goto('/panel/orders/create');
+  await page.goto('/admin/orders/create');
   await page.getByLabel('Reference').fill('ORD-E2E-001');
   const dupCustomer = page.getByRole('combobox', { name: 'Customer' });
   await dupCustomer.click();
@@ -167,13 +167,13 @@ test('orders: create with searchable belongsTo customer, server 422 under field,
       new URL(res.url()).pathname === '/api/admin/orders/options/customer' &&
       new URL(res.url()).searchParams.getAll('ids').length === 1,
   );
-  await page.goto(`/panel/orders/${createdOrderId}/edit`);
+  await page.goto(`/admin/orders/${createdOrderId}/edit`);
   expect((await idsPromise).status()).toBe(200);
   await expect(heading(page)).toHaveText('Edit ORD-E2E-001');
   await expect(breadcrumbs(page)).toHaveText(['Orders', 'ORD-E2E-001', 'Edit']);
   await expect(page.getByRole('banner').getByRole('link', { name: 'View' })).toHaveAttribute(
     'href',
-    `/panel/orders/${createdOrderId}`,
+    `/admin/orders/${createdOrderId}`,
   );
   const editCustomer = page.getByRole('combobox', { name: 'Customer' });
   await expect(editCustomer).toHaveValue('Ada Lovelace');
@@ -195,68 +195,68 @@ test('orders: create with searchable belongsTo customer, server 422 under field,
   expect(typeof patchBody.customerId).toBe('number');
   await expect(toast(page, 'Order saved')).toBeVisible();
 
-  await page.goto(`/panel/orders/${createdOrderId}/edit`);
+  await page.goto(`/admin/orders/${createdOrderId}/edit`);
   await expect(page.getByRole('combobox', { name: 'Customer' })).toHaveValue('Customer 01');
 });
 
 test('unsaved changes warning blocks leaving when dismissed and resets discarded edits', async ({
   page,
 }) => {
-  await page.goto(`/panel/orders/${createdOrderId}/edit`);
+  await page.goto(`/admin/orders/${createdOrderId}/edit`);
   await expect(page.getByLabel('Notes')).toHaveValue('Express shipment');
 
   await page.getByLabel('Notes').fill('Unsaved draft');
   page.once('dialog', (dialog) => dialog.dismiss());
   await page.getByRole('link', { name: 'Cancel' }).click();
-  await expect(page).toHaveURL(new RegExp(`/panel/orders/${createdOrderId}/edit$`));
+  await expect(page).toHaveURL(new RegExp(`/admin/orders/${createdOrderId}/edit$`));
   await expect(page.getByLabel('Notes')).toHaveValue('Unsaved draft');
 
   page.once('dialog', (dialog) => dialog.accept());
   await page.getByRole('link', { name: 'Cancel' }).click();
-  await expect(page).toHaveURL(/\/panel\/orders$/);
+  await expect(page).toHaveURL(/\/admin\/orders$/);
 
   // Reopening does not bring back discarded edits; clean form leaves without prompting.
-  await page.goto(`/panel/orders/${createdOrderId}/edit`);
+  await page.goto(`/admin/orders/${createdOrderId}/edit`);
   await expect(page.getByLabel('Notes')).toHaveValue('Express shipment');
   await page.getByRole('link', { name: 'Cancel' }).click();
-  await expect(page).toHaveURL(/\/panel\/orders$/);
+  await expect(page).toHaveURL(/\/admin\/orders$/);
 
   // Browser Back/Forward while dirty prompts, restores the draft if dismissed, and discards if accepted (I1).
   // Reproduces the exact review probe: edit → Cancel → Back (returns to edit) → edit Notes → Forward.
   await page.goBack();
-  await expect(page).toHaveURL(new RegExp(`/panel/orders/${createdOrderId}/edit$`));
+  await expect(page).toHaveURL(new RegExp(`/admin/orders/${createdOrderId}/edit$`));
   await expect(page.getByLabel('Notes')).toHaveValue('Express shipment');
 
   await page.getByLabel('Notes').fill('Forward draft');
   page.once('dialog', (dialog) => dialog.dismiss());
   await page.goForward();
-  await expect(page).toHaveURL(new RegExp(`/panel/orders/${createdOrderId}/edit$`));
+  await expect(page).toHaveURL(new RegExp(`/admin/orders/${createdOrderId}/edit$`));
   await expect(page.getByLabel('Notes')).toHaveValue('Forward draft');
 
   page.once('dialog', (dialog) => dialog.accept());
   await page.goForward();
-  await expect(page).toHaveURL(/\/panel\/orders$/);
+  await expect(page).toHaveURL(/\/admin\/orders$/);
 
   // Returning to edit via Back shows the clean saved value (discarded draft did not survive).
   await page.goBack();
-  await expect(page).toHaveURL(new RegExp(`/panel/orders/${createdOrderId}/edit$`));
+  await expect(page).toHaveURL(new RegExp(`/admin/orders/${createdOrderId}/edit$`));
   await expect(page.getByLabel('Notes')).toHaveValue('Express shipment');
 
   // Now test browser Back within the SPA (edit → View → Edit → dirty → Back).
   await page.getByRole('banner').getByRole('link', { name: 'View' }).click();
-  await expect(page).toHaveURL(new RegExp(`/panel/orders/${createdOrderId}$`));
+  await expect(page).toHaveURL(new RegExp(`/admin/orders/${createdOrderId}$`));
   await page.getByRole('link', { name: 'Edit' }).click();
-  await expect(page).toHaveURL(new RegExp(`/panel/orders/${createdOrderId}/edit$`));
+  await expect(page).toHaveURL(new RegExp(`/admin/orders/${createdOrderId}/edit$`));
 
   await page.getByLabel('Notes').fill('Back draft');
   page.once('dialog', (dialog) => dialog.dismiss());
   await page.goBack();
-  await expect(page).toHaveURL(new RegExp(`/panel/orders/${createdOrderId}/edit$`));
+  await expect(page).toHaveURL(new RegExp(`/admin/orders/${createdOrderId}/edit$`));
   await expect(page.getByLabel('Notes')).toHaveValue('Back draft');
 
   page.once('dialog', (dialog) => dialog.accept());
   await page.goBack();
-  await expect(page).toHaveURL(new RegExp(`/panel/orders/${createdOrderId}$`));
+  await expect(page).toHaveURL(new RegExp(`/admin/orders/${createdOrderId}$`));
 });
 
 test('edit of a non-existent id renders a not-found state after one request (F0 gate N1)', async ({
@@ -267,7 +267,7 @@ test('edit of a non-existent id renders a not-found state after one request (F0 
     if (new URL(req.url()).pathname === '/api/admin/orders/999999') calls++;
   });
 
-  await page.goto('/panel/orders/999999/edit');
+  await page.goto('/admin/orders/999999/edit');
   const alert = page.getByRole('main').getByRole('alert');
   await expect(alert).toContainText('Order not found');
   await expect(page.getByRole('button', { name: 'Save' })).toHaveCount(0);
@@ -275,13 +275,13 @@ test('edit of a non-existent id renders a not-found state after one request (F0 
   expect(calls).toBe(1);
 
   await page.getByRole('link', { name: 'Back to orders' }).click();
-  await expect(page).toHaveURL(/\/panel\/orders$/);
+  await expect(page).toHaveURL(/\/admin\/orders$/);
 });
 
 test('non-decimal number input preserves typed decimals and intermediate values in real Chrome (B1)', async ({
   page,
 }) => {
-  await page.goto('/panel/products/create');
+  await page.goto('/admin/products/create');
   await page.getByLabel('Name').fill('Number Probe');
   await page.getByLabel('SKU').fill(`SKU-B1-${uniqueSuffix}`);
   await page.getByLabel('Price').fill('19.99');
