@@ -68,7 +68,9 @@ describe.each(TIMEZONES)('date pickers in %s', (timeZone, offset) => {
 
       expect(onValueChange).toHaveBeenCalledExactlyOnceWith('2026-12-10');
       expect(trigger.textContent).toBe('Dec 10, 2026');
-      expect(screen.queryByRole('grid')).toBeNull();
+      // Closing is async (Base UI unmounts the popup after its exit transition): under load the
+      // grid is still there right after the click, so wait for it instead of asserting at once.
+      await vi.waitFor(() => expect(screen.queryByRole('grid')).toBeNull());
     });
 
     it('works controlled, and clicking the selected day clears it to null', async () => {
