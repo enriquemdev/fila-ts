@@ -86,15 +86,48 @@ export const filaOptions: FilaModuleForRootAsyncOptions = {
 export class AppModule {}
 ```
 
-With `app.setGlobalPrefix('api')` every resource lives at `/api/admin/<name>`:
+Bootstrap (`apps/example-api/src/configure-app.ts`, shared by `main.ts` and the e2e tests):
+
+```ts
+app.setGlobalPrefix('api');
+// The panel runs on another origin (Next on :3000, API on :4000). Without CORS the browser blocks
+// every request; `credentials: true` is needed as soon as `getUser` reads a cookie or session.
+app.enableCors({ origin: process.env.WEB_ORIGIN ?? 'http://localhost:3000', credentials: true });
+```
+
+Use an explicit origin (never `*`, which browsers refuse together with credentials). With
+`setGlobalPrefix('api')` every resource lives at `/api/admin/<name>`:
 `GET /` (list), `GET /:id`, `POST /`, `PATCH /:id`, `DELETE /:id`, `POST /bulk/delete` and
 `GET /options/:relation`.
 
+**Resources with server-only behaviour.** `resources` lists each resource **once**: wrap it in place
+with `defineResourceServer` instead of also keeping the bare one (a resource registered twice makes
+`FilaModule` fail at startup):
+
+```ts
+resources: [customers, products, orders, defineResourceServer(users, { scope, hooks })], // not [...exampleResources, wrappedUsers]
+```
+
 ### 3. Web (Next.js 16, App Router)
 
-Global stylesheet (Tailwind v4): `@import "@fila-ts/react/styles.css";`. Root layout: next-themes'
-`ThemeProvider` and one `FilaToaster` (see `apps/example-web/src/app/providers.tsx`). Then three
-files under the panel's base path, and never another route file:
+Before the panel files, the host needs four things (details in
+[`packages/react/README.md`](../packages/react/README.md#host-setup-styles-peers-providers)):
+
+1. **Peers.** `@fila-ts/react` leaves everything with a global React context to the host:
+   `pnpm add @fila-ts/react @fila-ts/core @base-ui/react @refinedev/core @refinedev/nextjs-router
+   @tanstack/react-query @tanstack/react-table react-hook-form @hookform/resolvers next-themes sonner zod`
+   (exact ranges in its `package.json` `peerDependencies`; `next`, `react` and `react-dom` too).
+2. **Stylesheet (Tailwind v4, as `shadcn init` creates it).** After the Tailwind imports add
+   `@import "@fila-ts/react/styles.css";` (it registers the package sources with Tailwind). The host
+   must also define shadcn's **theme tokens** in `:root` and `.dark` (`--background`, `--primary`,
+   `--sidebar`, `--radius`, … plus the `@theme inline` block and `@custom-variant dark`): the package
+   defines no colors of its own. `apps/example-web/src/app/globals.css` is a complete reference.
+3. **`<html suppressHydrationWarning>`** in the root layout: next-themes sets the `class` before
+   hydration, and React would otherwise warn about the mismatch.
+4. **Providers once in the root layout:** next-themes' `ThemeProvider` (`attribute="class"`) and one
+   `FilaToaster` (see `apps/example-web/src/app/providers.tsx`).
+
+Then three files under the panel's base path, and never another route file:
 
 ```tsx
 // apps/example-web/src/app/admin/example-panel.tsx — client module (resources hold functions)
@@ -160,8 +193,17 @@ export const users = defineResource('users', {
     updatedAt: z.iso.datetime(),
   }),
   input: z.object({
-    name: z.string().trim().min(2, 'Name must have at least 2 characters').max(100),
-    email: z.string().trim().toLowerCase().max(255).pipe(z.email('Invalid email address')),
+    name: z
+      .string({ error: 'Name is required' })
+      .trim()
+      .min(2, 'Name must have at least 2 characters')
+      .max(100, 'Name must have at most 100 characters'),
+    email: z
+      .string({ error: 'Email is required' })
+      .trim()
+      .toLowerCase()
+      .max(255, 'Email must have at most 255 characters')
+      .pipe(z.email('Invalid email address')),
     role: z.enum(USER_ROLES).default('editor'),
   }),
   table: {
@@ -217,6 +259,24 @@ defineResourceServer<typeof users, AppUser, Prisma.UserWhereInput>(users, {
 })
 ```
 
+> **`users` in production — what the demo leaves open.** `users` is a demo: the API is open
+> (`getUser: () => DEMO_USER`) and `role` is a normal editable field. Before copying it into a real app:
+>
+> - **Never put credentials in the resource.** `passwordHash`, tokens, API keys and reset codes must
+>   not appear in `schema` (it is the `select`, so they would be returned), in `input` (they would be
+>   writable through `POST`/`PATCH`), in table columns, filters or `search`. Fields that are in none of
+>   them stay out of the response and cannot be written, filtered or sorted by: keep it that way, and
+>   handle passwords in your auth module, not through the generic CRUD.
+> - **`role` is a privilege.** As written, any caller of `PATCH /users/:id` can make themselves
+>   `admin`. Leave `role` out of `input`, or guard it in the API with `defineResourceServer`
+>   (`hooks.beforeUpdate`/`beforeCreate` rejecting changes unless `user.role === 'admin'`), and block
+>   self-delete and deleting the last admin the same way.
+> - **Scope every query.** `scope` (see above) is the row-level filter ANDed into every list, read,
+>   write and `options` call; use it so an editor cannot read or modify other accounts.
+> - **`getUser` fails closed:** return `null` for unauthenticated requests (→ 401). The generic
+>   policies/permissions layer arrives in Fase 2 (WP2.1); until then `scope` and hooks are the only
+>   authorization the toolkit gives you, so treat `users` as unsafe to expose without them.
+
 ### 4. Tests
 
 - `apps/example-resources/src/resources.test.ts`: the whitelist each resource derives against the
@@ -227,7 +287,7 @@ defineResourceServer<typeof users, AppUser, Prisma.UserWhereInput>(users, {
 
 ### Cost
 
-`users` is 42 lines in one file plus 2 changed lines in `index.ts`; no migration, no API code, no
+`users` is 51 lines in one file plus 2 changed lines in `index.ts`; no migration, no API code, no
 route files. For comparison: `customers` 67, `products` 73, `orders` 98 lines (with a `belongsTo`
 and a relation filter). What repeats across the four, and what the Fase 3 DSL should remove, is in
 [`PLAN.md` §6](PLAN.md#patrones-repetidos-en-fase-1--candidatos-a-dsl).
