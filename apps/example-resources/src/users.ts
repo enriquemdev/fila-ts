@@ -16,8 +16,17 @@ export const users = defineResource('users', {
     updatedAt: z.iso.datetime(),
   }),
   input: z.object({
-    name: z.string().trim().min(2, 'Name must have at least 2 characters').max(100),
-    email: z.string().trim().toLowerCase().max(255).pipe(z.email('Invalid email address')),
+    name: z
+      .string({ error: 'Name is required' })
+      .trim()
+      .min(2, 'Name must have at least 2 characters')
+      .max(100, 'Name must have at most 100 characters'),
+    email: z
+      .string({ error: 'Email is required' })
+      .trim()
+      .toLowerCase()
+      .max(255, 'Email must have at most 255 characters')
+      .pipe(z.email('Invalid email address')),
     role: z.enum(USER_ROLES).default('editor'),
   }),
   table: {
