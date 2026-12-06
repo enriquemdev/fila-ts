@@ -3,10 +3,14 @@
  * only bind routes; everything protocol-specific happens here, per resource runtime.
  */
 import {
+  type Ability,
+  abilityChecker,
   addFieldError,
+  applyFormRules,
   type BulkResponse,
   bulkRequestSchema,
   type FieldErrors,
+  type FormRuleNodes,
   filaError,
   type ListResponse,
   type MeResponse,
@@ -20,8 +24,15 @@ import {
   type ResourceAbilities,
   ResourceDefinitionError,
   validationError,
+  walkSchema,
 } from '@fila-ts/core';
-import { type ExecutionContext, Inject, Injectable, type OnModuleInit } from '@nestjs/common';
+import {
+  type ExecutionContext,
+  HttpException,
+  Inject,
+  Injectable,
+  type OnModuleInit,
+} from '@nestjs/common';
 import type {
   FilaModuleOptions,
   FilaTransaction,
@@ -36,7 +47,6 @@ import { FILA_MODULE_OPTIONS } from '../fila.module-definition.ts';
 import {
   authorize,
   can,
-  dropDeniedFields,
   forbidden,
   type PolicySubject,
   recordAbilities,
@@ -190,17 +200,14 @@ export class FilaResourceService implements OnModuleInit {
   // ── writes: one interactive transaction each, hooks inside it ──
 
   /**
-   * `POST /:resource`: 401 (guard) → policy `create` (403) → field policy → validation (422,
-   * docs/protocol.md §12.2): a user without permission gets 403 even with an invalid body.
+   * `POST /:resource`: 401 (guard) → policy `create` (403) → form rules and validation (422,
+   * docs/protocol.md §12.2, §14.2): a user without permission gets 403 even with an invalid body.
    */
   async create(name: string, body: unknown, call: FilaCall): Promise<JsonRecord> {
     const runtime = this.runtime(name);
     const subject = this.subject(call);
     await authorize(runtime, subject, 'create');
-    const data = await this.validateBody(
-      runtime.resource.input,
-      await dropDeniedFields(runtime, subject, body),
-    );
+    const data = await this.validateWrite(runtime, subject, body);
     const scope = await this.scope(runtime, call, 'create');
     return this.transaction(async (tx) => {
       const context = this.hookContext(runtime, call, 'create', tx);
@@ -219,7 +226,7 @@ export class FilaResourceService implements OnModuleInit {
 
   /**
    * `PATCH /:resource/:id`: 401 → id/scope (404) → policy `update` on the stored record (403) →
-   * field policy → validation (422), all on the transaction's snapshot of the record.
+   * form rules and validation (422), all on the transaction's snapshot of the record.
    */
   async update(name: string, rawId: string, body: unknown, call: FilaCall): Promise<JsonRecord> {
     const runtime = this.runtime(name);
@@ -235,10 +242,7 @@ export class FilaResourceService implements OnModuleInit {
       if (!current) throw notFound(runtime);
       const stored = runtime.serialize(current);
       await authorize(runtime, subject, 'update', stored);
-      const data = await this.validateBody(
-        runtime.resource.update,
-        await dropDeniedFields(runtime, subject, body, stored),
-      );
+      const data = await this.validateWrite(runtime, subject, body, stored);
       const context = this.hookContext(runtime, call, 'update', tx);
       await this.checkForeignKeys(runtime, data, call, tx);
       const toWrite = await this.before(runtime, 'beforeUpdate', data, {
@@ -393,17 +397,102 @@ export class FilaResourceService implements OnModuleInit {
   }
 
   /**
-   * The body against its schema, as `FilaValidationPipe` does for a `@Body()` (NUL check, then the
-   * schema; 422 with `errors` by path). Runs here, after the policy, so a user without permission
-   * gets 403 whatever the body is (docs/protocol.md §12.2). WP2.4 inserts `applyFormRules` before it.
+   * The body of a `POST` (no `stored`) or `PATCH` (the record read in the transaction), after the
+   * policy (docs/protocol.md §14.2):
+   * 1. the field policy (`policy.fields`, with the record on update);
+   * 2. `applyFormRules` over the form: a hidden, disabled or denied field is not writable (its key is
+   *    dropped, and its value reverted for the rules that depend on it, at the fixed point);
+   *    `required` and select `options` are checked on the resulting values (`{ ...stored, ...body }`
+   *    on update, so omitting a key skips nothing; the input schema's defaults on create);
+   * 3. the remaining keys against `input`/`update`.
+   * The errors of steps 2 and 3 are one 422. A denied key that is not a form field is dropped too
+   * (the field policy covers every key of `input`, WP2.1 review N4).
    */
-  private async validateBody(schema: unknown, body: unknown): Promise<Row> {
+  private async validateWrite(
+    runtime: ResourceRuntime,
+    subject: PolicySubject,
+    body: unknown,
+    stored?: JsonRecord,
+  ): Promise<Row> {
+    const schema = stored ? runtime.resource.update : runtime.resource.input;
+    // Not an object: nothing for the rules to read; the schema rejects it (422 `_form`).
+    if (!isPlainObject(body)) return this.validateBody(schema, body);
+    const denied = await this.deniedFields(runtime, subject, stored);
+    const nodes = runtime.resource.form.schema as FormRuleNodes;
+    const rules = applyFormRules(nodes, body, {
+      operation: stored ? 'edit' : 'create',
+      values: stored ? { ...stored, ...body } : body,
+      record: stored,
+      schema: stored ? undefined : runtime.resource.input,
+      can: hasClosures(nodes) ? await this.formAbilities(runtime, subject, stored) : undefined,
+      canWriteField: (field) => !denied.has(field),
+    });
+    const data: Row = { ...rules.data };
+    for (const field of denied) delete data[field];
+    return this.validateBody(schema, data, rules.errors);
+  }
+
+  /** Fields the field policy denies to this user (on this record, on update). */
+  private async deniedFields(
+    runtime: ResourceRuntime,
+    subject: PolicySubject,
+    record: JsonRecord | undefined,
+  ): Promise<ReadonlySet<string>> {
+    const denied = new Set<string>();
+    const fields = (runtime.server.policy as { readonly fields?: unknown } | undefined)?.fields;
+    if (!isPlainObject(fields)) return denied;
+    for (const field of Object.keys(fields)) {
+      if (typeof fields[field] !== 'function') continue;
+      if (!(await can(runtime, subject, `field.${field}`, record))) denied.add(field);
+    }
+    return denied;
+  }
+
+  /**
+   * `can` of the form closures on the server: the policy, already evaluated (docs/protocol.md
+   * §14.3). Only computed for forms with closures (a policy rule may be expensive).
+   */
+  private async formAbilities(
+    runtime: ResourceRuntime,
+    subject: PolicySubject,
+    record: JsonRecord | undefined,
+  ): Promise<(ability: Ability) => boolean> {
+    const abilities = await resourceAbilities(runtime, subject);
+    if (!record) return abilityChecker(abilities);
+    return abilityChecker(
+      abilities,
+      await recordAbilities(runtime, subject, record, {
+        resourceAbilities: abilities,
+        fields: false,
+      }),
+    );
+  }
+
+  /**
+   * The body against its schema, as `FilaValidationPipe` does for a `@Body()` (NUL check, then the
+   * schema; 422 with `errors` by path), with the form-rule errors (`ruleErrors`) in the same 422.
+   * Runs after the policy, so a user without permission gets 403 whatever the body is
+   * (docs/protocol.md §12.2).
+   */
+  private async validateBody(
+    schema: unknown,
+    body: unknown,
+    ruleErrors: FieldErrors = {},
+  ): Promise<Row> {
     let pipe = this.pipes.get(schema as object);
     if (!pipe) {
       pipe = new FilaValidationPipe(schema as StandardSchema);
       this.pipes.set(schema as object, pipe);
     }
-    return (await pipe.transform(body, { type: 'body' })) as Row;
+    const failed = Object.keys(ruleErrors).length > 0;
+    let data: Row;
+    try {
+      data = (await pipe.transform(body, { type: 'body' })) as Row;
+    } catch (error) {
+      throw failed ? withRuleErrors(error, ruleErrors) : error;
+    }
+    if (failed) throw filaHttpError(validationError(ruleErrors));
+    return data;
   }
 
   private readonly pipes = new WeakMap<object, FilaValidationPipe>();
@@ -598,6 +687,44 @@ function notFound(runtime: ResourceRuntime) {
 
 function idOf(row: Row): unknown {
   return row.id;
+}
+
+function isPlainObject(value: unknown): value is Row {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+const closuresByForm = new WeakMap<FormRuleNodes, boolean>();
+
+/** Whether any field or layout node of a form computes a rule with a closure (may call `can`). */
+function hasClosures(nodes: FormRuleNodes): boolean {
+  let result = closuresByForm.get(nodes);
+  if (result === undefined) {
+    const dynamic = (node: object, keys: readonly string[]) =>
+      keys.some((key) => typeof (node as Record<string, unknown>)[key] === 'function');
+    result = walkSchema(nodes).some(
+      ({ leaf, containers }) =>
+        dynamic(leaf, ['visible', 'disabled', 'required', 'options']) ||
+        containers.some((container) => dynamic(container, ['visible'])),
+    );
+    closuresByForm.set(nodes, result);
+  }
+  return result;
+}
+
+/** A schema 422 with the form-rule errors added (rule messages first); other errors unchanged. */
+function withRuleErrors(error: unknown, ruleErrors: FieldErrors): unknown {
+  if (!(error instanceof HttpException)) return error;
+  const response = error.getResponse() as { code?: unknown; errors?: unknown };
+  if (response?.code !== 'validation' || !isPlainObject(response.errors)) return error;
+  const merged: FieldErrors = {};
+  for (const [path, messages] of Object.entries(ruleErrors)) {
+    for (const message of messages) addFieldError(merged, path, message);
+  }
+  for (const [path, messages] of Object.entries(response.errors)) {
+    if (!Array.isArray(messages)) continue;
+    for (const message of messages) addFieldError(merged, path, String(message));
+  }
+  return filaHttpError(validationError(merged));
 }
 
 const ME_USER_KEYS = ['id', 'name', 'email', 'avatarUrl'] as const;
