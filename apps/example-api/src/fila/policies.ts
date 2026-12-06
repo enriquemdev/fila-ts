@@ -4,7 +4,10 @@
  * (`GET /_me`, `$abilities` on records).
  *
  * - `admin` (the default demo role) does everything, except deleting an order that is `shipped` or
- *   `delivered` (a record rule: the row's delete is disabled and the API answers 403).
+ *   `delivered` (a record rule: the row's delete is disabled and the API answers 403), and
+ *   cancelling a `shipped` order (skipped by the bulk `cancel`).
+ * - Order actions (WP2.2): `exportSummary` (read-only) for everyone; `markDelivered` and `cancel`
+ *   for admins. When each applies (`visible`) is part of the shared resource, not of the policy.
  * - `viewer` is read-only: it lists and opens customers, products and orders, and does not see
  *   `users` at all (`viewAny: false` removes it from the navigation; its API answers 403).
  *
@@ -34,6 +37,12 @@ export const UNDELETABLE_ORDER_STATUSES: ReadonlySet<string> = new Set(['shipped
 export const orderPolicy: ResourcePolicy<typeof orders, DemoUser> = {
   ...readOnlyForViewers,
   delete: (user, order) => isAdmin(user) && !UNDELETABLE_ORDER_STATUSES.has(order.status),
+  actions: {
+    markDelivered: (user) => isAdmin(user),
+    exportSummary: anyone,
+    // The gate (`_me`, the endpoint) and then each selected order: a shipped one is on its way.
+    cancel: { any: isAdmin, record: (user, order) => isAdmin(user) && order.status !== 'shipped' },
+  },
 };
 
 /** Admins only: viewers do not see the resource. */

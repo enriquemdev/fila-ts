@@ -27,6 +27,9 @@ const USERS = `${API}/users`;
 const FORBIDDEN = { statusCode: 403, code: 'forbidden', message: expect.any(String) };
 const READ_ONLY = { view: true, update: false, delete: false, actions: {} };
 const ALL = { view: true, update: true, delete: true, actions: {} };
+// Orders have custom actions (WP2.2): `markDelivered` for admins on unfinished orders.
+const ORDER_READ_ONLY = { ...READ_ONLY, actions: { markDelivered: false } };
+const ORDER_ALL = { ...ALL, actions: { markDelivered: true } };
 
 describe('Example policies: admin and viewer (fila_test)', () => {
   let app: INestApplication<App>;
@@ -67,7 +70,12 @@ describe('Example policies: admin and viewer (fila_test)', () => {
       const all = { viewAny: true, create: true, deleteAny: true, actions: {}, fields: {} };
       expect(res.body).toEqual({
         user: { id: 'demo', name: 'Demo admin' },
-        resources: { customers: all, products: all, orders: all, users: all },
+        resources: {
+          customers: all,
+          products: all,
+          orders: { ...all, actions: { exportSummary: true, cancel: true } },
+          users: all,
+        },
       });
     });
 
@@ -78,7 +86,7 @@ describe('Example policies: admin and viewer (fila_test)', () => {
         resources: {
           customers: read,
           products: read,
-          orders: read,
+          orders: { ...read, actions: { exportSummary: true, cancel: false } },
           users: { ...read, viewAny: false },
         },
       };
@@ -95,7 +103,7 @@ describe('Example policies: admin and viewer (fila_test)', () => {
     it('lists and opens records, with read-only $abilities', async () => {
       const list = await viewer().get(ORDERS).expect(200);
       expect(list.body.data).toHaveLength(4);
-      for (const row of list.body.data) expect(row.$abilities).toEqual(READ_ONLY);
+      for (const row of list.body.data) expect(row.$abilities).toEqual(ORDER_READ_ONLY);
       const one = await viewer().get(`${CUSTOMERS}/1`).expect(200);
       expect(one.body.$abilities).toEqual({ ...READ_ONLY, fields: {} });
       // Picking a customer in an order form: the parent's viewAny and the target's viewAny.
@@ -147,10 +155,11 @@ describe('Example policies: admin and viewer (fila_test)', () => {
       expect(
         res.body.data.map((o: { id: number; $abilities: unknown }) => [o.id, o.$abilities]),
       ).toEqual([
-        [1, ALL],
-        [2, { ...ALL, delete: false }],
-        [3, ALL],
-        [4, { ...ALL, delete: false }],
+        [1, ORDER_ALL],
+        [2, { ...ORDER_ALL, delete: false }],
+        // Cancelled: nothing to deliver (`visible` of markDelivered).
+        [3, { ...ALL, actions: { markDelivered: false } }],
+        [4, { ...ORDER_ALL, delete: false }],
       ]);
     });
 
@@ -159,7 +168,12 @@ describe('Example policies: admin and viewer (fila_test)', () => {
       await prisma.order.update({ where: { id: 3 }, data: { status: 'delivered' } });
       await admin().delete(`${ORDERS}/3`).expect(403);
       const got = await admin().get(`${ORDERS}/3`).expect(200);
-      expect(got.body.$abilities).toEqual({ ...ALL, delete: false, fields: {} });
+      expect(got.body.$abilities).toEqual({
+        ...ALL,
+        delete: false,
+        actions: { markDelivered: false },
+        fields: {},
+      });
       await admin().delete(`${ORDERS}/1`).expect(200);
       expect(await prisma.order.count()).toBe(3);
     });
@@ -177,7 +191,7 @@ describe('Example policies: admin and viewer (fila_test)', () => {
     it('a write answers the record with its $abilities, fields included', async () => {
       const res = await admin().patch(`${ORDERS}/1`).send({ status: 'shipped' }).expect(200);
       expect(res.body.status).toBe('shipped');
-      expect(res.body.$abilities).toEqual({ ...ALL, delete: false, fields: {} });
+      expect(res.body.$abilities).toEqual({ ...ORDER_ALL, delete: false, fields: {} });
     });
   });
 });
