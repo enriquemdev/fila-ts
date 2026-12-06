@@ -67,6 +67,13 @@ type LooseHook = (value: unknown, context: unknown) => unknown;
 
 const ID_SELECT = Object.freeze({ id: true });
 
+/**
+ * `update`/`remove` read the record, decide the policy and hooks on it, then write: one snapshot,
+ * so a concurrent change between the decision and the write is P2034 → 409 instead of a write on a
+ * record the policy never saw (WP2.1 review I1; same as `bulkDelete`).
+ */
+const RECORD_ISOLATION = 'RepeatableRead' as const;
+
 @Injectable()
 export class FilaResourceService implements OnModuleInit {
   constructor(
@@ -243,7 +250,7 @@ export class FilaResourceService implements OnModuleInit {
       const record = await this.readWritten(runtime, tx, id, scope);
       await this.after(runtime, 'afterSave', record, context);
       return this.withRecordAbilities(runtime, subject, record);
-    });
+    }, RECORD_ISOLATION);
   }
 
   async remove(name: string, rawId: string, call: FilaCall): Promise<JsonRecord> {
@@ -264,7 +271,7 @@ export class FilaResourceService implements OnModuleInit {
       await delegate.delete({ where: uniqueWhere(scope, id), select: ID_SELECT });
       await this.after(runtime, 'afterDelete', record, context);
       return record;
-    });
+    }, RECORD_ISOLATION);
   }
 
   /**

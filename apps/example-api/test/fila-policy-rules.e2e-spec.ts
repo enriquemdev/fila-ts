@@ -71,6 +71,16 @@ const orders = defineResource('orders', {
 type User = DemoUser;
 const id = (user: User) => user.id;
 
+/**
+ * `racer`: its record rules decide on the record they were given, then another connection changes
+ * that record before the write (a concurrent request between the policy and the write, WP2.1 I1).
+ */
+let raceClient: PrismaService | undefined;
+async function race(user: User, orderId: number, status: (typeof ORDER_STATUSES)[number]) {
+  if (id(user) !== 'racer' || !raceClient) return;
+  await raceClient.order.update({ where: { id: orderId }, data: { status } });
+}
+
 const orderServer = defineResourceServer<typeof orders, User>(orders, {
   policy: {
     before: (user) => {
@@ -81,8 +91,16 @@ const orderServer = defineResourceServer<typeof orders, User>(orders, {
     viewAny: (user) => !['outsider', 'creator'].includes(id(user)),
     view: (user, order) => id(user) !== 'peeker' || order.status !== 'cancelled',
     create: (user) => id(user) !== 'outsider',
-    update: (_user, order) => order.status !== 'cancelled',
-    delete: (_user, order) => order.status === 'pending',
+    update: async (user, order) => {
+      const allowed = order.status !== 'cancelled';
+      await race(user, order.id, 'cancelled');
+      return allowed;
+    },
+    delete: async (user, order) => {
+      const allowed = order.status === 'pending';
+      await race(user, order.id, 'shipped');
+      return allowed;
+    },
     deleteAny: (user) => id(user) !== 'nobulk',
     actions: {
       exportSummary: () => true,
@@ -154,6 +172,7 @@ describe('Policy rules (fila_test)', () => {
     app = configureApp((await testModule(false)).createNestApplication<INestApplication<App>>());
     await app.init();
     prisma = app.get(PrismaService);
+    raceClient = prisma;
   });
 
   beforeEach(async () => {
@@ -187,6 +206,27 @@ describe('Policy rules (fila_test)', () => {
       await as('down').get(ORDERS).expect(503);
       await as('broken').delete(`${ORDERS}/1`).expect(500);
       expect(await prisma.order.count()).toBe(4);
+    });
+  });
+
+  describe('a record changed between the policy and the write (WP2.1 review I1)', () => {
+    it('update: the write does not land on a record the rule would now deny → 409', async () => {
+      const res = await as('racer').patch(`${ORDERS}/1`).send({ total: '11.00' }).expect(409);
+      expect(res.body.code).toBe('conflict');
+      const order = await prisma.order.findUniqueOrThrow({ where: { id: 1 } });
+      expect({ status: order.status, total: order.total.toFixed(2) }).toEqual({
+        status: 'cancelled',
+        total: '10.00',
+      });
+    });
+
+    it('delete: a record that left what the rule allows is not deleted → 409', async () => {
+      const { id: orderId } = await prisma.order.create({
+        data: { reference: 'ORD-RACE', status: 'pending', customerId: 1, total: '5.00' },
+      });
+      await as('racer').delete(`${ORDERS}/${orderId}`).expect(409);
+      const order = await prisma.order.findUniqueOrThrow({ where: { id: orderId } });
+      expect(order.status).toBe('shipped');
     });
   });
 
