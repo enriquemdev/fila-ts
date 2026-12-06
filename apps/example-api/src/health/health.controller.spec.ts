@@ -8,16 +8,8 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { HealthController } from './health.controller.js';
 
 describe('HealthController', () => {
-  it('reports database counts and fila info (DI through decorator metadata)', async () => {
-    const count = (n: number) => vi.fn().mockResolvedValue(n);
-    const prisma = {
-      $queryRaw: vi.fn().mockResolvedValue([{ ok: 1 }]),
-      $transaction: (queries: Promise<number>[]) => Promise.all(queries),
-      user: { count: count(1) },
-      customer: { count: count(2) },
-      product: { count: count(3) },
-      order: { count: count(4) },
-    };
+  it('reports connectivity and fila info, never row counts (DI through decorator metadata)', async () => {
+    const prisma = { $queryRaw: vi.fn().mockResolvedValue([{ ok: 1 }]) };
     const ref = await Test.createTestingModule({
       imports: [
         FilaModule.forRoot({
@@ -35,7 +27,7 @@ describe('HealthController', () => {
 
     await expect(ref.get(HealthController).check()).resolves.toEqual({
       status: 'ok',
-      database: { connected: true, counts: { users: 1, customers: 2, products: 3, orders: 4 } },
+      database: { connected: true },
       fila: { version: expect.any(String), path: 'admin' },
     });
     await ref.close();
