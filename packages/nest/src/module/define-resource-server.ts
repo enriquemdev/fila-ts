@@ -47,6 +47,9 @@ export function defineResourceServer<
           ),
         }
       : {}),
+    ...(options.listRecordAbilities === undefined
+      ? {}
+      : { listRecordAbilities: options.listRecordAbilities }),
     ...(options.controller === undefined ? {} : { controller: options.controller }),
   });
 }

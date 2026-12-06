@@ -6,6 +6,7 @@ import type {
   ActionHandlerContext,
   ActionHandlers,
   AnyResourceServer,
+  PrismaDelegateLike,
   ResourceServer,
   ResourceServerOptions,
 } from './contracts.ts';
@@ -50,7 +51,14 @@ describe('Fase 2 server contracts', () => {
     const options: ResourceServerOptions<typeof invoices, User, object> = {
       policy: {
         update: (user, invoice) => user.admin || invoice.status === 'draft',
-        actions: { markPaid: (user) => user.admin },
+        actions: {
+          markPaid: (user, invoice) => user.admin && invoice.status === 'draft',
+          exportAll: (user) => user.admin,
+          archive: {
+            any: (user) => user.admin,
+            record: (_user, invoice) => invoice.status === 'paid',
+          },
+        },
       },
       actions: {
         markPaid: ({ record, data }) => ({
@@ -61,15 +69,17 @@ describe('Fase 2 server contracts', () => {
           notification: { status: 'info', title: `${records.length} archived` },
         }),
       },
+      listRecordAbilities: false,
     };
     expect(options.actions).toBeDefined();
+    expectTypeOf<PrismaDelegateLike['updateMany']>().toBeFunction();
   });
 
   it('keeps a typed server assignable to AnyResourceServer', () => {
     expectTypeOf<ResourceServer<typeof invoices, User, object>>().toExtend<AnyResourceServer>();
   });
 
-  it('rejects policy and actions until WP2.1/WP2.2 implement them', () => {
+  it('rejects policy and actions until WP2.1/WP2.2 implement them, and keeps listRecordAbilities', () => {
     expect(() =>
       defineResourceServer<typeof invoices, User>(invoices, { policy: { viewAny: () => true } }),
     ).toThrow(/`policy` is not implemented yet \(WP2.1\)/);
@@ -82,6 +92,11 @@ describe('Fase 2 server contracts', () => {
         },
       }),
     ).toThrow(/`actions` is not implemented yet \(WP2.2\)/);
-    expect(defineResourceServer(invoices, { controller: false }).controller).toBe(false);
+    const server = defineResourceServer(invoices, {
+      controller: false,
+      listRecordAbilities: false,
+    });
+    expect(server.controller).toBe(false);
+    expect(server.listRecordAbilities).toBe(false);
   });
 });

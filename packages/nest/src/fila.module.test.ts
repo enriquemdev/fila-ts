@@ -1,4 +1,11 @@
-import { defineResource, FILA_VERSION, ResourceDefinitionError } from '@fila-ts/core';
+import {
+  type AnyResource,
+  belongsTo,
+  defineResource,
+  FILA_VERSION,
+  hasMany,
+  ResourceDefinitionError,
+} from '@fila-ts/core';
 import { METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants.js';
 import { Test } from '@nestjs/testing';
 import { describe, expect, it } from 'vitest';
@@ -17,6 +24,7 @@ const delegate = () => ({
   count: async () => 0,
   create: async () => ({}),
   update: async () => ({}),
+  updateMany: async () => ({ count: 0 }),
   delete: async () => ({}),
   deleteMany: async () => ({ count: 0 }),
 });
@@ -282,5 +290,120 @@ describe('FilaModule startup validation (one ResourceDefinitionError)', () => {
     await expect(ref.init()).rejects.toThrow(
       /people: the Prisma client has no delegate "person" for model Person/,
     );
+  });
+
+  it('rejects strictPolicies: true in onModuleInit until WP2.1 implements policies (WP2.0 review I5)', async () => {
+    const dynamic = FilaModule.forRoot({
+      prisma: fakePrisma(['team']),
+      getUser,
+      strictPolicies: true,
+      resources: [teams],
+      metadata: fixtureMetadata,
+    });
+    const ref = await Test.createTestingModule({ imports: [dynamic] }).compile();
+    await expect(ref.init()).rejects.toThrow(ResourceDefinitionError);
+    await expect(ref.init()).rejects.toThrow(
+      /strictPolicies: true is not implemented yet \(WP2\.1\)/,
+    );
+  });
+
+  it('rejects softDeletes resources in buildRegistry until WP2.6 implements soft deletes (WP2.0 review I5)', () => {
+    const softTeam = defineResource('teams', {
+      model: 'Team',
+      schema: z.object({
+        id: z.number().int(),
+        name: z.string(),
+        deletedAt: z.iso.datetime().nullable(),
+      }),
+      input: z.object({ name: z.string() }),
+      table: { columns: [{ type: 'text', field: 'name' }] },
+      softDeletes: true,
+    });
+    const error = definitionError(() =>
+      FilaModule.forRoot({
+        prisma: fakePrisma(['team']),
+        getUser,
+        resources: [softTeam],
+        metadata: fixtureMetadata,
+      }),
+    );
+    expect(error.issues.join('\n')).toMatch(/softDeletes is not implemented yet \(WP2\.6\)/);
+  });
+
+  it('validates listRecordAbilities as boolean and requires relationManagers targets to be registered by identity (WP2.0 review I7, I8)', () => {
+    const badOption = definitionError(() =>
+      FilaModule.forRoot({
+        prisma: fakePrisma(['team']),
+        getUser,
+        resources: [
+          { kind: 'resourceServer', resource: teams, listRecordAbilities: 'yes' } as never,
+        ],
+        metadata: fixtureMetadata,
+      }),
+    );
+    expect(badOption.issues).toContain('listRecordAbilities must be a boolean');
+
+    const teamSchema = z.object({ id: z.number().int(), name: z.string() });
+    const personSchema = z.object({
+      id: z.number().int(),
+      name: z.string(),
+      teamId: z.number().int(),
+    });
+    const teamWithMembers: AnyResource = defineResource('teams', {
+      model: 'Team',
+      recordTitle: 'name',
+      schema: teamSchema,
+      input: z.object({ name: z.string() }),
+      table: { columns: [{ type: 'text', field: 'name' }] },
+      relationManagers: {
+        members: hasMany((): AnyResource => memberPeople, { inverse: 'team' }),
+      },
+    });
+    const memberPeople = defineResource('people', {
+      model: 'Person',
+      recordTitle: 'name',
+      schema: personSchema,
+      input: z.object({ name: z.string(), teamId: z.number().int() }),
+      relations: {
+        team: belongsTo<typeof teamSchema>(() => teamWithMembers, { foreignKey: 'teamId' }),
+      },
+      table: { columns: [{ type: 'text', field: 'name' }] },
+    });
+
+    // Missing target registration -> rejected.
+    const missing = definitionError(() =>
+      FilaModule.forRoot({
+        prisma: fakePrisma(['team', 'person']),
+        getUser,
+        resources: [teamWithMembers],
+        metadata: fixtureMetadata,
+      }),
+    );
+    expect(missing.issues.join('\n')).toMatch(
+      /relationManagers\.members: resource "people" is not registered in FilaModule/,
+    );
+
+    // Different instance with same name `'people'` -> rejected.
+    const wrongInstance = definitionError(() =>
+      FilaModule.forRoot({
+        prisma: fakePrisma(['team', 'person']),
+        getUser,
+        resources: [teamWithMembers, people],
+        metadata: fixtureMetadata,
+      }),
+    );
+    expect(wrongInstance.issues.join('\n')).toMatch(
+      /relationManagers\.members: the registered "people" is not the resource the relation manager points to/,
+    );
+
+    // Same instance registered -> accepted!
+    expect(() =>
+      FilaModule.forRoot({
+        prisma: fakePrisma(['team', 'person']),
+        getUser,
+        resources: [teamWithMembers, memberPeople],
+        metadata: fixtureMetadata,
+      }),
+    ).not.toThrow();
   });
 });

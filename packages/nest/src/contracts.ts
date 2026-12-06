@@ -55,6 +55,7 @@ export interface PrismaDelegateLike {
   count(args?: unknown): PromiseLike<number>;
   create(args: unknown): PromiseLike<unknown>;
   update(args: unknown): PromiseLike<unknown>;
+  updateMany(args?: unknown): PromiseLike<{ count: number }>;
   delete(args: unknown): PromiseLike<unknown>;
   deleteMany(args?: unknown): PromiseLike<{ count: number }>;
 }
@@ -158,9 +159,9 @@ export interface ResourceHooks<R extends AnyResource, TUser> {
   /** After create or update, with the record as the API returns it. */
   afterSave?(record: InferRecord<R>, context: ResourceHookContext<TUser>): Awaitable<void>;
   /**
-   * Before each delete, single or bulk; throw (e.g. 409 `conflict`) to veto it. With soft deletes
-   * it runs for the soft delete (`operation: 'delete'`) and for the force delete
-   * (`operation: 'forceDelete'`).
+   * Before each delete, single or bulk; throw (e.g. 409 `conflict`) to veto it. `operation` is
+   * `'delete'` (`DELETE /:id`), `'bulkDelete'` (`POST /bulk/delete`), or `'forceDelete'` (permanent
+   * delete on a soft-delete resource).
    */
   beforeDelete?(record: InferRecord<R>, context: ResourceHookContext<TUser>): Awaitable<void>;
   afterDelete?(record: InferRecord<R>, context: ResourceHookContext<TUser>): Awaitable<void>;
@@ -212,6 +213,14 @@ export interface ResourceServerOptions<R extends AnyResource, TUser, TWhere exte
    * each custom action (docs/protocol.md §13).
    */
   actions?: ActionHandlers<R, TUser>;
+  /**
+   * WP2.0 contract (read from WP2.1): whether list responses (`GET /:resource` and relation manager
+   * lists) attach `$abilities` to each row (docs/protocol.md §12.4). Default `true`. Set `false`
+   * to opt out on high-cost policies; single-record responses (`get`, `create`, `update`, row
+   * `action`) always include `$abilities` + `fields`, and the UI falls back to optimistic row
+   * buttons while the server remains the authority (403).
+   */
+  listRecordAbilities?: boolean;
   /**
    * `false`: register the resource without generating its controller. It still serves as a
    * `belongsTo` target (its `scope` filters `options/:relation` and the foreign keys written by
@@ -271,8 +280,10 @@ export interface FilaModuleOptions<TUser = FilaUser> {
   /** Defaults: Prisma's (`maxWait` 2 s, `timeout` 5 s). */
   transaction?: FilaTransactionOptions;
   /**
-   * WP2.0 contract (read from WP2.1): a missing policy rule — or a resource without a policy —
-   * denies instead of allowing (docs/protocol.md §12.2). Default `false`.
+   * WP2.0 contract (read from WP2.1; rejected at startup until then): require every resource to
+   * declare a `policy` — resources without a policy deny operations instead of allowing
+   * (docs/protocol.md §12.2). Resources *with* a policy always fail closed on missing operation or
+   * action rules regardless of this flag (`policy.fields` stays opt-in). Default `false`.
    */
   strictPolicies?: boolean;
   /**
