@@ -5,7 +5,8 @@
 > (compilador a Prisma), WP1.2 (`FilaModule`) y WP1.3 (data provider). Si el código y este documento no
 > coinciden, es un bug de uno de los dos: se corrige el que esté mal y se añade un test.
 >
-> "DEBE", "NO DEBE" y "PUEDE" tienen el sentido de RFC 2119. Fecha: 2026-12-04 (WP1.0).
+> "DEBE", "NO DEBE" y "PUEDE" tienen el sentido de RFC 2119. Fecha: 2026-12-04 (WP1.0); §12–§18 (Fase 2):
+> 2026-12-06 (WP2.0). Las secciones de Fase 2 son contrato: cada una dice qué lane la implementa.
 
 ## 1. Alcance y convenciones
 
@@ -35,8 +36,19 @@
 | `POST` | `/:resource/bulk/delete` | `{ ids }` | 200 `{ count }` (§10.3) |
 | `GET` | `/:resource/options/:relation` | — (`?search=` o `?ids=1&ids=2`) | 200 `{ data: { value, label }[] }` (§10.4) |
 
-Fuera de Fase 1: `POST /:resource/bulk/:action`, `POST /:resource/:id/actions/:action`, `GET /_search`,
-`GET /_me` (PLAN §4).
+Fase 2 (contratos de WP2.0; los implementan las lanes 2.1–2.6, hasta entonces responden 404):
+
+| Método | Ruta | Cuerpo | Respuesta |
+|---|---|---|---|
+| `GET` | `/_me` | — | 200 `{ user, resources: { [name]: ResourceAbilities } }` (§12.3) |
+| `POST` | `/:resource/actions/:action` | `{ data? }` · `{ id, data? }` · `{ ids, data? }` | 200 `ActionResponse` (§13) |
+| `GET` | `/:resource/:id/relations/:relation` | — (query de §4 del resource destino) | 200 `{ data: Record[], total }` (§16) |
+| `GET` | `/_search` | — (`?q=`) | 200 `{ data: GlobalSearchGroup[] }` (§17) |
+
+`GET /:resource` acepta además `trashed=without|with|only` en resources con soft deletes (§18.2). Los
+nombres `_me` y `_search` no chocan con ningún resource (un nombre de resource empieza por una letra).
+PLAN §4 preveía `POST /:resource/bulk/:action` y `POST /:resource/:id/actions/:action`; WP2.0 los une en
+una sola ruta cuyo cuerpo dice a qué registros se aplica (§13.2).
 
 **Record** (lo que devuelven list, get, create, update y delete):
 - exactamente las claves del `schema` del resource (`whitelist.select`); nada más sale de la base de datos;
@@ -71,9 +83,10 @@ cualquier inconsistencia entre el resource y la base de datos es un error de arr
 (`ResourceDefinitionError`), no un 500 en runtime.
 
 - `id` es siempre filtrable (`eq ne in nin`), para que el cliente pueda pedir varios registros por id.
-- Un campo es **filtrable** si algún filtro de `table.filters` lo usa; entonces admite *todos* los
-  operadores de su tipo (§5.5), más `null`/`nnull` si es nullable. El tipo de filtro (select, ternary…) es
-  UI: no restringe operadores.
+- Un campo es **filtrable** si algún filtro de `table.filters` lo usa, o si está en `table.queryBuilder`
+  (WP2.0: el constructor de filtros estilo tablecn de WP2.8); entonces admite *todos* los operadores de su
+  tipo (§5.5), más `null`/`nnull` si es nullable. El tipo de filtro (select, ternary…) es UI: no restringe
+  operadores.
 - Un campo es **ordenable** si una columna lo marca `sortable` o aparece en `table.defaultSort`.
 - Un campo es **buscable** si está en `table.search`; solo strings (también `relation.campo`).
 - Los paths `relation.campo` solo existen a través de relaciones `belongsTo` declaradas.
@@ -87,6 +100,10 @@ cualquier inconsistencia entre el resource y la base de datos es un error de arr
   (Gate F1 I3).
 - Un path a través de una relación opcional (FK nullable) es nullable: sin registro relacionado, el atributo
   vale `NULL` a todos los efectos (§5.4).
+- Fase 2 (WP2.0): los `fields` de `globalSearch` entran en el `Map` **sin** ningún flag (el servidor los
+  compila en `_search`, pero el query de la lista no puede usarlos); los paths `relación.campo` del infolist
+  y de `globalSearch.details` se añaden al `select` de su relación; `softDeletes`, `globalSearch` y
+  `relationManagers` solo aparecen si el resource los declara (§16–§18).
 - Todo lo que no esté en la whitelist (campo, path, operador, relación, clave de orden) → 400.
   Las búsquedas en la whitelist DEBEN hacerse con su `Map` (nunca `obj[clave]`), así que `__proto__`,
   `constructor` o `toString` son simplemente campos desconocidos.
@@ -270,6 +287,10 @@ el cuerpo); el cliente las usa para acotar la UI y validar antes de enviar.
 | `MAX_ID_LENGTH` | 255 | Ids `string` |
 | `INT32_MIN`/`INT32_MAX` | ±2³¹ | Ids `int` y números `int` |
 | `MIN_DATE`/`MAX_DATE` | `0001-01-01`/`9999-12-31` | Fechas y date-times |
+| `MAX_ACTION_IDS` | `MAX_BULK_IDS` | `ids` de una action bulk (§13.2) |
+| `DEFAULT_GLOBAL_SEARCH_LIMIT` | 5 | Resultados por resource en `GET /_search` si el resource no fija otro (§17) |
+| `MAX_GLOBAL_SEARCH_LIMIT` | 20 | `globalSearch.limit` |
+| `MAX_GRID_COLUMNS` | 12 | `columns` de un layout (§14.1) |
 
 ## 8. Ids
 
@@ -497,3 +518,399 @@ ni se notifica) (WP1.2 I6).
   resto de la app (WP1.2 I4). Todo lo demás conserva el manejo por defecto de Nest.
 - `defineResourceServer(resource, { controller: false })` registra el resource sin generar sus rutas; sigue
   siendo destino de `belongsTo` (su `scope` filtra `options/:relation` y las claves foráneas) (WP1.2).
+
+## 12. Policies y abilities
+
+Contratos: `packages/core/src/policy/abilities.ts` (tipos, evaluación) y `ResourceServerOptions.policy` en
+`packages/nest/src/contracts.ts`. Implementa: **WP2.1** (hasta entonces `defineResourceServer` rechaza `policy`).
+
+### 12.1 Modelo
+
+- Una **policy** es código del servidor (`defineResourceServer(resource, { policy })`), inspirada en las model
+  policies de Laravel/Filament: métodos opcionales `viewAny`, `view`, `create`, `update`, `delete`,
+  `deleteAny`, `restore`, `restoreAny`, `forceDelete`, `forceDeleteAny`, más `actions.<nombre>` (actions
+  custom, §13) y `fields.<campo>` (quién puede **escribir** un campo, §14.2), y `before` (el `Gate::before`
+  de Laravel: `true` permite, `false` deniega, `undefined`/`null` sigue con la regla).
+- Una **ability** es el resultado para un usuario (y un registro): booleanos que viajan al cliente en
+  `GET /_me` (§12.3) y en `$abilities` de cada registro (§12.4). El cliente solo los usa para ocultar o
+  deshabilitar UI. **El servidor es la autoridad**: vuelve a evaluar la policy en cada petición y responde
+  403 `forbidden`, muestre lo que muestre el cliente.
+- Las policies viven en el servidor; el resource compartido no las conoce (PLAN §6: el bundle del cliente
+  no lleva código ni metadata del servidor). Las closures del resource reciben `can(ability)` (§14.3).
+
+### 12.2 Evaluación
+
+`checkAbility(policy, user, check, record?, { strict })` es la única implementación:
+1. **Sin `policy`** en el resource: permite operaciones built-in y `action.*` (o deniega con
+   `strictPolicies: true` en `FilaModuleOptions`, que exige policy en todos los resources). Los
+   `field.*` siempre son escribibles incluso con `strictPolicies: true`.
+2. **Con `policy`** en el resource:
+   - `before(user, check, record)`: `true`/`false` deciden; cualquier otro valor que no sea
+     `undefined`/`null` deniega. Para `field.*`, `before` solo intercepta los campos declarados en
+     `policy.fields` (y un `before: () => true` también anula las restricciones de `policy.fields`).
+   - La regla del check (`viewAny`, `action.close`, `field.role`…), buscada como propiedad **propia**
+     (nunca heredada: `action.toString` no existe; una clave no-ability como `before` nunca vuelve a
+     invocar `policy.before`).
+   - **Fail closed**: si el resource tiene `policy` y falta la regla de una operación built-in o de una
+     action (`action.<nombre>`), **deniega** (salvo que `before` haya devuelto `true`). En cambio,
+     `policy.fields` es **opt-in**: un campo sin regla en `policy.fields` sigue siendo escribible.
+3. Solo `=== true` permite. Una regla que lanza aborta la petición (su status si es `HttpException`, si no
+   500); nunca permite.
+Las reglas PUEDEN ser async. Se llaman con el usuario de `getUser` y, si hay registro, con el registro
+**tal como lo devuelve la API** (§2), ya dentro del scope.
+
+`policy.actions` discrimina la firma por `kind` de cada action:
+- `header`: `(user) => boolean`;
+- `row`: `(user, record) => boolean` (`record` nunca es `undefined`);
+- `bulk`: `(user) => boolean` (misma regla para la puerta y cada registro) o
+  `{ any: (user) => boolean, record: (user, record) => boolean }` (puerta en `_me` / entrada del endpoint
+  y filtro por registro, análogo a `deleteAny`/`delete`).
+
+**Orden de pipeline en escrituras (`POST`/`PATCH`/`POST /bulk/delete`)**:
+`FilaAuthMiddleware` / `FilaGuard` (401) → ruta / `id` / `scope` (404) → policy (403) → `applyFormRules`
++ validación de schema (422). Un usuario sin permiso recibe 403 aunque envíe un cuerpo inválido.
+
+| Operación | Ability |
+|---|---|
+| `GET /:resource`, inclusión en `_search` y en la navegación | `viewAny` |
+| `GET /:resource/options/:relation` | padre (`viewAny \|\| create`) **y** destino `viewAny` (ver patrón solo-lookup abajo). `update` no cuenta: es una ability de registro y el endpoint no lleva registro (re-check R-I3); un rol que edita sin listar necesita `viewAny` del padre |
+| `GET /:resource/:id` | `view` (registro) |
+| `POST /:resource` | `create` |
+| `PATCH /:resource/:id` | `update` (registro) |
+| `DELETE /:resource/:id` | `delete` (registro) |
+| `POST /:resource/bulk/delete` | `deleteAny`; además `delete` por registro (los denegados no se borran ni cuentan) |
+| `restore` / `forceDelete` (§18.4) | `restore`/`forceDelete` (fila); `restoreAny`/`forceDeleteAny` + la de registro (bulk) |
+| `POST /:resource/actions/:action` custom | `action.<nombre>` (§13.3) |
+| `GET /:resource/:id/relations/:relation` | `view` del padre + `viewAny` del destino (§16) |
+| Escribir un campo en create/update | `field.<campo>` (§14.2) |
+
+**Patrón de resource solo-lookup**: cuando un rol puede crear o editar un padre (p. ej. `orders`) y
+seleccionar un destino (p. ej. `customers`) sin verlo en el menú ni abrirlo, declarar el destino con
+`navigation: { hidden: true }` y una policy con `viewAny: () => true` (acotada por su `scope`) y
+`view`/`create`/`update`/`delete`: `() => false`. Así `options/:relation` funciona para ese rol, pero
+`viewAny: true` también le abre `GET /:resource` del destino por API (todas las columnas de su whitelist,
+acotado por `scope`): el patrón oculta el destino de la UI, no de la API. Una ability `lookup` separada
+queda para Fase 3 (re-check R-N1).
+
+### 12.3 `GET /_me`
+
+`200 { user, resources }`, validable con `meResponseSchema`:
+- `user`: lo que devuelve `FilaModuleOptions.describeUser(user)` (`{ id?, name?, email?, avatarUrl? }`,
+  `avatarUrl` solo una URL `https:` válida sin espacios ni caracteres de control o un data URL raster en
+  base64 `data:image/(png|jpeg|webp|gif|avif);base64,…`, nunca SVG); por defecto `{}`. Nunca el objeto
+  usuario entero.
+- `resources`: por cada resource con controlador generado, `ResourceAbilities`: `viewAny`, `create`,
+  `deleteAny`, (`restoreAny`, `forceDeleteAny` con soft deletes), `actions` (las custom `header`,
+  evaluando policy **y** `visible` con las abilities built-in ya calculadas, y las custom `bulk`, solo
+  puerta de policy `any` sin `visible` porque `visible` depende de cada registro) y `fields` (escritura
+  de campo sin registro: el form de create).
+- El panel lo pide al arrancar y PUEDE cachearlo durante la sesión; `viewAny: false` quita el resource de la
+  navegación y su lista responde 403 igualmente.
+
+### 12.4 `$abilities` en cada registro
+
+- Por defecto, cada registro de list, get, create, update, la `record` de una action de fila (§13.4) y las
+  listas de relation managers lleva `$abilities: RecordAbilities`: `view`, `update`, `delete` (+ `restore`,
+  `forceDelete` con soft deletes), `actions` (las custom `row`, evaluando primero las built-in y después su
+  `visible` con `can` sin evaluar dos veces, §13.3) y, en **toda** respuesta de un registro (`get`,
+  `create`, `update` y `record` de una row `action`), `fields`. `$` nunca empieza un nombre de campo, así
+  que la clave no choca. Los objetos de relación embebidos no la llevan.
+- **Opt-out en listas**: `ResourceServerOptions.listRecordAbilities` (por defecto `true`) puede fijarse a
+  `false` por resource para omitir `$abilities` en listas (`GET /:resource` y `GET /:id/relations/:rel`).
+  Las respuestas de un registro (`get`, `create`, `update`, row `action`) **siempre** incluyen `$abilities`
+  + `fields` (coste O(1)). Cuando una fila de lista llega sin `$abilities`, la UI aplica **fallback
+  optimista** (muestra los botones de fila filtrados por `isActionVisible` con
+  `abilityChecker(resourceAbilities, undefined, { fallbackRecordAbilities: true })` y por `appliesTo`); el
+  servidor sigue siendo la autoridad (403).
+- `ABILITIES_KEY`, `getRecordAbilities(record)` y `recordAbilitiesSchema` son la única forma de leerla. El
+  data provider NO DEBE reenviarla en un cuerpo (los cuerpos salen de los valores del form, no del record).
+- Coste: una evaluación por ability y registro (hasta `MAX_PER_PAGE` registros por página). Si un resource
+  no tiene `policy` (y `!strictPolicies`), el servidor PUEDE omitir las llamadas `checkAbility` por fila
+  para los built-ins (todos `true`), manteniendo la evaluación de `visible` en row actions. Las reglas DEBEN
+  ser baratas (sin I/O por registro) o resolverse en `before`.
+
+### 12.5 Policy y scope
+
+- El **scope** decide qué filas existen para el usuario (fuera de él: 404 o "no cuenta"); la **policy**
+  decide qué puede hacer con las que existen (403). Se evalúa primero el scope: un registro fuera del scope es
+  404 aunque la policy lo denegara, así la policy nunca revela que existe.
+- Las abilities nunca filtran datos: una lista no oculta las filas cuyo `view` deniega la policy; eso es el
+  scope. Las filas salen con `$abilities.view: false` y la UI deshabilita su enlace.
+
+## 13. Actions
+
+Contratos: `packages/core/src/resource/actions.ts` (definición, descriptores), `protocol/actions.ts`
+(envelopes, respuesta, errores) y `ResourceServerOptions.actions` (handlers). Implementa: **WP2.2** (hasta
+entonces `defineResourceServer` rechaza `actions`).
+
+### 13.1 Definición y built-ins
+
+- Una action custom se declara en el resource compartido con el builder `actions: ({ action }) => ({ … })`
+  (así sus closures ven el tipo del registro). `kind`: `header` (sin registro: cabecera de la lista), `row`
+  (un registro: fila de la tabla y cabecera de view/edit, según `placement`) o `bulk` (los seleccionados).
+  Opcionales: `label` (por defecto el nombre en palabras), `icon`, `color`, `tooltip`, `confirmation`
+  (`true` o textos), `modal`, `form` (zod, `z.object`/`z.strictObject` sin `passthrough`/`catchall` ni clave
+  `_form`) + `fields` (layout, §14), `fillForm` (solo UI), `visible` (se impone en el servidor),
+  `successNotification`.
+- **Sin `belongsTo` en formularios de action en Fase 2**: `action.fields` rechaza campos `belongsTo` porque
+  las actions no tienen endpoint de `options` ni validación automática de FKs. Cualquier id referencial
+  declarado en `action.form` (p. ej. mediante un `select` o entero/UUID) **DEBE ser validado por el handler**
+  contra el `scope` de su recurso destino usando `tx`.
+- Built-ins, que no son actions custom pero se describen igual (`resolveActions(resource, lugar)` →
+  `ActionDescriptor[]` con label, color, confirmación, ability y transporte):
+  - `create`, `view`, `edit`: navegan a su página;
+  - `delete` (fila → `DELETE /:id`; bulk → `POST /bulk/delete`, §10.3);
+  - `restore`, `forceDelete` (solo con soft deletes; fila y bulk) → endpoint de actions (§18.4).
+  `table.headerActions` (por defecto `['create']`), `table.actions` (`['edit', 'delete']`, + `restore`,
+  `forceDelete` con soft deletes) y `table.bulkActions` (`['delete']`, + los dos) eligen y ordenan los
+  built-ins; las custom van detrás, en orden de declaración. Un nombre custom no puede ser un built-in.
+
+### 13.2 Endpoint
+
+`POST /:resource/actions/:action`. El cuerpo (`actionEnvelopeSchema(kind, codec, { hasForm })`, objeto estricto):
+- `header`: `{ data? }`; `row`: `{ id, data? }`; `bulk`: `{ ids, data? }` con 1…`MAX_ACTION_IDS` ids
+  válidos para el codec (sin coerción, repetidos fuera), como §10.3.
+- `data` es el form de la action (un objeto; ausente = `{}`). Sin `form` (`hasForm: false`), DEBE ser `{}`
+  o no venir (cualquier clave extra en `data` → 422 en `data`).
+- El `kind` de una custom sale de su definición; el de `restore`/`forceDelete`, del cuerpo (`id` → fila,
+  `ids` → bulk; los dos o ninguno → 422; `builtinActionKind`).
+- `:action` que no existe en el resource (o un built-in que no aplica, p. ej. `restore` sin soft deletes) →
+  404. `create`, `view`, `edit` y `delete` no van por este endpoint → 404.
+
+### 13.3 Orden en el servidor
+
+1. `getUser` (401) y resolución de la action (404).
+2. Envelope (`actionEnvelopeSchema(kind, codec, { hasForm })`) y comprobación `findNulPath` sobre el cuerpo
+   (`data` sin `\u0000`, como §2) → 422 `validation` con `errors` en `id`, `ids`, `data` o `_form`.
+3. Dentro de **una** transacción interactiva (`RepeatableRead` en bulk, como §11.3):
+   - fila: el registro por id dentro del scope (404 si no está; con soft deletes, una custom sobre un registro
+     en la papelera también es 404, §18.5); bulk: los registros de `ids` dentro del scope (los que faltan no
+     cuentan, como §10.3);
+   - policy (`policy.actions` por `kind`, §12.2): header → `(user)`; fila → `(user, record)`; bulk → puerta
+     `any(user)` (o `(user)`) y luego por registro `record(user, rec)` (o `(user)`). Una denegación sin
+     registro o de fila → 403; en bulk, el registro denegado se salta;
+   - `visible` (`isActionVisible`, la misma función que usa el cliente, falla cerrado): `false` → 403
+     (header, fila); en bulk el registro se salta. `visible` NO es solo visual;
+   - form: reglas de §14.2 sobre `data` (`operation: 'action'`, pasando `schema: action.form` para que los
+     `.default()` participen) y después el `form` de la action; los errores van en `data.<campo>`
+     (`prefixErrors`) → 422;
+   - handler (§13.4), con los registros que pasaron. En bulk, si no queda ninguno no se llama: respuesta
+     `{ count: 0, skipped }`.
+4. Respuesta 200 `ActionResponse`.
+
+### 13.4 Handler y respuesta
+
+- `ActionHandlers<R, TUser>` exige un handler por action custom (falta uno → error al arrancar). Recibe el
+  contexto de hook (`user`, `tx`, `operation: 'action'`, …) más `action`, `data` (`z.output` del form) y
+  `record` (fila) o `records` (bulk). Corre dentro de la transacción; una `HttpException` aborta con su
+  status.
+- Devuelve opcionalmente `{ notification?, redirect? }`. `redirect` es una página del panel
+  (`{ resource, view, id? }`), nunca una URL (sin open redirects); `redirect.id` debe ser un string no vacío
+  (≤ `MAX_ID_LENGTH`, sin `/`, `?`, `#`, `\`, caracteres de control ni `.`/`..`) o un número finito, y el
+  cliente DEBE validarlo con el `id.codec` del resource destino y codificar el segmento en la URL. En una
+  action de fila, el servidor vuelve a leer el registro por el scope y lo devuelve serializado (§2) con
+  `$abilities` (incluyendo `fields`, §12.4); si la action borró el registro, lo movió a la papelera o lo
+  sacó del scope del usuario, responde `200` con `record: undefined` (permitiendo `redirect` a `list`).
+- `ActionResponse`: `{ count, skipped, notification?, redirect?, record? }` (`actionResponseSchema`).
+  `notification` es texto plano (`status: success|info|warning|danger`, `title`, `body?`): el cliente NUNCA
+  la renderiza como HTML. Sin notificación, el cliente usa la `successNotification` de la definición o una
+  por defecto; con `skipped > 0`, avisa de cuántos se saltaron.
+- Errores: §9. Un 422 de action separa `data.*` (van al form del modal, `splitActionErrors`) del resto
+  (nivel de form).
+
+### 13.5 Cliente
+
+- Botones de `resolveActions`; cada uno se muestra si su ability lo permite (`_me` para header/bulk,
+  `$abilities.actions` para fila — o fallback optimista de §12.4 si `listRecordAbilities: false` omitió
+  `$abilities` en la lista) y, con soft deletes, según `appliesTo` (`active`/`trashed`).
+- Confirmación y modal con el form (`fields`, reglas de §14, `fillForm` para los valores iniciales).
+- Tras el éxito: notificación, invalidar la lista (y el registro), seguir `redirect`.
+
+## 14. Schemas de form y reactividad
+
+Contratos: `packages/core/src/resource/schema.ts` (layouts, contextos) y `resource/form-rules.ts` (motor de
+reglas). Implementan: **WP2.3** (render de layouts), **WP2.4** (reglas en cliente y servidor).
+
+### 14.1 Layouts
+
+- `form.fields` (lista plana, v0) sigue valiendo. `form.schema` admite nodos de layout: `section` (heading,
+  description, icon, collapsible, collapsed, aside, columns), `grid` (columns), `fieldset` (label, columns),
+  `tabs` (cada tab con label, icon, visible, columns) y `wizard` (steps). Nunca los dos a la vez.
+- `columns` es un número 1…`MAX_GRID_COLUMNS` o uno por breakpoint (`{ default: 1, md: 2 }`); cada hijo
+  PUEDE fijar `columnSpan` (número, `'full'` o por breakpoint).
+- El wizard solo puede ser el **único nodo raíz** de un form (de resource o de action), nunca anidado ni en un
+  infolist. La validación por pasos es del cliente; el envío lleva el form entero y el servidor lo valida todo.
+- Las tabs ocultas por la UI (no activas) siguen siendo parte del form: se validan y se envían.
+- `resource.form.fields` es siempre la lista plana de campos en orden de documento (`flattenSchema`), así el
+  código de Fase 1 sigue funcionando; `resource.form.schema` es el layout. Un nombre de campo aparece una
+  sola vez en todo el árbol.
+
+### 14.2 Reglas en el servidor (WP2.4)
+
+En `POST`, `PATCH` y en el `data` de una action, **después** de la policy (§12.2) y **antes** de validar con
+`input`/`update`/`form`:
+1. `values`: el cuerpo (create, action) o `{ ...registroGuardado, ...cuerpo }` (update: una clave ausente
+   conserva su valor, y las reglas DEBEN verlo; si no, omitir una clave saltaría un `required` o unas
+   `options` dinámicas). En `create` y `action`, pasar `schema: resource.input` / `action.form` para que los
+   valores `.default()` / `.prefault()` del schema rellenen claves ausentes en `values` antes de evaluar las
+   reglas (así omitir un campo con default no salta `visible`, `required` ni `options`).
+2. Policy de campos: `field.<campo>` por cada regla declarada en `policy.fields` (sin registro en create,
+   con él en update).
+3. `applyFormRules(form.schema, cuerpo, { operation, values, record, schema, can, canWriteField })`:
+   - **Evaluación a punto fijo acotado**: un campo oculto (él o un contenedor: section, grid, fieldset, tab,
+     step), deshabilitado o denegado por la policy de campos **no es escribible**: su clave se quita del
+     cuerpo y su valor en `effectiveValues` se revierte (al valor guardado de `record` en `edit`, o al
+     default del schema / ausente en `create` y `action`), reevaluando las reglas dependientes hasta
+     converger (si no converge en el límite de pasadas, los campos inestables fallan cerrado como no
+     escribibles). Así un cliente nunca puede falsificar un campo bloqueado para desbloquear o suprimir
+     reglas de otro campo.
+   - un campo escribible con `required` y valor resultante vacío (`undefined`, `null`, `''` o solo espacios,
+     `[]`) → `Required`;
+   - un `select` escribible con `options` explícitas rechaza cualquier otro valor (`===`) → `Invalid option`.
+     Si `options` es dinámica (`typeof field.options === 'function'`) o proviene de un `.default()` aplicado
+     en `create`/`action`, se valida contra el valor resultante (`effectiveValues[field.name]`) **aunque la
+     clave se omita en `PATCH`**; si `options` es estática en `PATCH`, solo se valida cuando la clave viene
+     en el cuerpo.
+4. Se valida el cuerpo resultante (`result.data`) con el schema; los errores de los dos pasos se unen en un
+   422.
+- Las claves de `input` sin campo en el form no se tocan: su única regla es el schema (como en Fase 1).
+- Consecuencia: un campo que puede ocultarse DEBE ser opcional en `input` (`.nullish()`); la obligatoriedad
+  condicional se expresa con `required`, no con el schema.
+- Cliente: el estado de los campos se obtiene con `resolveFormState(nodes, input)` (el mismo punto fijo
+  que `applyFormRules`; un valor no escribible no cuenta para sus dependientes), no con
+  `evaluateFormState`, que evalúa una sola pasada sobre los valores crudos y puede mostrar un campo que el
+  servidor descarta (re-check R-I2). El `default` de un campo no escribible en create es solo visual: el
+  servidor usa el `.default()` del schema.
+- Hasta WP2.4, `visible`, `disabled`, `required` y `options` son **solo visuales** (Gate F1, Gemini I5) y
+  `defineResource` avisa en desarrollo de los campos `disabled` que siguen siendo escribibles.
+
+### 14.3 Closures
+
+- Contexto (`FormContext`): `operation` (`create` | `edit` | `action`), `get(campo)` (valor actual, **sin
+  validar**: en el servidor es el cuerpo crudo, cualquier JSON), `record` (edit, action de fila) y
+  `can(ability)` (cliente: `_me`/`$abilities`; servidor: la policy ya evaluada). `afterStateUpdated` añade
+  `state`, `old` y `set` y solo corre en el cliente.
+- Las closures son **puras y síncronas** (sin I/O, DOM, globals ni mutaciones): el mismo código corre en los
+  dos extremos. Una closure que lanza **falla cerrado** (oculta, deshabilitada, requerida, sin opciones);
+  solo `=== true` cuenta como verdadero.
+
+| Prop | Cliente | Servidor |
+|---|---|---|
+| `visible`, `disabled`, `required`, `options` de campo; `visible` de layout, tab y step | render | se imponen (WP2.4) |
+| `visible` de una action | oculta el botón | se impone (WP2.2) |
+| `default`, `afterStateUpdated`, `fillForm`, `label`, `placeholder`, `helperText`, `columnSpan` | sí | nunca (solo UI) |
+| Todo lo de un infolist (`visible`, `formatState`…) | sí | nunca (presentación, §15) |
+
+## 15. Infolist (página view)
+
+Contrato: `packages/core/src/resource/infolist.ts`. Implementa: **WP2.3**.
+
+- `infolist.schema`: entradas y layouts (los de §14.1 menos el wizard). Una entrada es una columna de tabla
+  (`text`, `badge`, `boolean`, `date`, `datetime`, `number`, `money`) sin `sortable`/`alignment`, más
+  `helperText`, `hiddenLabel`, `copyable`, `link` (solo paths de relación: enlaza a la view del relacionado),
+  `formatState`, `visible` y `columnSpan`. Los mismos renderers que la tabla formatean el valor.
+- Sin `infolist`, la view muestra una entrada por columna de la tabla, en orden.
+- Datos: `GET /:resource/:id` (§2). Los paths `relación.campo` de las entradas se añaden al `select` de esa
+  relación (como una columna), así que salen también en las listas.
+- Todo es **presentación**: el registro ya está en el navegador; ocultar una entrada no oculta nada. Lo que
+  sale de la API lo deciden el `schema` del record y la policy (`view`).
+- Página view: cabecera con `resolveActions(resource, 'view')` y, debajo, los relation managers con
+  `pages` que incluyan `view` (§16).
+
+## 16. Relation managers
+
+Contrato: `packages/core/src/resource/relation-managers.ts` (`hasMany`) y
+`WhitelistRelationManager`. Implementa: **WP2.5**.
+
+- `relationManagers: { orders: hasMany(() => orders, { inverse: 'customer' }) }`: tabla de los registros del
+  resource destino cuya relación `belongsTo` `inverse` apunta a este. `deriveWhitelist` comprueba que
+  `inverse` es un `belongsTo` del destino hacia **esta misma instancia** (`===`) del resource padre y, con
+  metadata, que el modelo tiene el lado lista de esa relación. Igual que `belongsTo` (§11.2), el resource
+  destino DEBE estar registrado en `FilaModule` con la misma instancia (`===`, comprobado en `buildRegistry`).
+- `GET /:resource/:id/relations/:relation` con el query string de §4 validado contra la whitelist **del
+  destino** (columnas, filtros, búsqueda, orden y `trashed` del destino):
+  1. el padre por id dentro de **su** scope (404; con soft deletes, **admite un padre en la papelera**, como
+     `GET /:id`, §18.5, para que la View de un registro borrado pueda mostrar sus relation managers) y `view`
+     del padre (403);
+  2. `viewAny` del destino (403);
+  3. lista del destino con su scope **y** `foreignKey = id del padre`, combinados con AND con los filtros
+     del query. El cliente no puede quitar esa condición.
+  Respuesta `{ data, total }` como §4, cada registro con sus `$abilities` (del destino, salvo que el destino
+  tenga `listRecordAbilities: false`, §12.4).
+- Escrituras: por los endpoints del destino, con su policy y su scope. Crear desde el manager abre el form de
+  create del destino con la FK del padre rellena (`?<foreignKey>=<id>` en la URL del panel); el servidor no
+  añade nada: valida la FK como cualquier otra (§11.2). Si el destino está registrado con `controller: false`,
+  el relation manager es de **solo lectura** en todas las páginas (sin botones de crear, editar, ver ni
+  actions, porque el destino no expone rutas propias).
+- `pages` (por defecto `view` y `edit`) y `readOnlyOnView` (por defecto `true`: en la view solo lectura, como
+  Filament; en edit, las actions del destino según su policy).
+
+## 17. Búsqueda global
+
+Contratos: `GlobalSearchDefinition` en el resource, `WhitelistGlobalSearch` y
+`protocol/global-search.ts`. Implementa: **WP2.6**.
+
+- Participan los resources con controlador generado (`controller !== false`) que declaran `globalSearch`
+  (`true` o `{ fields?, details?, limit? }`), lo que exige `recordTitle`. Los resources con
+  `controller: false` quedan excluidos (sus resultados no tienen página a la que navegar). `fields` por
+  defecto: `table.search`, o `[recordTitle]` si la tabla no busca. Los `fields` pueden ser paths de relación
+  (solo con el scope del padre, como §11.2) y DEBEN ser strings.
+- `GET /_search?q=…`: `q` obligatorio, mismas reglas que `search` (§6: ≤ `MAX_STRING_LENGTH`, sin NUL, ≤
+  `MAX_SEARCH_TERMS` términos), otro parámetro o array → 400 (`parseGlobalSearchQuery`, acotado a 20 errores
+  como `parseListQuery`). El cliente no busca con menos de `MIN_GLOBAL_SEARCH_LENGTH` caracteres.
+- Por cada resource que participa y cuyo `viewAny` permite: hasta `limit` registros dentro de su scope (sin
+  los de la papelera) que casen con `q` según el `splitSearchTerms` del resource (§6), ordenados por
+  `recordTitle` asc y luego `id`.
+- Respuesta `{ data: [{ resource, label, results: [{ id, title, details }] }] }`: grupos en el orden de la
+  navegación, sin los vacíos; `title` = `String(recordTitle)` (`#<id>` si está vacío); `details` = etiqueta →
+  valor en texto plano de cada path de `details` (los `null` se omiten). El servidor **DEBE truncar** `title`
+  y cada valor de `details` a `MAX_GLOBAL_SEARCH_DETAIL_LENGTH` (1 020 caracteres) para que la respuesta
+  siempre pase `globalSearchResponseSchema`.
+
+## 18. Soft deletes
+
+Contratos: `softDeletes` en el resource, `WhitelistSoftDeletes`, `TRASHED_MODES` y los hooks
+`beforeRestore`/`afterRestore`. Implementa: **WP2.6** (hasta entonces `buildRegistry` rechaza resources con
+`softDeletes` al arrancar para no ejecutar borrados definitivos en silencio).
+
+### 18.1 Modelo
+
+`softDeletes: true` (columna `deletedAt`) o `{ field }`: una columna DateTime nullable que el `schema` del
+record DEBE incluir (el cliente la necesita) y que `input`/`update` NO PUEDEN incluir (solo delete y
+restore la escriben). Un registro está **en la papelera** cuando no es `null`.
+
+### 18.2 Listas: `trashed`
+
+- `GET /:resource?trashed=without|with|only` (y en listas de relation managers): por defecto `without`.
+  `parseListQuery` solo lo acepta si `whitelist.softDeletes` existe (si no, 400) y lo devuelve en
+  `ParsedListQuery.trashed`; `serializeListQuery` omite `without`.
+- `getMany` (§10.2) pide `trashed=with` **solo cuando `resource.softDeletes` está definido**, para que una
+  referencia a un registro en la papelera se resuelva sin provocar un 400 en resources sin soft deletes.
+- `options/:relation` de un destino con soft deletes: `?search=` excluye los de la papelera; `?ids=`
+  (etiquetas de valores actuales) los incluye. Escribir una FK que apunte a un registro en la papelera → 422
+  en ese campo, como fuera del scope.
+
+### 18.3 Borrar
+
+`DELETE /:id` y `POST /bulk/delete` hacen soft delete: ponen la columna a la hora actual (solo registros
+activos: uno en la papelera es 404 o no cuenta). Hooks `beforeDelete`/`afterDelete` y `scope` reciben
+`operation: 'delete'` en `DELETE /:id` y `operation: 'bulkDelete'` en `POST /bulk/delete` (conservando la
+semántica de Fase 1); abilities `delete`/`deleteAny`.
+
+### 18.4 Restaurar y borrar definitivamente
+
+`POST /:resource/actions/restore` y `POST /:resource/actions/forceDelete` con `{ id }` o `{ ids }` (§13):
+- solo registros en la papelera (uno activo es 404 o no cuenta);
+- abilities `restore`/`restoreAny` y `forceDelete`/`forceDeleteAny` (§12.2);
+- `restore` pone la columna a `null` (hooks `beforeRestore`/`afterRestore`, `operation: 'restore'`); si
+  choca con un índice único parcial (`P2002`), `FilaExceptionFilter` lo mapea a 422 `validation` sobre el
+  campo escribible en conflicto (o `errors._form` si no es escribible / compuesto; un host que prefiera
+  409 `conflict` puede vetarlo en `beforeRestore`); `forceDelete` borra la fila (hooks
+  `beforeDelete`/`afterDelete` con `operation: 'forceDelete'`; P2003 → 409);
+- respuesta `ActionResponse` (`count` = filas cambiadas).
+
+### 18.5 El resto de operaciones
+
+`GET /:id` y `GET /:id/relations/:relation` (como padre, §16) admiten también registros en la papelera (la
+view muestra restaurar, borrar definitivamente y sus relation managers); `PATCH`, `DELETE` y las actions
+custom sobre uno en la papelera → 404. Las relaciones embebidas no filtran por papelera.

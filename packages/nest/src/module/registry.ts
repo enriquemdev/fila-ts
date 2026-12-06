@@ -109,8 +109,22 @@ export function buildRegistry(extras: Partial<FilaModuleExtras>): FilaRegistry {
         report(name, `hooks.${hook} must be a function`);
       }
     }
+    if (
+      server.listRecordAbilities !== undefined &&
+      typeof server.listRecordAbilities !== 'boolean'
+    ) {
+      report(name, 'listRecordAbilities must be a boolean');
+    }
     if (server.controller !== undefined && typeof server.controller !== 'boolean') {
       report(name, 'controller must be a boolean');
+    }
+    // WP2.0 review I5: reject softDeletes until WP2.6 implements soft-delete handling, otherwise
+    // DELETE would permanently delete records in silence.
+    if (server.resource.softDeletes !== undefined) {
+      report(
+        name,
+        'softDeletes is not implemented yet (WP2.6); DELETE would permanently delete records',
+      );
     }
     entries.set(name, { resource: server.resource, server });
   }
@@ -159,6 +173,27 @@ export function buildRegistry(extras: Partial<FilaModuleExtras>): FilaRegistry {
         report(
           runtime.name,
           `relation "${relationName}": model ${target.resource.model} is missing`,
+        );
+      }
+    }
+    // ── relationManagers (WP2.0 review I8): every hasMany target must be registered by identity ──
+    for (const [managerName, manager] of runtime.whitelist.relationManagers ?? []) {
+      const target = entries.get(manager.resource);
+      const declared = runtime.resource.relationManagers[managerName]?.resource();
+      if (!target) {
+        report(
+          runtime.name,
+          `relationManagers.${managerName}: resource "${manager.resource}" is not registered in FilaModule (register it, with controller: false if it has no endpoints)`,
+        );
+      } else if (target.resource !== declared) {
+        report(
+          runtime.name,
+          `relationManagers.${managerName}: the registered "${manager.resource}" is not the resource the relation manager points to`,
+        );
+      } else if (metadata && !getModelMeta(metadata, target.resource.model)) {
+        report(
+          runtime.name,
+          `relationManagers.${managerName}: model ${target.resource.model} is missing`,
         );
       }
     }

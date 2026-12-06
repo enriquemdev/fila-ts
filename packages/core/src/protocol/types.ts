@@ -51,7 +51,13 @@ export interface ListQuery extends Pagination {
   /** Top-level entries are combined with AND. */
   readonly filters?: readonly Filter[];
   readonly search?: string;
+  /** Soft deletes only (docs/protocol.md §18.2). Default `without`. */
+  readonly trashed?: TrashedMode;
 }
+
+/** Which records a list of a soft-delete resource returns: active, all, or trashed only. */
+export const TRASHED_MODES = ['without', 'with', 'only'] as const;
+export type TrashedMode = (typeof TRASHED_MODES)[number];
 
 /** A validated filter value: JSON scalars only, already coerced to the field's type. */
 export type ScalarValue = string | number | boolean;
@@ -99,6 +105,8 @@ export interface ParsedListQuery {
    * field. A single term when the resource does not split search terms; empty without `search`.
    */
   readonly searchTerms: readonly string[];
+  /** Present (default `without`) only for resources with soft deletes (docs/protocol.md §18.2). */
+  readonly trashed?: TrashedMode;
 }
 
 /** `GET /:resource` response. */

@@ -54,8 +54,17 @@ describe('defineResource · defaults', () => {
       defaultSort: [],
       perPageOptions: DEFAULT_PER_PAGE_OPTIONS,
       defaultPerPage: DEFAULT_PER_PAGE,
+      headerActions: ['create'],
+      actions: ['edit', 'delete'],
+      bulkActions: ['delete'],
+      queryBuilder: [],
     });
-    expect(thing.form).toEqual({ fields: [] });
+    expect(thing.form).toEqual({ fields: [], schema: [] });
+    expect(thing.infolist).toEqual({ schema: [], entries: [] });
+    expect(thing.actions).toEqual({});
+    expect(thing.relationManagers).toEqual({});
+    expect(thing.globalSearch).toBeUndefined();
+    expect(thing.softDeletes).toBeUndefined();
     expect(Object.isFrozen(thing)).toBe(true);
     expect(Object.isFrozen(thing.table.columns)).toBe(true);
   });

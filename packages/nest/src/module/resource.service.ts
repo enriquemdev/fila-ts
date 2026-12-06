@@ -73,6 +73,12 @@ export class FilaResourceService implements OnModuleInit {
       }
     }
     if (typeof this.moduleOptions.getUser !== 'function') issues.push('getUser is required');
+    // WP2.0 review I5: fail loudly until WP2.1 implements policy enforcement.
+    if (this.moduleOptions.strictPolicies === true) {
+      issues.push(
+        'strictPolicies: true is not implemented yet (WP2.1); policies would not be enforced',
+      );
+    }
     if (issues.length > 0) throw new ResourceDefinitionError('FilaModule', issues);
   }
 

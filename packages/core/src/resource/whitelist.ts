@@ -12,6 +12,7 @@ import type {
   WhitelistRelation,
 } from '../protocol/whitelist.ts';
 import { ResourceDefinitionError } from './define-resource.ts';
+import { deriveFase2 } from './derive-f2.ts';
 import { describeZodField, type ZodFieldInfo } from './introspect.ts';
 import {
   type FieldMeta,
@@ -208,6 +209,17 @@ export function deriveWhitelist(
     field.filterable = true;
     checkFilter(filter, field, where, issues);
   }
+  // ── Fase 2 (WP2.0): query builder, infolist, global search, soft deletes, relation managers ──
+  const fase2 = deriveFase2(resource, {
+    entry,
+    describe,
+    checkColumn: (column, field, where) => checkColumn(column, field, where, issues),
+    addRelationSelect: (relation, attribute) =>
+      addRelationSelect(relationSelects, relation, attribute),
+    model,
+    formFieldTypes: FORM_FIELD_TYPES,
+    issues,
+  });
   for (const field of fields.values()) {
     field.operators = field.filterable ? operatorsFor(field.type, field.nullable) : [];
   }
@@ -258,6 +270,7 @@ export function deriveWhitelist(
     perPage: Object.freeze({ default: table.defaultPerPage, options: table.perPageOptions }),
     relations,
     select: Object.freeze(Object.keys(resource.schema.shape)),
+    ...fase2,
   });
 }
 

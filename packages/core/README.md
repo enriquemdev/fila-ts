@@ -123,6 +123,65 @@ type OrderPatch = InferUpdateData<typeof orders>;   // validated PATCH payload
 type OrderId = InferId<typeof orders>;              // number
 ```
 
+## Fase 2 contracts (WP2.0)
+
+Contracts only: the server (`@fila-ts/nest`) and the UI (`@fila-ts/react`) implement them in lanes
+2.1–2.8 (docs/WORKPLAN.md §7). Normative spec: docs/protocol.md §12–§18. Concepts inspired by Filament
+(actions, schemas, infolists, relation managers, policies), with credit.
+
+```ts
+export const orders = defineResource('orders', {
+  // …schema, input, relations, table as in Fase 1…
+  form: {
+    schema: [                                   // layouts; `fields: [...]` (flat) still works
+      { type: 'section', heading: 'Order', columns: 2, schema: [
+        { type: 'text', name: 'reference', disabled: ({ operation }) => operation === 'edit' },
+        { type: 'select', name: 'status', default: 'pending' },
+        { type: 'textarea', name: 'notes', visible: ({ get }) => get('status') === 'cancelled',
+          required: ({ get }) => get('status') === 'cancelled' },
+      ] },
+      { type: 'tabs', tabs: [{ label: 'Customer', schema: [
+        { type: 'belongsTo', name: 'customerId', relation: 'customer' },
+      ] }] },
+    ],
+  },
+  infolist: { schema: [{ type: 'section', schema: [{ type: 'text', field: 'customer.email', link: true }] }] },
+  actions: ({ action }) => ({
+    markPaid: action({
+      kind: 'row',                              // 'header' | 'row' | 'bulk'
+      visible: ({ record }) => record?.status === 'pending',  // enforced on the server too
+      form: z.object({ paidAt: z.iso.date() }),
+      fields: [{ type: 'date', name: 'paidAt', required: true }],
+    }),
+  }),
+  relationManagers: { items: hasMany(() => orderItems, { inverse: 'order' }) },
+  globalSearch: { fields: ['reference', 'customer.name'], details: ['customer.name'] },
+  softDeletes: true,                            // `deletedAt`: nullable date-time in `schema`
+});
+```
+
+- **Closures** get `{ operation, get, record, can }` and are typed by the definition (`get('nope')` and a
+  wrong `default` do not compile). They must be pure and synchronous: the same function runs in the browser
+  and on the server, and one that throws fails closed. `applyFormRules` / `evaluateFormState` are the rule
+  engine (clients render `resolveFormState`, the same fixed point as the server) (fixed-point dropping/reversion of non-writable fields, schema `.default()` support on
+  create/actions, `required`, and dynamic `options` checked against resulting values on PATCH); the server
+  enforces them from WP2.4, and until then they are visual only (Gate F1 I5).
+- **Policies** are server-only (`ResourcePolicy`, evaluated by `checkAbility`: fail-closed when a resource
+  declares `policy` and omits an operation/action rule; allow without `policy` unless `strictPolicies: true`;
+  `policy.fields` opt-in; `policy.actions` discriminated by kind with `{ any, record }` for bulk); the client
+  gets abilities: `GET /_me` (`meResponseSchema`) and `$abilities` on each record (`getRecordAbilities`,
+  `abilityChecker` with optional optimistic fallback when `listRecordAbilities: false`).
+- **Actions**: `resolveActions(resource, 'table' | 'bulk' | 'list' | 'view' | 'edit')` lists built-in and
+  custom buttons as `ActionDescriptor`s; `actionEnvelopeSchema(kind, codec, { hasForm })`,
+  `actionResponseSchema`, `prefixErrors`/`splitActionErrors` define `POST /:resource/actions/:action`.
+  Action forms do not support `belongsTo` in Fase 2 (handlers validate referential ids against target scopes).
+- **Infolist**: entries are table columns (same renderers); default: one per column.
+- **Relation managers**: `hasMany(() => target, { inverse })`; annotate the thunk for cyclic resources
+  (`(): AnyResource => target`), as with `belongsTo`. `relationManagerPath(resource, id, relation)`.
+- **Global search**: `parseGlobalSearchQuery` / `serializeGlobalSearchQuery` (`?q=`), needs `recordTitle`.
+- **Soft deletes**: `trashed=without|with|only` in `parseListQuery`/`serializeListQuery` (only on resources
+  with `softDeletes`).
+
 ## Whitelist
 
 ```ts
@@ -205,4 +264,6 @@ const { fieldErrors, formErrors } = splitFormErrors(body.errors, ['reference', '
 
 `defineResourceServer(resource, { scope, hooks })` and `FilaModule.forRoot({ prisma, getUser, resources,
 metadata })` live in `@fila-ts/nest`. `getUser` is mandatory and fails closed (401); `scope` restricts every
-operation, including writes and `belongsTo` options (docs/protocol.md §11).
+operation, including writes and `belongsTo` options (docs/protocol.md §11). The Fase 2 server contracts
+(`policy`, action handlers, `strictPolicies`, `describeUser`) are typed there too; `defineResourceServer`
+rejects `policy` and `actions` until WP2.1/WP2.2 implement them.

@@ -1,7 +1,7 @@
 /**
  * List query string (docs/protocol.md §4):
  *
- *   ?page=2&perPage=25&sort=-createdAt,name&search=ada&filters=<JSON array of Filter>
+ *   ?page=2&perPage=25&sort=-createdAt,name&search=ada&filters=<JSON array of Filter>&trashed=with
  *
  * `serializeListQuery` builds it on the client; `parseListQuery` validates it on the server (and on
  * the client, to check a query before sending it) against a resource's whitelist. The parser never
@@ -32,13 +32,15 @@ import {
   isLogicalOperator,
   type NumberKind,
 } from './operators.ts';
-import type {
-  ListQuery,
-  ParsedCondition,
-  ParsedFilter,
-  ParsedListQuery,
-  ScalarValue,
-  Sort,
+import {
+  type ListQuery,
+  type ParsedCondition,
+  type ParsedFilter,
+  type ParsedListQuery,
+  type ScalarValue,
+  type Sort,
+  TRASHED_MODES,
+  type TrashedMode,
 } from './types.ts';
 import {
   protocolBoolean,
@@ -52,7 +54,14 @@ import {
 import type { ResourceWhitelist, WhitelistField } from './whitelist.ts';
 
 /** The only query parameters of `GET /:resource`. Anything else is rejected. */
-export const LIST_QUERY_PARAMS = ['page', 'perPage', 'sort', 'search', 'filters'] as const;
+export const LIST_QUERY_PARAMS = [
+  'page',
+  'perPage',
+  'sort',
+  'search',
+  'filters',
+  'trashed',
+] as const;
 export type ListQueryParam = (typeof LIST_QUERY_PARAMS)[number];
 
 /** `[{ field: 'createdAt', order: 'desc' }, { field: 'name', order: 'asc' }]` → `-createdAt,name`. */
@@ -74,6 +83,8 @@ export function serializeListQuery(query: ListQuery): URLSearchParams {
   if (search) params.set('search', search);
   const filters = normalizeFilters(query.filters ?? []);
   if (filters.length) params.set('filters', JSON.stringify(filters));
+  if (query.trashed !== undefined && query.trashed !== 'without')
+    params.set('trashed', query.trashed);
   return params;
 }
 
@@ -123,6 +134,7 @@ export function parseListQuery(
   const sort = raw.sort === undefined ? [] : parseSort(raw.sort, whitelist, issues);
   const search = raw.search === undefined ? undefined : parseSearch(raw.search, whitelist, issues);
   const filters = raw.filters === undefined ? [] : parseFilters(raw.filters, whitelist, issues);
+  const trashed = parseTrashed(raw.trashed, whitelist, issues);
 
   if (issues.count > 0) {
     const more =
@@ -136,7 +148,29 @@ export function parseListQuery(
     filters,
     ...(search ? { search: search.text } : {}),
     searchTerms: search?.terms ?? [],
+    ...(whitelist.softDeletes ? { trashed: trashed ?? 'without' } : {}),
   });
+}
+
+/**
+ * `trashed` (docs/protocol.md §18.2): `without` (default), `with` or `only`; only on resources
+ * with soft deletes (elsewhere → 400, like any unknown parameter).
+ */
+function parseTrashed(
+  raw: string | undefined,
+  whitelist: ResourceWhitelist,
+  issues: Issues,
+): TrashedMode | undefined {
+  if (raw === undefined) return undefined;
+  if (!whitelist.softDeletes) {
+    issues.add('trashed', 'This resource has no soft deletes');
+    return undefined;
+  }
+  if (!(TRASHED_MODES as readonly string[]).includes(raw)) {
+    issues.add('trashed', `Must be one of ${TRASHED_MODES.join(', ')}`);
+    return undefined;
+  }
+  return raw as TrashedMode;
 }
 
 // ── parameters ──────────────────────────────────────────────────────────────────────────────────
