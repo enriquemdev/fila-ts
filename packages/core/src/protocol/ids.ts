@@ -34,6 +34,13 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: rejecting control characters is the point.
 const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
 
+/** Message for a missing id (`undefined`/`null`), e.g. an empty `belongsTo` field (WP1.6 review N10). */
+export const ID_REQUIRED_MESSAGE = 'Required';
+
+/** Type-check error: `Required` when the id is missing, `message` for anything else. */
+const typeError = (message: string) => (issue: { input?: unknown }) =>
+  issue.input == null ? ID_REQUIRED_MESSAGE : message;
+
 const INT_MESSAGE = `Expected a positive integer id (1–${INT32_MAX}) without signs, spaces or leading zeros`;
 
 function parseIntId(value: string): number | undefined {
@@ -48,7 +55,7 @@ function parseIntId(value: string): number | undefined {
  */
 export function intId(): IdCodec<'int', number> {
   const schema = z
-    .number({ error: INT_MESSAGE })
+    .number({ error: typeError(INT_MESSAGE) })
     .int({ error: INT_MESSAGE })
     .min(1, { error: INT_MESSAGE })
     .max(INT32_MAX, { error: INT_MESSAGE });
@@ -83,7 +90,7 @@ const UUID_MESSAGE = 'Expected a UUID (8-4-4-4-12 hexadecimal digits)';
  */
 export function uuidId(): IdCodec<'uuid', string> {
   const schema = z
-    .string({ error: UUID_MESSAGE })
+    .string({ error: typeError(UUID_MESSAGE) })
     .regex(UUID, { error: UUID_MESSAGE })
     .transform((value) => value.toLowerCase());
   return Object.freeze({
@@ -118,7 +125,7 @@ export function stringId(options: StringIdOptions = {}): IdCodec<'string', strin
     !CONTROL_CHARS.test(value) &&
     value.trim() === value &&
     (!pattern || pattern.test(value));
-  const schema = z.string({ error: message }).refine(isValid, { error: message });
+  const schema = z.string({ error: typeError(message) }).refine(isValid, { error: message });
   return Object.freeze({
     kind: 'string',
     parse(segment: string) {

@@ -115,6 +115,24 @@ describe('stringId', () => {
   });
 });
 
+describe('missing ids (WP1.6 review N10)', () => {
+  it.each([
+    ['int', intId()],
+    ['uuid', uuidId()],
+    ['string', stringId()],
+  ] as const)(
+    '%s: undefined and null say "Required", other types keep the codec message',
+    (_k, codec) => {
+      for (const input of [undefined, null]) {
+        const result = codec.schema.safeParse(input);
+        expect(result.success ? 'ok' : result.error.issues[0]?.message).toBe('Required');
+      }
+      const wrongType = codec.schema.safeParse(true);
+      expect(wrongType.success ? 'ok' : wrongType.error.issues[0]?.message).toMatch(/^Expected/);
+    },
+  );
+});
+
 describe('bulkRequestSchema', () => {
   const schema = bulkRequestSchema(intId());
 
