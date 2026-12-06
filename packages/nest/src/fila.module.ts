@@ -2,8 +2,9 @@ import { type ConfigurableModuleAsyncOptions, type DynamicModule, Module } from 
 import type { FilaModuleExtras, FilaModuleOptions } from './contracts.ts';
 import { FilaConfigurableModule } from './fila.module-definition.ts';
 import { FilaService } from './fila.service.ts';
+import { FilaAuthMiddleware } from './module/auth.middleware.ts';
 import { FILA_REGISTRY } from './module/constants.ts';
-import { createResourceController } from './module/controller.factory.ts';
+import { createFallbackController, createResourceController } from './module/controller.factory.ts';
 import { FilaExceptionFilter } from './module/exception.filter.ts';
 import { FilaGuard } from './module/fila.guard.ts';
 import { buildRegistry } from './module/registry.ts';
@@ -35,8 +36,14 @@ export type FilaModuleForRootAsyncOptions = ConfigurableModuleAsyncOptions<FilaM
  * the dynamic module as `FilaModule`, with the providers below.
  */
 @Module({
-  providers: [FilaService, FilaResourceService, FilaGuard, FilaExceptionFilter],
-  exports: [FilaService, FilaResourceService, FilaExceptionFilter, FILA_REGISTRY],
+  providers: [FilaService, FilaResourceService, FilaGuard, FilaExceptionFilter, FilaAuthMiddleware],
+  exports: [
+    FilaService,
+    FilaResourceService,
+    FilaExceptionFilter,
+    FilaAuthMiddleware,
+    FILA_REGISTRY,
+  ],
 })
 // biome-ignore lint/complexity/noStaticOnlyClass: a Nest module is a class with static factories.
 export class FilaModule {
@@ -65,7 +72,17 @@ function withResources(
       ...[...registry.runtimes.values()]
         .filter((runtime) => runtime.controller)
         .map((runtime) => createResourceController(runtime, registry.path)),
+      // After the resource controllers, so their routes win: unknown routes get 401, then 404.
+      ...fallbackPrefixes(registry).map(createFallbackController),
     ],
     providers: [...(definition.providers ?? []), { provide: FILA_REGISTRY, useValue: registry }],
   };
+}
+
+/** Where unmatched routes need the guard: the whole admin path, or each resource with `path: ''`. */
+function fallbackPrefixes(registry: ReturnType<typeof buildRegistry>): string[] {
+  if (registry.path) return [registry.path];
+  return [...registry.runtimes.values()]
+    .filter((runtime) => runtime.controller)
+    .map((runtime) => runtime.name);
 }

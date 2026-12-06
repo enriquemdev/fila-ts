@@ -118,7 +118,7 @@ export function adminPrefixPattern(
 }
 
 /** The path as the router sees it (`/%61dmin` is `/admin`); malformed escapes stay as they are. */
-function decodePath(path: string): string {
+export function decodePath(path: string): string {
   try {
     return decodeURIComponent(path);
   } catch {

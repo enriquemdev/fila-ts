@@ -8,6 +8,7 @@ import {
   header,
   markFilaRequest,
   setRequestUser,
+  takePreauthenticatedUser,
 } from './request.ts';
 
 const METHODS_WITH_BODY = new Set(['POST', 'PUT', 'PATCH']);
@@ -26,7 +27,8 @@ export class FilaGuard implements CanActivate {
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest<FilaRequest & object>();
     markFilaRequest(request);
-    const user = await this.options.getUser(context);
+    // `FilaAuthMiddleware` (if installed) already resolved it: `getUser` runs once per request.
+    const user = takePreauthenticatedUser(request) ?? (await this.options.getUser(context));
     // Any falsy value fails closed, not only null/undefined: `req.isAuthenticated() && req.user`
     // returns `false` without a session (docs/protocol.md §11.1, Gate F1 I2).
     if (!user) {

@@ -93,6 +93,8 @@ app.setGlobalPrefix('api');
 // The panel runs on another origin (Next on :3000, API on :4000). Without CORS the browser blocks
 // every request; `credentials: true` is needed as soon as `getUser` reads a cookie or session.
 app.enableCors({ origin: process.env.WEB_ORIGIN ?? 'http://localhost:3000', credentials: true });
+// No user → 401 before the body is parsed or the route matched (after CORS, before `init()`):
+app.use(app.get(FilaAuthMiddleware).handler);
 ```
 
 Use an explicit origin (never `*`, which browsers refuse together with credentials). With

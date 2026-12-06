@@ -27,6 +27,19 @@ export function requestUser(request: object): unknown {
   return users.get(request);
 }
 
+/** Users resolved earlier by `FilaAuthMiddleware`, so `FilaGuard` does not call `getUser` twice. */
+const preauthenticated = new WeakMap<object, unknown>();
+
+export function setPreauthenticatedUser(request: object, user: unknown): void {
+  preauthenticated.set(request, user);
+}
+
+export function takePreauthenticatedUser(request: object): unknown {
+  const user = preauthenticated.get(request);
+  preauthenticated.delete(request);
+  return user;
+}
+
 /** Requests answered by a fila controller, so the exception filter knows them without the path. */
 const filaRequests = new WeakSet<object>();
 

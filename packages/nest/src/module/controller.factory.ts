@@ -4,8 +4,9 @@
  * Decorators are applied as functions; the constructor injection is explicit (`@Inject`), because a
  * class built at runtime has no `design:paramtypes`.
  */
-import { bulkRequestSchema, type RecordId } from '@fila-ts/core';
+import { bulkRequestSchema, notFoundError, type RecordId } from '@fila-ts/core';
 import {
+  All,
   Body,
   Controller,
   Delete,
@@ -27,7 +28,7 @@ import { FilaExceptionFilter } from './exception.filter.ts';
 import { FilaGuard } from './fila.guard.ts';
 import type { ResourceRuntime } from './registry.ts';
 import type { FilaRequest } from './request.ts';
-import { FilaExecution } from './request.ts';
+import { FilaExecution, filaHttpError } from './request.ts';
 import { type FilaCall, FilaResourceService } from './resource.service.ts';
 import { FilaValidationPipe, type StandardSchema } from './validation.pipe.ts';
 
@@ -120,6 +121,30 @@ export function createResourceController(runtime: ResourceRuntime, path: string)
   UseFilters(FilaExceptionFilter)(ResourceController);
   Controller(controllerPath(path, name))(ResourceController);
   return ResourceController;
+}
+
+/**
+ * Answers every route under `prefix` that no generated route matched, **after** `FilaGuard`: without
+ * a user it is 401, with one 404. Otherwise a probe could tell which resources exist from 404 vs 401
+ * (docs/protocol.md §11.1, Gate F1 Gemini I1). With `path: ''` there is one per resource name, so the
+ * rest of the host app keeps its own 404s.
+ */
+export function createFallbackController(prefix: string): Type<unknown> {
+  class FallbackController {
+    handle(): never {
+      throw filaHttpError(notFoundError('Not found'));
+    }
+  }
+  Object.defineProperty(FallbackController, 'name', {
+    value: `${pascal(prefix) || 'Root'}FilaFallbackController`,
+  });
+  const descriptor = Object.getOwnPropertyDescriptor(FallbackController.prototype, 'handle');
+  if (!descriptor) throw new Error('No method handle');
+  All(['', '{*path}'])(FallbackController.prototype, 'handle', descriptor);
+  UseGuards(FilaGuard)(FallbackController);
+  UseFilters(FilaExceptionFilter)(FallbackController);
+  Controller(prefix)(FallbackController);
+  return FallbackController;
 }
 
 function call(request: Request, execution: ExecutionContext): FilaCall {

@@ -105,11 +105,17 @@ reaches runtime as a 500.
 
 `FilaGuard` runs first on every generated endpoint:
 
-1. `getUser(ctx)`; if it returns `null` or `undefined` → **401** `unauthorized`, before parsing the
+1. `getUser(ctx)`; if it returns anything falsy (`null`, `undefined`, `false`, `0`, `''`) → **401** `unauthorized`, before parsing the
    query or touching the database. If it **throws**, the error propagates unchanged: an
    `HttpException` keeps its status, anything else is a generic 500. Throw an
    `UnauthorizedException` yourself if you want a 401 there.
 2. A `POST`/`PUT`/`PATCH` whose `Content-Type` is not `application/json` → **415**.
+
+Unknown routes under the admin path also go through the guard (401 without a user, 404 with one), so
+they do not reveal which resources exist. To answer 401 **before the body parser** (a malformed or
+oversized JSON body is otherwise 400/413 even without a user), install the middleware before
+`init()`, after CORS: `app.use(app.get(FilaAuthMiddleware).handler)`; `FilaGuard` then reuses the
+user and `getUser` runs once. See `docs/protocol.md` §11.1.
 
 There is no "public" mode: a demo writes `getUser: () => ({ id: 'demo' })`.
 

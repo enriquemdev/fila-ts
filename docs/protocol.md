@@ -13,7 +13,11 @@
   `FilaModuleExtras.path` (por defecto `admin`).
 - Cuerpos JSON en UTF-8. Peticiones con cuerpo DEBEN llevar `content-type: application/json`; si no,
   415 `unsupported_media_type`. Un cuerpo demasiado grande → 413 `payload_too_large`.
-- Toda petición pasa primero por `getUser` (§11.1): sin usuario → 401 antes de leer el query o el cuerpo.
+- Toda petición pasa primero por `getUser` (§11.1): sin usuario → 401 antes de leer el query, de tocar la base
+  de datos y de resolver la ruta: una ruta desconocida bajo el prefijo también es 401 sin usuario (nunca un 404
+  que delate qué resources existen). **Orden del body parser**: Nest registra el parser JSON en `app.init()`,
+  antes que cualquier guard; sin más, un cuerpo mal formado o enorme sin usuario sigue siendo 400/413 y no 401.
+  `FilaAuthMiddleware` (§11.1) lo cierra: se instala con `app.use` antes de `init()`.
 - El servidor **nunca** confía en el cliente: todo lo que el cliente valida (forms, filtros, límites) se
   vuelve a validar en el servidor con las mismas funciones de `@fila-ts/core`.
 - Nombres de campo: los de Prisma (`[A-Za-z][A-Za-z0-9_]*`). Un *path* es un campo del record (`name`) o
@@ -408,6 +412,20 @@ FilaModule.forRoot({
   Passport `req.isAuthenticated() && req.user` devuelve `false` sin sesión y NO debe entrar como usuario
   (Gate F1 I2). Un valor truthy se acepta tal cual como usuario.
 - Si lanza, el error se propaga (una `HttpException` conserva su status; lo demás es 500).
+- **Sin usuario, todo lo que cuelga del prefijo es 401** (Gate F1, Gemini I1). `FilaModule` añade, después de
+  los controladores de los resources, un controlador final que pasa por `FilaGuard` y responde 404 con el
+  cuerpo del protocolo a lo no encontrado (con `path: ''`, uno por resource, para no capturar el resto de la
+  app): sin usuario es 401, con usuario 404, así que una sonda no enumera resources. Lo que el guard no puede
+  adelantar es el body parser. Para cortar antes de él, el host instala **`FilaAuthMiddleware`**:
+  ```ts
+  const app = await NestFactory.create(AppModule);
+  app.enableCors({ … });
+  app.use(app.get(FilaAuthMiddleware).handler); // antes de init()/listen(), después de CORS
+  ```
+  Bajo el prefijo llama a `getUser` (con un `ExecutionContext` HTTP sin handler ni clase) y responde 401 sin
+  usuario antes de leer el cuerpo; con usuario continúa y `FilaGuard` reutiliza el resultado (`getUser` se
+  ejecuta una vez). Fuera del prefijo no hace nada. Sin instalarlo, la única diferencia observable es el
+  400/413 de un cuerpo inválido, que no revela ningún resource (el parser es global).
 - No existe un modo "público". Una demo que quiera el panel abierto escribe `getUser: () => ({ id: 'demo' })`
   y esa decisión queda a la vista en su código.
 
