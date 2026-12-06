@@ -305,6 +305,52 @@ describe('ResourceView & ResourceInfolist', () => {
     expect(screen.queryByRole('link', { name: 'Edit' })).toBeNull();
   });
 
+  it('the header comes from resolveActions(view): Edit and Delete as $abilities allow (WP2.2)', async () => {
+    server.use(
+      http.get(`${API}/customers/14`, () =>
+        HttpResponse.json({
+          id: 14,
+          name: 'Katherine Johnson',
+          email: 'kj@example.org',
+          active: true,
+          $abilities: { view: true, update: true, delete: true, actions: {} },
+        }),
+      ),
+    );
+    renderRoute(['customers', '14']);
+    expect(await screen.findByRole('link', { name: 'Edit' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Edit' }).getAttribute('href')).toBe(
+      '/admin/customers/14/edit',
+    );
+    expect(screen.getByRole('button', { name: 'Delete' })).toBeTruthy();
+  });
+
+  it('shows Not allowed when the policy denies view (403, WP2.1 review N5)', async () => {
+    let calls = 0;
+    server.use(
+      http.get(`${API}/customers/15`, () => {
+        calls++;
+        return HttpResponse.json(
+          {
+            statusCode: 403,
+            code: 'forbidden',
+            message: 'You are not allowed to view this customer',
+          },
+          { status: 403 },
+        );
+      }),
+    );
+    renderRoute(['customers', '15']);
+    await waitFor(() => {
+      expect(screen.getByRole('alert').textContent).toContain('Not allowed');
+    });
+    expect(screen.getByRole('alert').textContent).toContain(
+      'You do not have permission to view this customer.',
+    );
+    expect(screen.queryByRole('button', { name: /Retry/ })).toBeNull();
+    expect(calls).toBe(1);
+  });
+
   it('shows not-found state on 404 without Edit link and without retrying', async () => {
     let calls = 0;
     server.use(
