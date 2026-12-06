@@ -173,11 +173,7 @@ export interface ResourceHooks<R extends AnyResource, TUser> {
  * action's transaction) plus the validated form `data` and, by kind, the `record` (row) or the
  * `records` (bulk) — loaded inside the scope, already checked against the policy and `visible`.
  */
-export type ActionHandlerContext<
-  R extends AnyResource,
-  D,
-  TUser,
-> = ResourceHookContext<TUser> & {
+export type ActionHandlerContext<R extends AnyResource, D, TUser> = ResourceHookContext<TUser> & {
   readonly action: string;
   readonly data: ActionData<D>;
 } & (D extends { readonly kind: 'row' }
