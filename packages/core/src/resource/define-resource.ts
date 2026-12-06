@@ -230,7 +230,42 @@ export function defineResource<
     form: Object.freeze({ fields: Object.freeze([...(definition.form?.fields ?? [])]) }),
     navigation: Object.freeze({ ...definition.navigation }),
   };
+  warnDisabledWritable(name, definition.form?.fields ?? [], definition.input, update);
   return Object.freeze(resource);
+}
+
+type DevGlobal = {
+  readonly process?: { readonly env?: { readonly NODE_ENV?: string } };
+  readonly console?: { warn?(message: string): void };
+};
+
+/**
+ * `FormField.disabled` only disables the control in the browser; the server still accepts the key
+ * in `POST`/`PATCH` as long as `input`/`update` has it (Gate F1, Gemini I5). In development, warn
+ * about each disabled field that is still writable, so it is not mistaken for a read-only column.
+ * To make a field read-only, leave it out of `input`/`update` (or reject it in a hook).
+ */
+function warnDisabledWritable(
+  name: string,
+  fields: readonly { readonly name: string; readonly disabled?: boolean }[],
+  input: ObjectSchema,
+  update: ObjectSchema,
+): void {
+  const env = globalThis as DevGlobal;
+  if (env.process?.env?.NODE_ENV === 'production') return;
+  for (const field of fields) {
+    if (!field.disabled) continue;
+    const where = [
+      Object.hasOwn(input.shape, field.name) ? 'input' : undefined,
+      Object.hasOwn(update.shape, field.name) ? 'update' : undefined,
+    ].filter(Boolean);
+    if (where.length === 0) continue;
+    env.console?.warn?.(
+      `[fila-ts] resource "${name}": form field "${field.name}" is \`disabled\`, which is visual only: ` +
+        `the server still accepts it (it is in ${where.join(' and ')}). To make it read-only, remove it from ` +
+        `${where.join('/')} or reject it in a beforeCreate/beforeUpdate hook.`,
+    );
+  }
 }
 
 /** The parts of a definition `checkDefinition` reads, without the generic constraints. */

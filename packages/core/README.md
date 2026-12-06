@@ -83,6 +83,12 @@ export const orders = defineResource('orders', {
 | Form fields | `text`, `email`, `textarea`, `number`, `select`, `toggle`, `date`/`datetime`, `belongsTo` (name = the relation's foreign key) |
 | Resource | `model`, `label`, `pluralLabel`, `recordTitle`, `id` (`intId()` default, `uuidId()`, `stringId()`), `schema`, `input`, `update`, `relations`, `table`, `form`, `navigation` |
 
+> **`disabled` on a form field is visual only.** It disables the control in the browser; the server still
+> accepts the key in `POST`/`PATCH` as long as `input`/`update` contain it, so `role: { disabled: true }`
+> does **not** make `role` immutable. To make a field read-only, leave it out of `input` (and `update`),
+> or reject it in a `beforeCreate`/`beforeUpdate` hook. In development `defineResource` warns when a
+> `disabled` field is still writable.
+
 `defineResource` returns a frozen `Resource` with every default applied. What the types cannot catch
 throws a `ResourceDefinitionError` listing every problem: structural ones in `defineResource` (duplicate
 columns, a `belongsTo` field that is not the foreign key, an input with refinements and no explicit
