@@ -17,6 +17,7 @@ import { createFilaQueryClient } from '../data/query-client.ts';
 import { defaultNavigationIcons, type FilaIconRegistry } from '../layout/icon-registry.tsx';
 import type { ShellLinkComponent } from '../layout/types.ts';
 import { createFilaUrls, normalizeBasePath } from '../routing/routes.ts';
+import { FilaAbilitiesProvider } from './abilities.tsx';
 import { FilaPanelContext, type FilaPanelContextValue } from './context.ts';
 import { defaultViews } from './default-views.ts';
 import type { FilaLayoutProps } from './minimal-layout.tsx';
@@ -93,6 +94,13 @@ interface FilaPanelBaseProps {
   options?: FilaRefineOptions;
   /** Shown while Refine's router reads the URL (the `<Suspense>` boundary `cacheComponents` needs). */
   fallback?: ReactNode;
+  /**
+   * Load the user's abilities from `GET {api}/_me` (`useAbilities`): the navigation hides the
+   * resources the user may not list, and the list/create/edit pages the user may not open show
+   * "Not allowed". Default `true`; `false` for a server without `_me` (everything is offered and
+   * the server's 403s are the only check).
+   */
+  abilities?: boolean;
 }
 
 export type FilaPanelProps = FilaPanelBaseProps &
@@ -141,6 +149,7 @@ export function FilaPanel(props: FilaPanelProps) {
     notificationProvider = sonnerNotificationProvider,
     options,
     fallback = null,
+    abilities = true,
   } = props;
 
   // One instance per panel, created once (state survives re-renders; a config object would make
@@ -225,7 +234,9 @@ export function FilaPanel(props: FilaPanelProps) {
               {...(authProvider ? { authProvider } : {})}
               {...(accessControlProvider ? { accessControlProvider } : {})}
             >
-              <Layout>{children}</Layout>
+              <FilaAbilitiesProvider enabled={abilities}>
+                <Layout>{children}</Layout>
+              </FilaAbilitiesProvider>
             </Refine>
           </Suspense>
         </FilaPageHeaderStoreContext.Provider>

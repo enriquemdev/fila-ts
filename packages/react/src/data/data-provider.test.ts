@@ -365,6 +365,22 @@ describe('one-record methods', () => {
     });
   });
 
+  it('never sends the $abilities of a record back in a write body (WP2.1)', async () => {
+    const abilities = { view: true, update: true, delete: true, actions: {} };
+    const fake = mockFetch(json({ id: 9, name: 'Ada' }, 201), json({ id: 9, name: 'Grace' }));
+    await provider(fake).create({
+      resource: 'customers',
+      variables: { name: 'Ada', $abilities: abilities },
+    });
+    await provider(fake).update({
+      resource: 'customers',
+      id: 9,
+      variables: { id: 9, name: 'Grace', $abilities: abilities },
+    });
+    expect(fake.calls[0]?.body).toEqual({ name: 'Ada' });
+    expect(fake.calls[1]?.body).toEqual({ id: 9, name: 'Grace' });
+  });
+
   it('deleteOne DELETEs and returns the deleted record', async () => {
     const fake = mockFetch(json({ id: 9, name: 'Grace' }));
     const { data } = await provider(fake).deleteOne({ resource: 'customers', id: 9 });
