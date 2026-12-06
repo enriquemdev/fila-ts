@@ -163,7 +163,7 @@ export const orders = defineResource('orders', {
 - **Closures** get `{ operation, get, record, can }` and are typed by the definition (`get('nope')` and a
   wrong `default` do not compile). They must be pure and synchronous: the same function runs in the browser
   and on the server, and one that throws fails closed. `applyFormRules` / `evaluateFormState` are the rule
-  engine (fixed-point dropping/reversion of non-writable fields, schema `.default()` support on
+  engine (clients render `resolveFormState`, the same fixed point as the server) (fixed-point dropping/reversion of non-writable fields, schema `.default()` support on
   create/actions, `required`, and dynamic `options` checked against resulting values on PATCH); the server
   enforces them from WP2.4, and until then they are visual only (Gate F1 I5).
 - **Policies** are server-only (`ResourcePolicy`, evaluated by `checkAbility`: fail-closed when a resource

@@ -271,6 +271,7 @@ export {
   INVALID_OPTION_MESSAGE,
   isEmptyFormValue,
   REQUIRED_MESSAGE,
+  resolveFormState,
 } from './resource/form-rules.ts';
 // Infolists / view page (WP2.0, docs/protocol.md §15).
 export {

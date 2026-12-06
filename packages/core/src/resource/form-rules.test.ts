@@ -6,6 +6,7 @@ import {
   evaluateFormState,
   type FormRuleNodes,
   isEmptyFormValue,
+  resolveFormState,
 } from './form-rules.ts';
 
 const nodes = issues.form.schema as FormRuleNodes;
@@ -226,6 +227,23 @@ describe('applyFormRules', () => {
     expect(result.errors).toEqual({ reason: ['Required'] });
   });
 
+  it('drops a forged dependency chain longer than any fixed pass cap (WP2.0 re-check R-I1)', () => {
+    const length = 20;
+    const chain: FormRuleNodes = Array.from({ length }, (_, index) =>
+      index === 0
+        ? { type: 'text', name: 'f0', disabled: true }
+        : {
+            type: 'text',
+            name: `f${index}`,
+            visible: ({ get }) => get(`f${index - 1}`) === 'x',
+          },
+    );
+    const body = Object.fromEntries(chain.map((node) => [(node as { name: string }).name, 'x']));
+    const result = applyFormRules(chain, body, { operation: 'create', values: body });
+    expect(result.data).toEqual({});
+    expect(result.dropped).toHaveLength(length);
+  });
+
   it('validates dynamic options against resulting values on PATCH even when the key is omitted (B1)', () => {
     const record = { id: 1, title: 'Old', status: 'open', priority: 2, reason: null };
     const body = { status: 'closed', reason: 'done' };
@@ -324,5 +342,26 @@ describe('isEmptyFormValue', () => {
   it('treats missing, null, blank strings and empty lists as empty', () => {
     expect([undefined, null, '', '  ', []].every(isEmptyFormValue)).toBe(true);
     expect([0, false, 'x', [1]].some(isEmptyFormValue)).toBe(false);
+  });
+});
+
+describe('resolveFormState (WP2.0 re-check R-I2)', () => {
+  it('matches the server fixed point when a hidden value still sits in the form state', () => {
+    const chain: FormRuleNodes = [
+      { type: 'select', name: 'type' },
+      { type: 'text', name: 'companyName', visible: ({ get }) => get('type') === 'company' },
+      {
+        type: 'text',
+        name: 'vatId',
+        visible: ({ get }) => !isEmptyFormValue(get('companyName')),
+      },
+    ];
+    const values = { type: 'person', companyName: 'ACME', vatId: 'X1' };
+    const input = { operation: 'create' as const, values };
+    const onePass = evaluateFormState(chain, input).find((field) => field.name === 'vatId');
+    expect(onePass?.visible).toBe(true);
+    const resolved = resolveFormState(chain, input).find((field) => field.name === 'vatId');
+    expect(resolved).toMatchObject({ visible: false, writable: false });
+    expect(applyFormRules(chain, values, input).data).toEqual({ type: 'person' });
   });
 });

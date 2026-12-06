@@ -30,7 +30,15 @@ describe('action envelopes', () => {
 
   it('parses each kind, defaulting data to {}', () => {
     expect(actionEnvelopeSchema('header', intId()).parse({})).toEqual({ kind: 'header', data: {} });
-    expect(actionEnvelopeSchema('row', intId()).parse({ id: 3, data: { reason: 'x' } })).toEqual({
+    expect(
+      actionEnvelopeSchema('row', intId()).safeParse({ id: 3, data: { reason: 'x' } }).success,
+    ).toBe(false); // hasForm defaults to false (WP2.0 re-check R-N4)
+    expect(
+      actionEnvelopeSchema('row', intId(), { hasForm: true }).parse({
+        id: 3,
+        data: { reason: 'x' },
+      }),
+    ).toEqual({
       kind: 'row',
       id: 3,
       data: { reason: 'x' },

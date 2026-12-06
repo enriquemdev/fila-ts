@@ -68,8 +68,6 @@ export interface FieldState {
 /** Anything with form fields as leaves (a resource form, an action modal). */
 export type FormRuleNodes = readonly FormRootNode<FormField, FormContext<AnyValues, AnyValues>>[];
 
-const MAX_FIXED_POINT_PASSES = 16;
-
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -255,11 +253,13 @@ export function applyFormRules(
     }
   }
 
-  const maxPasses = Math.max(1, Math.min(leaves.length + 1, MAX_FIXED_POINT_PASSES));
+  // Each pass that changes anything reverts at least one field to its fixed fallback (stored value,
+  // schema default or absent), and a reverted field never changes again: `leaves + 1` passes always
+  // reach the fixed point. No smaller cap: stopping early would let forged values through (fail open).
+  const maxPasses = leaves.length + 1;
   const droppedSet = new Set<string>();
   const dropped: string[] = [];
   let fields: FieldState[] = [];
-  let prevWritable: Map<string, boolean> | undefined;
   let converged = false;
 
   const dropKey = (name: string): boolean => {
@@ -273,8 +273,6 @@ export function applyFormRules(
   };
 
   for (let pass = 0; pass < maxPasses; pass++) {
-    prevWritable =
-      fields.length > 0 ? new Map(fields.map((field) => [field.name, field.writable])) : undefined;
     fields = evaluateFormState(nodes, {
       ...input,
       values: effectiveValues,
@@ -320,12 +318,8 @@ export function applyFormRules(
   }
 
   if (!converged) {
-    // Rules failed to converge within the pass bound: fail closed on any remaining unstable field.
+    // Unreachable by the bound above; if a rule is non-deterministic, fail closed on every field.
     fields = fields.map((field) => {
-      const unstable =
-        !field.writable ||
-        (prevWritable !== undefined && prevWritable.get(field.name) !== field.writable);
-      if (!unstable) return field;
       dropKey(field.name);
       return Object.freeze({ ...field, writable: false });
     });
@@ -355,4 +349,16 @@ export function applyFormRules(
     }
   }
   return Object.freeze({ data, errors, dropped: Object.freeze(dropped), fields });
+}
+
+/**
+ * The field states a client renders: the same fixed point as `applyFormRules` (a value that is not
+ * writable never counts for its dependents), so the form never shows a field the server would drop.
+ * Prefer it over `evaluateFormState`, which evaluates one pass over the raw values.
+ */
+export function resolveFormState(
+  nodes: FormRuleNodes,
+  input: FormRuleInput,
+): readonly FieldState[] {
+  return applyFormRules(nodes, isPlainRecord(input.values) ? input.values : {}, input).fields;
 }

@@ -318,12 +318,6 @@ export interface ResourceAbilityOptions extends AbilityEvaluationOptions {
    */
   readonly bulkActions?: readonly string[];
   /**
-   * Legacy/combined list of custom action names (`header` and/or `bulk`). When `isActionVisible` is
-   * provided, prefer `headerActions` + `bulkActions` so bulk actions are never tested with an
-   * undefined record.
-   */
-  readonly actions?: readonly string[];
-  /**
    * `visible` of each header action (`isActionVisible(def, { record: undefined, can })`); an action
    * that is not visible is reported as `false` in `GET /_me`. Fails closed if it throws.
    */
@@ -393,10 +387,6 @@ export async function evaluateResourceAbilities<R extends AnyResource, TUser>(
   }
   for (const name of options.bulkActions ?? []) {
     setOwn(actions, name, await check(`action.${name}`));
-  }
-  for (const name of options.actions ?? []) {
-    const visible = safeActionVisible(options.isActionVisible, name, can);
-    setOwn(actions, name, visible && (await check(`action.${name}`)));
   }
   for (const name of fieldNames(policy as ResourcePolicy<AnyResource, unknown> | undefined)) {
     setOwn(fields, name, await check(`field.${name}`));

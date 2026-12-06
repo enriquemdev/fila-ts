@@ -45,8 +45,9 @@ const emptyDataSchema = z
 
 export interface ActionEnvelopeOptions {
   /**
-   * Whether the action declares a `form` schema (default `true`). When `false`, any non-empty
-   * `data` object is rejected with 422 under `data` (docs/protocol.md §13.2).
+   * Whether the action declares a `form` schema (default `false`, fail closed: pass
+   * `ActionDefinition.hasForm`). When `false`, any non-empty `data` object is rejected with 422 under
+   * `data` (docs/protocol.md §13.2).
    */
   readonly hasForm?: boolean;
 }
@@ -60,7 +61,7 @@ export function actionEnvelopeSchema<T extends RecordId>(
   codec: IdCodec<IdKind, T>,
   options: ActionEnvelopeOptions = {},
 ): z.ZodType<ParsedActionEnvelope<T>> {
-  const data = options.hasForm === false ? emptyDataSchema : dataSchema;
+  const data = options.hasForm === true ? dataSchema : emptyDataSchema;
   switch (kind) {
     case 'header':
       return z
