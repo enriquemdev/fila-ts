@@ -26,6 +26,17 @@ const breadcrumbs = (page: Page) =>
 const toast = (page: Page, text: string | RegExp): Locator =>
   page.locator('[data-sonner-toast]').filter({ hasText: text });
 
+// Orders use a wizard: Order (reference, customer, total) → Details (tabs Status | Notes).
+const nextStep = (page: Page) => page.getByRole('button', { name: 'Next' }).click();
+async function openNotes(page: Page): Promise<Locator> {
+  await page
+    .getByRole('navigation', { name: 'Steps' })
+    .getByRole('button', { name: /Details/ })
+    .click();
+  await page.getByRole('tab', { name: 'Notes' }).click();
+  return page.getByRole('textbox', { name: 'Notes' });
+}
+
 const uniqueSuffix = Date.now().toString(36).toUpperCase().slice(-6);
 const productSku = `SKU-WP16-${uniqueSuffix}`;
 const productName = `Widget ${uniqueSuffix}`;
@@ -109,8 +120,9 @@ test('orders: create with searchable belongsTo customer, server 422 under field,
   await page.getByLabel('Reference').fill('ORD-E2E-001');
   await page.getByLabel('Total').fill('240.50');
 
-  // Client validation error only on belongsTo focuses the Customer combobox (I3)
-  await page.getByRole('button', { name: 'Create' }).click();
+  // Client validation error only on belongsTo focuses the Customer combobox (I3); the wizard stays
+  // on its first step.
+  await nextStep(page);
   const customerBox = page.getByRole('combobox', { name: 'Customer' });
   await expect(customerBox).toHaveAttribute('aria-invalid', 'true');
   await expect(customerBox).toBeFocused();
@@ -127,11 +139,14 @@ test('orders: create with searchable belongsTo customer, server 422 under field,
   await page.getByRole('option', { name: 'Ada Lovelace' }).click();
   await expect(customerBox).toHaveValue('Ada Lovelace');
 
-  // Select enum status
+  await nextStep(page);
+
+  // Select enum status (Details step, Status tab)
   await page.getByRole('combobox', { name: 'Status' }).click();
   await page.getByRole('option', { name: 'Processing' }).click();
 
-  await page.getByLabel('Notes').fill('Express shipment');
+  await page.getByRole('tab', { name: 'Notes' }).click();
+  await page.getByRole('textbox', { name: 'Notes' }).fill('Express shipment');
 
   const createResPromise = page.waitForResponse(
     (res) =>
@@ -156,7 +171,9 @@ test('orders: create with searchable belongsTo customer, server 422 under field,
   await dupCustomer.fill('customer01@example.com');
   await page.getByRole('option', { name: 'Customer 01' }).click();
   await page.getByLabel('Total').fill('15.00');
+  await nextStep(page);
   await page.getByRole('button', { name: 'Create' }).click();
+  // The 422 brings the wizard back to the step of the errored field.
   await expect(page.getByText('Has already been taken')).toBeVisible();
   await expect(page.getByLabel('Reference')).toHaveAttribute('aria-invalid', 'true');
   await expect(page.getByLabel('Reference')).toBeFocused();
@@ -203,13 +220,13 @@ test('unsaved changes warning blocks leaving when dismissed and resets discarded
   page,
 }) => {
   await page.goto(`/admin/orders/${createdOrderId}/edit`);
-  await expect(page.getByLabel('Notes')).toHaveValue('Express shipment');
+  await expect(await openNotes(page)).toHaveValue('Express shipment');
 
-  await page.getByLabel('Notes').fill('Unsaved draft');
+  await (await openNotes(page)).fill('Unsaved draft');
   page.once('dialog', (dialog) => dialog.dismiss());
   await page.getByRole('link', { name: 'Cancel' }).click();
   await expect(page).toHaveURL(new RegExp(`/admin/orders/${createdOrderId}/edit$`));
-  await expect(page.getByLabel('Notes')).toHaveValue('Unsaved draft');
+  await expect(await openNotes(page)).toHaveValue('Unsaved draft');
 
   page.once('dialog', (dialog) => dialog.accept());
   await page.getByRole('link', { name: 'Cancel' }).click();
@@ -217,7 +234,7 @@ test('unsaved changes warning blocks leaving when dismissed and resets discarded
 
   // Reopening does not bring back discarded edits; clean form leaves without prompting.
   await page.goto(`/admin/orders/${createdOrderId}/edit`);
-  await expect(page.getByLabel('Notes')).toHaveValue('Express shipment');
+  await expect(await openNotes(page)).toHaveValue('Express shipment');
   await page.getByRole('link', { name: 'Cancel' }).click();
   await expect(page).toHaveURL(/\/admin\/orders$/);
 
@@ -225,13 +242,13 @@ test('unsaved changes warning blocks leaving when dismissed and resets discarded
   // Reproduces the exact review probe: edit → Cancel → Back (returns to edit) → edit Notes → Forward.
   await page.goBack();
   await expect(page).toHaveURL(new RegExp(`/admin/orders/${createdOrderId}/edit$`));
-  await expect(page.getByLabel('Notes')).toHaveValue('Express shipment');
+  await expect(await openNotes(page)).toHaveValue('Express shipment');
 
-  await page.getByLabel('Notes').fill('Forward draft');
+  await (await openNotes(page)).fill('Forward draft');
   page.once('dialog', (dialog) => dialog.dismiss());
   await page.goForward();
   await expect(page).toHaveURL(new RegExp(`/admin/orders/${createdOrderId}/edit$`));
-  await expect(page.getByLabel('Notes')).toHaveValue('Forward draft');
+  await expect(await openNotes(page)).toHaveValue('Forward draft');
 
   page.once('dialog', (dialog) => dialog.accept());
   await page.goForward();
@@ -240,7 +257,7 @@ test('unsaved changes warning blocks leaving when dismissed and resets discarded
   // Returning to edit via Back shows the clean saved value (discarded draft did not survive).
   await page.goBack();
   await expect(page).toHaveURL(new RegExp(`/admin/orders/${createdOrderId}/edit$`));
-  await expect(page.getByLabel('Notes')).toHaveValue('Express shipment');
+  await expect(await openNotes(page)).toHaveValue('Express shipment');
 
   // Now test browser Back within the SPA (edit → View → Edit → dirty → Back).
   await page.getByRole('banner').getByRole('link', { name: 'View' }).click();
@@ -248,11 +265,11 @@ test('unsaved changes warning blocks leaving when dismissed and resets discarded
   await page.getByRole('link', { name: 'Edit' }).click();
   await expect(page).toHaveURL(new RegExp(`/admin/orders/${createdOrderId}/edit$`));
 
-  await page.getByLabel('Notes').fill('Back draft');
+  await (await openNotes(page)).fill('Back draft');
   page.once('dialog', (dialog) => dialog.dismiss());
   await page.goBack();
   await expect(page).toHaveURL(new RegExp(`/admin/orders/${createdOrderId}/edit$`));
-  await expect(page.getByLabel('Notes')).toHaveValue('Back draft');
+  await expect(await openNotes(page)).toHaveValue('Back draft');
 
   page.once('dialog', (dialog) => dialog.accept());
   await page.goBack();

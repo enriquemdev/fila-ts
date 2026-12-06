@@ -314,6 +314,80 @@ table: {
 - Only the fields you list are offered; quick filters (`table.filters`) and the query builder can
   target the same field and are ANDed.
 
+#### Form layouts (`form.schema`)
+
+`form.fields` is a flat list. For a layout, use `form.schema` instead (never both): the same field
+objects, arranged in `section`, `grid`, `fieldset`, `tabs` or one root `wizard`
+([protocol §14.1](protocol.md#141-layouts)). `orders.ts` is the example:
+
+```ts
+form: {
+  schema: [{
+    type: 'wizard',
+    key: 'order-wizard',
+    steps: [
+      { label: 'Order', columns: { default: 1, md: 2 }, schema: [
+        { type: 'text', name: 'reference' },
+        { type: 'belongsTo', name: 'customerId', relation: 'customer', searchable: true },
+        { type: 'number', name: 'total', columnSpan: 'full' },
+      ] },
+      { label: 'Details', schema: [{ type: 'tabs', tabs: [
+        { label: 'Status', schema: [{ type: 'select', name: 'status' }] },
+        { label: 'Notes', schema: [{ type: 'textarea', name: 'notes' }] },
+      ] }] },
+    ],
+  }],
+},
+```
+
+- `columns` is `1`–`12` or per breakpoint (`{ default: 1, md: 2 }`); any node or field can set
+  `columnSpan` (a number, `'full'` or per breakpoint). Without `columns`, children stack.
+- `section`: `heading`, `description`, `icon` (a key of the panel's icon registry), `aside` (heading
+  beside the content), `collapsible`/`collapsed`. Without `heading` it is a plain card.
+- `tabs`: only the active tab is shown, but **every tab is mounted, validated and submitted**; an error
+  in another tab selects it and shows a count on its label. `fieldset` is a bordered group with a
+  legend; `grid` has no chrome.
+- `wizard` (only as the single root node): on **create** "Next" (or Enter) validates the step before
+  moving on and the submit button is on the last step; with `skippable: true` any step can be opened.
+  On **edit** every step is reachable and Save is on each one (the record is already complete). The
+  request always carries the whole form and the server validates all of it.
+- `visible`, `disabled`, `required` and `options` closures (`({ get, operation, record, can }) => …`)
+  are evaluated in the browser with `resolveFormState`, the same fixed point the server uses: a hidden
+  or disabled field's value never counts for the fields that depend on it. A layout node is hidden when
+  none of its fields is visible. Until WP2.4 the server does not enforce them (see `disabled` above),
+  so a field that can be hidden must be optional in `input` (`.nullish()`); a client-side `required`
+  closure only blocks the form in the browser.
+
+#### View page and infolist
+
+`/admin/<resource>/<id>` is the view page (`ResourceView`): the record from `GET /:resource/:id`
+rendered by `infolist.schema`. Without `infolist` it shows one entry per table column. Entries are
+table columns (`text`, `badge`, `boolean`, `date`, `datetime`, `number`, `money`, same formatting)
+without `sortable`, arranged with the same layout nodes (no wizard):
+
+```ts
+infolist: {
+  schema: [
+    { type: 'section', heading: 'Order', columns: { default: 1, md: 2 }, schema: [
+      { type: 'text', field: 'reference', copyable: true },
+      { type: 'badge', field: 'status', colors: STATUS_COLORS },
+    ] },
+    { type: 'section', heading: 'Customer', aside: true, schema: [
+      { type: 'text', field: 'customer.name', label: 'Name', link: true },
+    ] },
+  ],
+},
+```
+
+- `copyable` adds a copy button (the formatted value); `link` (relation paths only) links to the
+  related record's view page when that resource is in the panel; `helperText`, `hiddenLabel`,
+  `placeholder` (empty value), `formatState` (plain text) and `visible` (`({ record, can }) => …`).
+- A relation path (`customer.email`) is added to that relation's `select`, so it also travels in list
+  responses. Everything in an infolist is presentation: hiding an entry hides nothing from the API.
+- The list links each row's title column to its view page; add `'view'` to `table.actions` to declare
+  the row action (`defaultTableActions` does not add it). The record title appears in the heading and
+  the breadcrumbs, with an Edit link.
+
 ### 3. Register it — one line
 
 ```ts
@@ -323,7 +397,7 @@ export const exampleResources = [customers, products, orders, users] as const;
 ```
 
 That is all. The API mounts `/api/admin/users` (both apps read `exampleResources`), and the panel
-shows "Users" in the sidebar with list, create and edit pages at `/admin/users…`. When the server
+shows "Users" in the sidebar with list, create, view and edit pages at `/admin/users…`. When the server
 needs more, wrap it in the API only:
 
 ```ts

@@ -88,9 +88,16 @@ const resources: Smoke[] = [
       await field(page, 'Reference').fill(`${TAG}-ORD`);
       await pick(page, 'Customer', 'Ada Lovelace', 'Ada Lovelace');
       await field(page, 'Total').fill('42.00');
+      // A wizard: the status and notes step comes next (its defaults are fine).
+      await page.getByRole('button', { name: 'Next' }).click();
     },
     edit: async (page) => {
       await field(page, 'Reference').fill(`${TAG}-ORD-2`);
+      // Edit reaches any wizard step directly.
+      await page
+        .getByRole('navigation', { name: 'Steps' })
+        .getByRole('button', { name: /Details/ })
+        .click();
       // Not shipped/delivered: those orders cannot be deleted (example policy, WP2.1).
       await pick(page, 'Status', 'Processing');
     },

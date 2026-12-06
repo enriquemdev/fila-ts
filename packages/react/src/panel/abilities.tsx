@@ -12,6 +12,11 @@
  * blocks the page (`FilaView`). Record abilities travel with each record (`$abilities`).
  */
 import {
+  type Ability,
+  abilityChecker,
+  canWriteField as canWriteFieldOf,
+  getRecordAbilities,
+  isRecordAbility,
   ME_PATH,
   type MeResponse,
   type MeUser,
@@ -123,4 +128,34 @@ export function FilaAbilitiesProvider({
   }, [data, status, refetch]);
 
   return <FilaAbilitiesContext.Provider value={value}>{children}</FilaAbilitiesContext.Provider>;
+}
+
+/** `can` / `canWriteField` for a schema's closures, from `_me` and the record's `$abilities`. */
+export interface SchemaAbilities {
+  readonly can: (ability: Ability) => boolean;
+  readonly canWriteField: (field: string) => boolean;
+}
+
+/**
+ * The `can` and `canWriteField` a form, infolist or view passes to its closures when the caller does
+ * not (WP2.3 review I2). Resource abilities come from `_me`, record abilities from the record's
+ * `$abilities`, field abilities from the record (edit) or the resource (create). Optimistic while
+ * unknown, like `allows()`: an ability `_me` (or the record) has not told yet is `true`; the server
+ * stays the authority.
+ */
+export function useSchemaAbilities(resourceName: string, record?: unknown): SchemaAbilities {
+  const abilities = useAbilities();
+  const resource = abilities.forResource(resourceName);
+  const recordAbilities = useMemo(() => getRecordAbilities(record), [record]);
+  return useMemo(() => {
+    const checker = abilityChecker(resource, recordAbilities, {
+      fallbackRecordAbilities: recordAbilities === undefined,
+    });
+    return {
+      can: (ability) =>
+        !isRecordAbility(ability) && resource === undefined ? true : checker(ability),
+      canWriteField: (field) =>
+        canWriteFieldOf(record === undefined ? resource : (recordAbilities ?? resource), field),
+    };
+  }, [resource, recordAbilities, record]);
 }

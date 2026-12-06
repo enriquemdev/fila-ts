@@ -285,7 +285,7 @@ describe('useFilaPageHeader', () => {
     expect(header()).toBe('custom:Settings');
     view.unmount();
     expect(store.getSnapshot()).toBeNull();
-  });
+  }, 20_000); // cold import of the whole package barrel under a loaded turbo run (WP2.3 review)
 
   it('keeps the visible page header under StrictMode and when a hidden Suspense resolves late', async () => {
     let resolveHidden!: (title: string) => void;

@@ -57,6 +57,14 @@ export {
   DEFAULT_UNSAVED_CHANGES_MESSAGE,
   useUnsavedChangesGuard,
 } from './form/use-unsaved-changes.ts';
+// ── Infolist / View (WP2.3): ResourceInfolist and default `show` view ───────────────────────────
+export {
+  copyableTextOf,
+  InfolistEntryView,
+  type InfolistEntryViewProps,
+} from './infolist/infolist-entry.tsx';
+export { ResourceInfolist, type ResourceInfolistProps } from './infolist/resource-infolist.tsx';
+export { ResourceView, type ResourceViewProps } from './infolist/resource-view.tsx';
 // ── Layout (WP1.4): presentational admin shell, driven by props ─────────────────────────────────
 export * from './layout/admin-breadcrumbs.tsx';
 export * from './layout/admin-header.tsx';
@@ -170,6 +178,32 @@ export {
   resolveFilaRoute,
   routeKey,
 } from './routing/routes.ts';
+// ── Schema layouts (WP2.3): shared SchemaNode renderer for forms, infolists and action modals ───
+export {
+  closureNodeVisibility,
+  evaluateVisible,
+  formNodeVisibility,
+  leavesOf,
+  type NodeVisibility,
+  type ResolvedClientFormState,
+  resolveClientFormState,
+} from './schema/form-state.ts';
+export { columnSpanClass, gridColumnsClass } from './schema/grid.ts';
+export { SchemaIcon } from './schema/schema-icon.tsx';
+export {
+  hasSurfaceLayout,
+  isWizardSchema,
+  SchemaRenderer,
+  type SchemaRendererProps,
+} from './schema/schema-renderer.tsx';
+export { SchemaSection, type SchemaSectionProps } from './schema/schema-section.tsx';
+export { SchemaTabs, type SchemaTabsProps } from './schema/schema-tabs.tsx';
+export {
+  SchemaWizard,
+  type SchemaWizardConfig,
+  type SchemaWizardController,
+  type SchemaWizardProps,
+} from './schema/schema-wizard.tsx';
 // ── Table (WP1.5): ResourceTable, the default list view ──────────────────────────────────────────
 export { ColumnCell, type ColumnCellProps } from './table/column-cell.tsx';
 export {
