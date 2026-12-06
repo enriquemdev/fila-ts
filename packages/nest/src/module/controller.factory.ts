@@ -23,6 +23,7 @@ import {
   UseFilters,
   UseGuards,
 } from '@nestjs/common';
+import { FilaActionsService } from '../actions/actions.service.ts';
 import { FILA_RESOURCE } from './constants.ts';
 import { FilaExceptionFilter } from './exception.filter.ts';
 import { FilaGuard } from './fila.guard.ts';
@@ -50,7 +51,10 @@ export function createResourceController(runtime: ResourceRuntime, path: string)
   const { name } = runtime;
 
   class ResourceController {
-    constructor(readonly service: FilaResourceService) {}
+    constructor(
+      readonly service: FilaResourceService,
+      readonly actions: FilaActionsService,
+    ) {}
 
     list(request: Request, execution: ExecutionContext) {
       return this.service.list(name, call(request, execution));
@@ -79,12 +83,17 @@ export function createResourceController(runtime: ResourceRuntime, path: string)
     bulkDelete(request: Request, execution: ExecutionContext, body: unknown) {
       return this.service.bulkDelete(name, body, call(request, execution));
     }
+
+    action(request: Request, execution: ExecutionContext, action: string, body: unknown) {
+      return this.actions.run(name, action, body, call(request, execution));
+    }
   }
   Object.defineProperty(ResourceController, 'name', { value: `${pascal(name)}FilaController` });
   Inject(FilaResourceService)(ResourceController, undefined, 0);
+  Inject(FilaActionsService)(ResourceController, undefined, 1);
 
   const proto = ResourceController.prototype;
-  type Method = Exclude<keyof ResourceController, 'service'>;
+  type Method = Exclude<keyof ResourceController, 'service' | 'actions'>;
   const route = (
     method: Method,
     decorator: MethodDecorator,
@@ -107,6 +116,10 @@ export function createResourceController(runtime: ResourceRuntime, path: string)
   route('create', Post(), [Body()]);
   route('bulkDelete', Post('bulk/delete'), [Body()]);
   HttpCode(200)(proto, 'bulkDelete', Object.getOwnPropertyDescriptor(proto, 'bulkDelete') ?? {});
+  // Custom actions (WP2.2, docs/protocol.md §13): the body says which records (`{}`, `{ id }`,
+  // `{ ids }`), validated after the action is resolved (404) and before the policy needs records.
+  route('action', Post('actions/:action'), [Param('action'), Body()]);
+  HttpCode(200)(proto, 'action', Object.getOwnPropertyDescriptor(proto, 'action') ?? {});
   route('update', Patch(':id'), [Param('id'), Body()]);
   route('remove', Delete(':id'), [Param('id')]);
 
