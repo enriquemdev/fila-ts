@@ -4,6 +4,34 @@ import { z } from 'zod';
 /** `@db.Decimal(10, 2)`: up to 8 integer digits and 2 decimals, never negative. */
 const PRICE = /^\d{1,8}(?:\.\d{1,2})?$/;
 
+/**
+ * A free item (price `0`, `0.0` or `0.00`: a sample, a gift) is never on sale and does not track
+ * stock. Closures get the raw value (any JSON on the server, docs/protocol.md §14.3).
+ */
+export function isFreePrice(price: unknown): boolean {
+  return (
+    (typeof price === 'string' && /^0+(?:\.0{1,2})?$/.test(price.trim())) ||
+    (typeof price === 'number' && price === 0)
+  );
+}
+
+/** The SKU the form suggests for a name: `Blue mug 2` → `BLUE-MUG-2` (3–32 characters). */
+export function skuFromName(name: unknown): string {
+  if (typeof name !== 'string') return '';
+  const sku = name
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 32)
+    .replace(/-+$/, '');
+  return sku.length >= 3 ? sku : '';
+}
+
+const ON_SALE = { value: true, label: 'On sale' } as const;
+const HIDDEN = { value: false, label: 'Hidden' } as const;
+
 export const products = defineResource('products', {
   model: 'Product',
   recordTitle: 'name',
@@ -63,13 +91,48 @@ export const products = defineResource('products', {
     search: ['name', 'sku'],
     defaultSort: [{ field: 'name', order: 'asc' }],
   },
+  // Reactive form (WP2.4, docs/protocol.md §14): the browser and the server evaluate the same rules.
   form: {
     fields: [
-      { type: 'text', name: 'name' },
+      {
+        type: 'text',
+        name: 'name',
+        // UI only: while creating, suggest a SKU from the name until the user types their own.
+        afterStateUpdated: ({ operation, state, old, get, set }) => {
+          if (operation !== 'create') return;
+          const sku = get('sku') ?? '';
+          if (sku === '' || sku === skuFromName(old)) set('sku', skuFromName(state));
+        },
+      },
       { type: 'text', name: 'sku', label: 'SKU', placeholder: 'SKU-00001' },
-      { type: 'number', name: 'price', min: 0, step: 0.01 },
-      { type: 'number', name: 'stock', min: 0, step: 1 },
-      { type: 'toggle', name: 'active' },
+      {
+        type: 'number',
+        name: 'price',
+        min: 0,
+        step: 0.01,
+        helperText: 'A free item (0.00) is never on sale and does not track stock.',
+        // UI only: a free item cannot stay on sale (the options below are what the server checks).
+        afterStateUpdated: ({ state, set }) => {
+          if (isFreePrice(state)) set('active', false);
+        },
+      },
+      {
+        type: 'select',
+        name: 'active',
+        label: 'Status',
+        // Enforced: a free item can only be hidden (422 `Invalid option` otherwise, even when
+        // `active` is omitted and its default, `true`, applies).
+        options: ({ get }) => (isFreePrice(get('price')) ? [HIDDEN] : [ON_SALE, HIDDEN]),
+      },
+      {
+        type: 'number',
+        name: 'stock',
+        min: 0,
+        step: 1,
+        // Enforced: hidden for a free item, so its stock is never written (create: the default, 0;
+        // edit: the stored value).
+        visible: ({ get }) => !isFreePrice(get('price')),
+      },
     ],
   },
   navigation: { group: 'Shop', sort: 2, icon: 'package' },
