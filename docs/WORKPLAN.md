@@ -606,6 +606,7 @@ Reglas comunes:
   - `packages/react/src/panel/default-views.ts` → solo **2.3**; `packages/react/src/routing/**` → solo **2.1** (re-check R-I4).
   - `apps/example-resources/src/orders.ts` → solo **2.3**; `products.ts` → solo **2.8**; **2.1** no edita `example-resources` ni `table/` ni `form/`.
 - **Ola B** (2 lanes en paralelo, cuando **2.1 y 2.3** estén en `main`): **2.2** y **2.4**.
+  - Relevo de la revisión de WP2.8 a **2.2** (dueña de `table/**`): nits N1–N6 y N8 de `docs/reviews/wp2.8.md` (N1: un árbol de la URL parcialmente inválido se reescribe y cambia de significado; mantener o descartar cada entrada de primer nivel completa; N2–N4 a11y del constructor; N5 huecos de tests; N6 commit diferido con estado viejo).
   - `packages/nest/src/module/{controller.factory.ts,registry.ts,define-resource-server.ts}` y `packages/nest/src/actions/**` → solo **2.2**; `packages/nest/src/module/resource.service.ts` → solo **2.4**.
   - `packages/react/src/panel/default-views.ts` → solo **2.2** (wrapper de cabecera de edit); `packages/react/src/form/**` → solo **2.4** (re-check R-I4).
   - `packages/react/src/{actions,table,infolist}/**` y `apps/example-resources/src/orders.ts` → solo **2.2**; `packages/react/src/form/**` y `apps/example-resources/src/products.ts` → solo **2.4**.
