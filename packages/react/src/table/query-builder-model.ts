@@ -129,6 +129,11 @@ export interface CompiledQueryBuilderDraft {
   readonly errors: Readonly<Record<string, string>>;
   /** Count of valid, active leaf conditions emitted in `filter`. */
   readonly activeConditionCount: number;
+  /**
+   * Set when the compiled tree is rejected by `parseListQuery` (limits or whitelist): `filter` is
+   * `undefined` but the draft is NOT empty, so callers must refuse the change instead of clearing.
+   */
+  readonly rejected?: string;
 }
 
 const stringSchema = protocolString();
@@ -456,7 +461,12 @@ export function compileQueryBuilderDraft(
   }
   const checked = parseListQuery(serializeListQuery({ filters: [normalized] }), whitelist);
   if (!checked.ok) {
-    return { filter: undefined, errors, activeConditionCount: 0 };
+    return {
+      filter: undefined,
+      errors,
+      activeConditionCount: 0,
+      rejected: checked.error.message,
+    };
   }
   return {
     filter: normalized,
