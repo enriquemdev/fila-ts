@@ -88,7 +88,10 @@ describe('FilaExceptionFilter scope: path "" (resources at the root of the globa
         resources: [products],
         metadata: filaMetadata,
         inject: [PrismaService],
-        useFactory: (prisma: PrismaService) => ({ prisma, getUser: () => ({ id: 'u' }) }),
+        useFactory: (prisma: PrismaService) => ({
+          prisma,
+          getUser: () => ({ id: 'u', role: 'admin' as const }),
+        }),
       }),
     ],
     controllers: [StatusController],

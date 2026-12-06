@@ -135,7 +135,7 @@ describe('FilaModule scope, hooks and getUser (fila_test)', () => {
               // An auth provider that is down: the 503 must reach the client (WP1.2 review I3).
               if (header === 'unavailable')
                 throw new ServiceUnavailableException('Auth provider down');
-              return typeof header === 'string' ? { id: header } : null;
+              return typeof header === 'string' ? { id: header, role: 'admin' as const } : null;
             },
           }),
         }),

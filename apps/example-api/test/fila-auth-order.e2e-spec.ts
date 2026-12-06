@@ -35,7 +35,9 @@ const getUser = (context: { switchToHttp(): { getRequest(): unknown } }) => {
   if (headers['x-user'] === 'unavailable')
     throw new ServiceUnavailableException('Auth provider down');
   if (headers['x-user'] === 'denied') throw new UnauthorizedException('Token expired');
-  return typeof headers['x-user'] === 'string' ? { id: headers['x-user'] } : null;
+  return typeof headers['x-user'] === 'string'
+    ? { id: headers['x-user'], role: 'admin' as const }
+    : null;
 };
 
 function module(path: string) {
