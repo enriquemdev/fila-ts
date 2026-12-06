@@ -189,6 +189,7 @@ export type ActionHandlerContext<R extends AnyResource, D, TUser> = ResourceHook
  */
 export type ActionHandler<R extends AnyResource, D, TUser> = Bivariant<
   ActionHandlerContext<R, D, TUser>,
+  // biome-ignore lint/suspicious/noConfusingVoidType: a handler may return nothing (`async () => {}`).
   Awaitable<ActionHandlerResult<InferRecord<R>> | undefined | void>
 >;
 
