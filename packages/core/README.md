@@ -83,11 +83,12 @@ export const orders = defineResource('orders', {
 | Form fields | `text`, `email`, `textarea`, `number`, `select`, `toggle`, `date`/`datetime`, `belongsTo` (name = the relation's foreign key) |
 | Resource | `model`, `label`, `pluralLabel`, `recordTitle`, `id` (`intId()` default, `uuidId()`, `stringId()`), `schema`, `input`, `update`, `relations`, `table`, `form`, `navigation` |
 
-> **`disabled` on a form field is visual only.** It disables the control in the browser; the server still
-> accepts the key in `POST`/`PATCH` as long as `input`/`update` contain it, so `role: { disabled: true }`
-> does **not** make `role` immutable. To make a field read-only, leave it out of `input` (and `update`),
-> or reject it in a `beforeCreate`/`beforeUpdate` hook. In development `defineResource` warns when a
-> `disabled` field is still writable.
+> **Form rules are enforced on the server** (since WP2.4, docs/protocol.md §14.2). A hidden or
+> `disabled` field is not written (its key is dropped before validation), `required` and select
+> `options` are checked again, and `policy.fields` decides who writes a field. So a field that can be
+> hidden must be optional in `input` (`.nullish()` or a `.default()`), with the condition in `required`;
+> in development `defineResource` warns about a field that can stop being writable on create but that
+> `input` requires.
 
 `defineResource` returns a frozen `Resource` with every default applied. What the types cannot catch
 throws a `ResourceDefinitionError` listing every problem: structural ones in `defineResource` (duplicate
@@ -165,7 +166,7 @@ export const orders = defineResource('orders', {
   and on the server, and one that throws fails closed. `applyFormRules` / `evaluateFormState` are the rule
   engine (clients render `resolveFormState`, the same fixed point as the server) (fixed-point dropping/reversion of non-writable fields, schema `.default()` support on
   create/actions, `required`, and dynamic `options` checked against resulting values on PATCH); the server
-  enforces them from WP2.4, and until then they are visual only (Gate F1 I5).
+  enforces them on every write (WP2.4).
 - **Policies** are server-only (`ResourcePolicy`, evaluated by `checkAbility`: fail-closed when a resource
   declares `policy` and omits an operation/action rule; allow without `policy` unless `strictPolicies: true`;
   `policy.fields` opt-in; `policy.actions` discriminated by kind with `{ any, record }` for bulk); the client
