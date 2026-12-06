@@ -1,7 +1,7 @@
 import { expect, type Page, test } from '@playwright/test';
 
 /**
- * The panel shell at /panel (WP1.3b): `FilaPanel`'s default layout (`PanelLayout` on `AdminShell`),
+ * The panel shell at /admin (WP1.3b): `FilaPanel`'s default layout (`PanelLayout` on `AdminShell`),
  * navigation from the resources' `navigation` metadata, the sidebar state read from its cookie on
  * the server, and breadcrumbs published by the visible page. Read-only against fila_test; relies on
  * "Ada Lovelace" only.
@@ -13,7 +13,7 @@ test.beforeEach(({ page }) => {
   browserErrors = [];
   page.on('pageerror', (error) => browserErrors.push(`pageerror: ${error.message}`));
   page.on('console', (message) => {
-    // products/orders have no API until WP1.2: their 404s are logged as failed resources.
+    // Expected 4xx responses are logged by Chrome as failed resources.
     if (message.type() === 'error' && !message.text().startsWith('Failed to load resource')) {
       browserErrors.push(`console.error: ${message.text()}`);
     }
@@ -32,18 +32,20 @@ const current = (page: Page) => nav(page).locator('a[aria-current="page"]');
 test('the shell shows the resources navigation, grouped, sorted and with icons', async ({
   page,
 }) => {
-  await page.goto('/panel');
+  await page.goto('/admin');
   await expect(page.getByRole('link', { name: /fila-ts/ }).first()).toHaveAttribute(
     'href',
-    '/panel',
+    '/admin',
   );
   const links = nav(page).getByRole('link');
-  await expect(links).toHaveText(['Dashboard', 'Customers', 'Products', 'Orders']);
+  await expect(links).toHaveText(['Dashboard', 'Customers', 'Products', 'Orders', 'Users']);
   await expect(nav(page).getByRole('button', { name: 'Shop' })).toBeVisible();
+  await expect(nav(page).getByRole('button', { name: 'Settings' })).toBeVisible();
   for (const [name, icon] of [
     ['Customers', 'lucide-users'],
     ['Products', 'lucide-package'],
     ['Orders', 'lucide-shopping-cart'],
+    ['Users', 'lucide-user'],
   ]) {
     await expect(nav(page).getByRole('link', { name }).locator(`svg.${icon}`)).toHaveCount(1);
   }
@@ -52,11 +54,41 @@ test('the shell shows the resources navigation, grouped, sorted and with icons',
   await expect(page.getByRole('banner').getByRole('button', { name: /theme/i })).toBeVisible();
 });
 
+test('the theme menu switches the page to dark and back (WP1.7 review I1)', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.goto('/admin');
+  const html = page.locator('html');
+  const menu = page.getByRole('banner').getByRole('button', { name: 'Change theme' });
+  await expect(html).not.toHaveClass(/\bdark\b/);
+  await menu.click();
+  await page.getByRole('menuitemradio', { name: 'Dark' }).click();
+  await expect(html).toHaveClass(/\bdark\b/);
+  // A radio item keeps the menu open: pick Light from the same menu.
+  await page.getByRole('menuitemradio', { name: 'Light' }).click();
+  await expect(html).not.toHaveClass(/\bdark\b/);
+});
+
+test('a record that does not exist shows not-found with no Edit action (WP1.7 review I1)', async ({
+  page,
+}) => {
+  await page.goto('/admin/customers/999999');
+  await expect(page.getByRole('main').getByRole('alert')).toContainText('Customer not found');
+  await expect(page.getByRole('link', { name: 'Edit', exact: true })).toHaveCount(0);
+
+  // The same view shows Edit once the record exists.
+  await page.goto('/admin/customers');
+  await page
+    .getByRole('table', { name: 'Customers' })
+    .getByRole('link', { name: 'Ada Lovelace', exact: true })
+    .click();
+  await expect(page.getByRole('link', { name: 'Edit', exact: true })).toHaveCount(1);
+});
+
 test('the active item follows client-side navigation', async ({ page }) => {
-  await page.goto('/panel');
+  await page.goto('/admin');
   await expect(current(page)).toHaveText('Dashboard');
   await nav(page).getByRole('link', { name: 'Customers' }).click();
-  await expect(page).toHaveURL(/\/panel\/customers$/);
+  await expect(page).toHaveURL(/\/admin\/customers$/);
   await expect(current(page)).toHaveText('Customers');
   await expect(breadcrumbs(page)).toHaveText(['Customers']);
 
@@ -65,11 +97,11 @@ test('the active item follows client-side navigation', async ({ page }) => {
     .getByRole('table', { name: 'Customers' })
     .getByRole('link', { name: 'Ada Lovelace', exact: true })
     .click();
-  await expect(page).toHaveURL(/\/panel\/customers\/\d+$/);
+  await expect(page).toHaveURL(/\/admin\/customers\/\d+$/);
   await expect(current(page)).toHaveText('Customers');
 
   await nav(page).getByRole('link', { name: 'Orders' }).click();
-  await expect(page).toHaveURL(/\/panel\/orders$/);
+  await expect(page).toHaveURL(/\/admin\/orders$/);
   await expect(current(page)).toHaveText('Orders');
   await expect(breadcrumbs(page)).toHaveText(['Orders']);
 });
@@ -93,7 +125,7 @@ test('a collapsed sidebar stays collapsed after a reload, from the first paint',
       () => (window as unknown as { __firstSidebarState?: string }).__firstSidebarState,
     );
 
-  await page.goto('/panel/customers');
+  await page.goto('/admin/customers');
   await expect(sidebar(page)).toHaveAttribute('data-state', 'expanded');
   await page.getByRole('banner').getByRole('button', { name: 'Toggle sidebar' }).click();
   await expect(sidebar(page)).toHaveAttribute('data-state', 'collapsed');
@@ -105,7 +137,7 @@ test('a collapsed sidebar stays collapsed after a reload, from the first paint',
   expect(await firstPaintState()).toBe('collapsed');
   await expect(sidebar(page)).toHaveAttribute('data-state', 'collapsed');
   // The server HTML itself is collapsed (no client-side correction).
-  const html = await (await page.request.get('/panel/customers')).text();
+  const html = await (await page.request.get('/admin/customers')).text();
   expect(html).toMatch(
     /data-state="collapsed"[^>]*data-slot="sidebar"|data-slot="sidebar"[^>]*data-state="collapsed"/,
   );
@@ -132,12 +164,12 @@ test('a collapsed sidebar stays collapsed after a reload, from the first paint',
 test('the edit page breadcrumb names the record, and back/forward keep the right one', async ({
   page,
 }) => {
-  await page.goto('/panel/customers');
+  await page.goto('/admin/customers');
   await page
     .getByRole('table', { name: 'Customers' })
     .getByRole('link', { name: 'Ada Lovelace', exact: true })
     .click();
-  await expect(page).toHaveURL(/\/panel\/customers\/\d+$/);
+  await expect(page).toHaveURL(/\/admin\/customers\/\d+$/);
   const showUrl = page.url();
   await expect(breadcrumbs(page)).toHaveText(['Customers', 'Ada Lovelace']);
 
@@ -159,7 +191,7 @@ test('the edit page breadcrumb names the record, and back/forward keep the right
   await expect(breadcrumbs(page)).toHaveText(['Customers', 'Ada Lovelace', 'Edit']);
   await page.goBack();
   await page.goBack();
-  await expect(page).toHaveURL(/\/panel\/customers$/);
+  await expect(page).toHaveURL(/\/admin\/customers$/);
   await expect(breadcrumbs(page)).toHaveText(['Customers']);
 
   // A full load of the edit page: server HTML already has breadcrumbs with the id, then client loads the title.
@@ -177,11 +209,11 @@ test('the edit page breadcrumb names the record, and back/forward keep the right
 
   // Breadcrumb links navigate.
   await crumbs.getByRole('link', { name: 'Customers' }).click();
-  await expect(page).toHaveURL(/\/panel\/customers$/);
+  await expect(page).toHaveURL(/\/admin\/customers$/);
   await expect(breadcrumbs(page)).toHaveText(['Customers']);
 
   // A 404 route never highlights Dashboard as current, and still shows its "Not found" breadcrumb.
-  await page.goto('/panel/nope');
+  await page.goto('/admin/nope');
   await expect(current(page)).toHaveCount(0);
   await expect(breadcrumbs(page)).toHaveText(['Not found']);
 });

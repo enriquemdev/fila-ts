@@ -1,10 +1,15 @@
+/**
+ * The generated customers endpoints (FilaModule, shared `customers` resource) against the lane's
+ * test database. They replace the hand-made WP0.2 controller: same data rules, protocol errors
+ * (docs/protocol.md §9) and the resource's own whitelist (filters on id, email, phone, createdAt).
+ */
+import type { FilaErrorBody } from '@fila-ts/core';
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { AppModule } from '../src/app.module.js';
-import type { ErrorBody } from '../src/common/errors.js';
 import { configureApp } from '../src/configure-app.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
 
@@ -111,14 +116,25 @@ describe('admin customers (fila_test)', () => {
         (await list({ filters: filtersParam(filters) })).body.total;
 
       expect(await total([{ field: 'email', operator: 'contains', value: '.ORG' }])).toBe(15);
-      expect(await total([{ field: 'name', operator: 'startswith', value: 'zed' }])).toBe(3);
+      expect(await total([{ field: 'email', operator: 'startswith', value: 'CUSTOMER0' }])).toBe(9);
       expect(await total([{ field: 'email', operator: 'endswith', value: '.com' }])).toBe(15);
-      expect(await total([{ field: 'name', operator: 'eq', value: 'customer 02' }])).toBe(1);
-      expect(await total([{ field: 'name', operator: 'ne', value: 'customer 02' }])).toBe(29);
+      expect(await total([{ field: 'email', operator: 'ncontains', value: '.com' }])).toBe(15);
+      const second = 'Customer02@example.org';
+      expect(await total([{ field: 'email', operator: 'eq', value: second }])).toBe(1);
+      expect(await total([{ field: 'email', operator: 'ne', value: second }])).toBe(29);
       expect(
-        await total([{ field: 'name', operator: 'in', value: ['Customer 02', 'customer 03'] }]),
+        await total([
+          {
+            field: 'email',
+            operator: 'in',
+            value: ['customer02@example.org', 'customer03@example.com'],
+          },
+        ]),
       ).toBe(2);
-      expect(await total([{ field: 'name', operator: 'nin', value: ['Customer 02'] }])).toBe(29);
+      expect(
+        await total([{ field: 'email', operator: 'nin', value: [second.toLowerCase()] }]),
+      ).toBe(29);
+      expect(await total([{ field: 'id', operator: 'in', value: [1, 2, 3] }])).toBe(3);
       expect(await total([{ field: 'phone', operator: 'null', value: true }])).toBe(10);
       expect(await total([{ field: 'phone', operator: 'nnull', value: true }])).toBe(20);
       // Date-only values cover the whole (UTC) day.
@@ -136,7 +152,7 @@ describe('admin customers (fila_test)', () => {
           { field: 'createdAt', operator: 'lte', value: '2026-01-12T12:00:00.000Z' },
         ]),
       ).toBe(2);
-      // (.org AND phone IS NULL) OR name starts with "zed"
+      // (.org AND phone IS NULL) OR one of the "Zed Special" ids
       expect(
         await total([
           {
@@ -149,7 +165,7 @@ describe('admin customers (fila_test)', () => {
                   { field: 'phone', operator: 'null', value: true },
                 ],
               },
-              { field: 'name', operator: 'startswith', value: 'zed' },
+              { field: 'id', operator: 'in', value: [1, 11, 21] },
             ],
           },
         ]),
@@ -178,35 +194,31 @@ describe('admin customers (fila_test)', () => {
   describe('GET / whitelist → 400', () => {
     it.each<[Record<string, string>, string]>([
       [
-        { filters: JSON.stringify([{ field: 'id', operator: 'eq', value: 1 }]) },
-        'Filtering by "id" is not allowed. Filterable fields: name, email, phone, createdAt',
+        { filters: JSON.stringify([{ field: 'name', operator: 'eq', value: 'Ada' }]) },
+        'Filtering by "name" is not allowed. Filterable fields: id, email, createdAt, phone',
       ],
       [
         { filters: JSON.stringify([{ field: 'orders', operator: 'eq', value: 1 }]) },
         'Filtering by "orders" is not allowed',
       ],
       [
-        { filters: JSON.stringify([{ field: 'name', operator: 'gte', value: 'a' }]) },
-        'Operator "gte" is not supported for "name" (string)',
-      ],
-      [
-        { filters: JSON.stringify([{ field: 'email', operator: 'ncontains', value: 'a' }]) },
-        'Operator "ncontains" is not supported for "email"',
+        { filters: JSON.stringify([{ field: 'email', operator: 'gte', value: 'a' }]) },
+        'Operator "gte" is not supported for "email" (string)',
       ],
       [
         { filters: JSON.stringify([{ field: 'createdAt', operator: 'gte', value: 'yesterday' }]) },
-        'expects an ISO date',
+        'Expected a date (YYYY-MM-DD, the whole UTC day)',
       ],
-      [{ filters: 'not-json' }, 'Invalid filters: not valid JSON'],
+      [{ filters: 'not-json' }, 'Must be valid JSON'],
       [{ sort: 'phone' }, 'Sorting by "phone" is not allowed'],
       [{ sort: '-updatedAt' }, 'Sorting by "updatedAt" is not allowed'],
-      [{ perPage: '101' }, 'Invalid query parameters'],
-      [{ page: '0' }, 'Invalid query parameters'],
-      [{ where: '{}' }, 'Invalid query parameters'],
+      [{ perPage: '101' }, 'Must be an integer between 1 and 100'],
+      [{ page: '0' }, 'Must be an integer between 1 and'],
+      [{ where: '{}' }, 'Unknown query parameter'],
     ])('%o', async (query, message) => {
       const res = await http().get(BASE).query(query).expect(400);
-      const body = res.body as ErrorBody;
-      expect(body.statusCode).toBe(400);
+      const body = res.body as FilaErrorBody;
+      expect(body).toMatchObject({ statusCode: 400, code: 'invalid_query' });
       expect(body.message).toContain(message);
     });
 
@@ -214,8 +226,9 @@ describe('admin customers (fila_test)', () => {
       const res = await http().get(BASE).query({ perPage: 500 }).expect(400);
       expect(res.body).toEqual({
         statusCode: 400,
-        message: 'Invalid query parameters',
-        errors: { perPage: ['Too big: expected number to be <=100'] },
+        message: 'Invalid query: Must be an integer between 1 and 100',
+        code: 'invalid_query',
+        errors: { perPage: ['Must be an integer between 1 and 100'] },
       });
     });
   });
@@ -226,13 +239,11 @@ describe('admin customers (fila_test)', () => {
       expect(res.body).toMatchObject({ id: 2, name: 'Customer 02', phone: '+155500002' });
     });
 
-    it('404 when missing, 400 when the id is not a positive integer', async () => {
-      expect((await http().get(`${BASE}/999`).expect(404)).body).toEqual({
-        statusCode: 404,
-        message: 'Customer 999 not found',
-      });
-      const res = await http().get(`${BASE}/abc`).expect(400);
-      expect((res.body as ErrorBody).errors).toHaveProperty('id');
+    it('404 when missing and when the id is malformed (protocol §8)', async () => {
+      const notFound = { statusCode: 404, message: 'Customer not found', code: 'not_found' };
+      expect((await http().get(`${BASE}/999`).expect(404)).body).toEqual(notFound);
+      expect((await http().get(`${BASE}/abc`).expect(404)).body).toEqual(notFound);
+      expect((await http().get(`${BASE}/007`).expect(404)).body).toEqual(notFound);
     });
   });
 
@@ -256,6 +267,7 @@ describe('admin customers (fila_test)', () => {
       expect(res.body).toEqual({
         statusCode: 422,
         message: 'Validation failed',
+        code: 'validation',
         errors: {
           name: ['Name must have at least 2 characters'],
           email: ['Invalid email address'],
@@ -273,15 +285,17 @@ describe('admin customers (fila_test)', () => {
         .post(BASE)
         .send({ name: 'Dup', email: 'CUSTOMER01@example.com' })
         .expect(422);
-      expect(res.body).toEqual({
+      expect(res.body).toMatchObject({
         statusCode: 422,
-        message: 'Validation failed',
-        errors: { email: ['Has already been taken'] },
+        code: 'unique',
+        errors: { email: [expect.any(String)] },
       });
     });
 
     it('400 on malformed JSON', async () => {
-      await http().post(BASE).set('content-type', 'application/json').send('{').expect(400);
+      const res = await http().post(BASE).set('content-type', 'application/json').send('{');
+      expect(res.status).toBe(400);
+      expect(res.body).toMatchObject({ statusCode: 400, code: 'bad_request' });
     });
   });
 
@@ -302,13 +316,15 @@ describe('admin customers (fila_test)', () => {
       expect(
         (await http().patch(`${BASE}/2`).send({ email: 'nope' }).expect(422)).body.errors,
       ).toEqual({ email: ['Invalid email address'] });
-      expect(
-        (await http().patch(`${BASE}/2`).send({ email: 'customer03@example.com' }).expect(422)).body
-          .errors,
-      ).toEqual({ email: ['Has already been taken'] });
+      const dup = await http()
+        .patch(`${BASE}/2`)
+        .send({ email: 'customer03@example.com' })
+        .expect(422);
+      expect(dup.body).toMatchObject({ code: 'unique', errors: { email: [expect.any(String)] } });
       expect((await http().patch(`${BASE}/999`).send({ name: 'Ghost' }).expect(404)).body).toEqual({
         statusCode: 404,
         message: 'Customer not found',
+        code: 'not_found',
       });
     });
   });
@@ -327,7 +343,8 @@ describe('admin customers (fila_test)', () => {
       expect(res.body).toEqual({
         statusCode: 409,
         message:
-          'The record is referenced by other records (e.g. orders) and cannot be deleted or changed',
+          'The operation conflicts with related records (the record is in use or references a missing record)',
+        code: 'conflict',
       });
     });
   });
@@ -345,7 +362,7 @@ describe('admin customers (fila_test)', () => {
     it('422 on an invalid payload', async () => {
       expect(
         (await http().post(`${BASE}/bulk/delete`).send({ ids: [] }).expect(422)).body.errors,
-      ).toEqual({ ids: ['Too small: expected array to have >=1 items'] });
+      ).toEqual({ ids: ['Select at least one record'] });
       expect(
         (
           await http()

@@ -208,6 +208,69 @@ cerrar la puerta, pero **solo implementamos un ORM**.
 | `resolveView(slug)` + switch por resource | `react`: `FilaPage` (WP1.3) | Elegir la vista con los `params` de la ruta, **nunca** con `useResourceParams()` (WORKPLAN §5, desviación WP0.2) |
 | Schema zod duplicado en API y web, con un test que compara las dos copias | `core` | Una sola definición, importada por los dos lados |
 
+**Resultado (WP1.7, 2026-12-06):** cumplido. `users` cuesta **51 líneas en un archivo + 2 en
+`index.ts`** (42 antes de los mensajes `required` de la review I2), sin migración (el modelo `User` ya existía), sin código en la API y sin archivos de ruta.
+Los cuatro resources se sirven con `FilaModule` y se pintan con `FilaPanel` en `/admin`; el CRUD de
+WP0.2 ya no existe. Guía: [`docs/usage.md`](usage.md).
+
+### Patrones repetidos en Fase 1 → candidatos a DSL
+
+Medido sobre `customers` (67 líneas), `products` (73), `orders` (98) y `users` (51). Ningún resource
+necesitó `defineResourceServer`, así que todo lo repetido está en la definición compartida. Por orden de
+cuánto ahorraría:
+
+| # | Qué se repite | Dónde | Candidato a API fluida |
+|---|---|---|---|
+| 1 | **Cada campo se nombra 3–5 veces**: en `schema` (record), `input`, `table.columns`, `form.fields` y `search`. `name` aparece 5 veces en customers, products y users. | los 4 | Un builder por campo que genere las cinco piezas: `text('name').required().min(2).max(100).searchable().sortable()`; `form`/`columns` por defecto en el orden de declaración, con `.hiddenOnTable()` / `.hiddenOnForm()` para excepciones. |
+| 2 | **El record `schema` repite tipos que ya sabe la metadata**: `id: z.number().int()`, `createdAt`/`updatedAt: z.iso.datetime()`, `nullable()` según `?`, `decimalString()` según `Decimal`. 6–8 líneas por resource, sin decisiones. | los 4 | Derivar el record desde la metadata del generador + los campos declarados; `timestamps()` para `createdAt`/`updatedAt`. El zod explícito queda como escape. |
+| 3 | **Valores de enum copiados a mano** (`ORDER_STATUSES`, `USER_ROLES`) con un test que los compara con la metadata. | orders, users | Que `fila-prisma-generator` emita las tuplas (`filaEnums.Role`) o que `select('role').enum('Role')` las lea de la metadata. |
+| 4 | **Una relación `belongsTo` se declara en 5 sitios**: `customerId: customers.id.schema` en `input`, `relations.customer`, el field `belongsTo`, el filtro `select` con `relation` y la columna/búsqueda `customer.name`. | orders | `belongsTo('customer', () => customers).titleAttribute('name').searchable(['name','email']).filterable().column()` que derive FK, codec, field, filtro y columna. |
+| 5 | **Normalizaciones de texto**: `.trim()` en todo string; email `trim().toLowerCase().max(255).pipe(z.email())`; opcional `nullish().transform(v => v \|\| null)` (phone, notes). | los 4 | Defaults del builder: `text()` recorta y pasa `''` a `null` si es nullable; `email()` normaliza y valida; `max` por defecto desde `@db.VarChar(n)`. |
+| 6 | **Mensajes de validación escritos a mano** ("Name must have at least 2 characters", "Name is required"). | customers, products, orders, users | Mensajes por defecto en core (con el label del campo) e i18n en Fase 3; el string propio queda como opción. |
+| 7 | **`createdAt` como columna "Created" ordenable + filtro `dateRange` + `defaultSort` desc**. | customers, orders (+ columna en products, users) | Preset `createdAtColumn()` / `timestamps({ column: true, filter: true, defaultSort: 'desc' })`. |
+| 8 | **Regex de decimales por precisión** (`PRICE` para `Decimal(10,2)`, `TOTAL` para `Decimal(12,2)`). | products, orders | `money('price')` / `decimal('total')` que lea precisión y escala de `nativeType` y genere el regex, el `step` y la columna `money`. |
+| 9 | **Colores de badge por valor de enum** y `select` de enum sin opciones (salen de `z.enum`). | orders, users | `badge('status').colors({...})` sobre el mismo builder del campo; opciones del select desde el enum. |
+| 10 | **`form.fields` replica el orden y los nombres de `input`** con hints (`autoComplete`, `placeholder`, `helperText`). | los 4 | Form derivado de los campos (punto 1), con los hints como métodos (`.autoComplete('email')`). |
+
+**Restricciones de diseño para Fase 3** (review WP1.7, I5). Fijarlas antes de elegir la forma de la DSL:
+
+1. **Frontera servidor/cliente.** La metadata del generador (`filaMetadata`: todas las tablas, columnas,
+   constraints y tipos nativos) **solo vive en el servidor** (`apps/example-api/src/generated/fila`) y
+   **nunca entra en el bundle del cliente**: el paquete compartido de resources es isomórfico, lo importa
+   Next, y todo lo que lea en runtime acabaría en el navegador, incluidas columnas que el resource
+   deliberadamente no expone (`passwordHash`). Además invertiría la dependencia: hoy es
+   `example-api → example-resources` (y `example-web → example-resources`); si el paquete compartido
+   importara la metadata, apuntaría a `example-api` y se crearía un ciclo. Los puntos **2, 3, 5 y 8** (que
+   leen la metadata para derivar el record, los enums, `max` desde `@db.VarChar(n)` o `money` desde
+   `nativeType`) deben resolverse **sin** que la definición compartida importe la metadata, por una de
+   estas dos vías:
+   - *En generación:* la CLI `make:resource --generate` (Fase 3) lee la metadata una vez y **escribe** el
+     código resultante (tipos, tuplas de enum, `max`, regex) en el archivo del resource, que queda
+     estático y sin dependencias.
+   - *En el servidor:* la definición declara solo lo que el cliente necesita y `FilaModule` completa el
+     resto al arrancar (como ya hace con la whitelist y las constraints únicas), sin devolverlo al cliente.
+   Si el cliente necesita algo de la metadata (p. ej. las tuplas de los enums para el `select`), se emite un
+   artefacto aparte, **solo con lo público** (un segundo generador cuyo `output` esté en el paquete
+   compartido), nunca el objeto completo.
+2. **`select` estrictamente opt-in.** Derivar el record (punto 2) no cambia la regla de que el `select`
+   salga **solo de los campos declarados**: nunca "todas las columnas del modelo menos las excluidas". Con
+   una lista de exclusión, una columna nueva en Prisma (un `passwordHash`, un token) saldría en la API en
+   cuanto se migra; con opt-in falla cerrado. La derivación ayuda a escribir el tipo de cada campo
+   declarado, no a decidir qué campos hay.
+3. **Tensión del punto 1 con los layouts de Fase 2.** Un solo builder que genere `schema`, `input`, columnas
+   y campos de formulario asume que tabla y formulario comparten campos, orden y nombres. Fase 2 añade
+   secciones, tabs, wizards y reactividad (`visible`/`disabled` con `get`/`set`) en el formulario, y la tabla
+   tiene sus propias columnas (relaciones `customer.name`, columnas calculadas, otro orden). Es la razón por
+   la que Filament separa `form()` y `table()`. Antes de fijar la DSL hay que contrastar el punto 1 con esos
+   layouts: probablemente el builder de campo deba ser la **fuente de tipo y validación** y que `form` y
+   `table` sean proyecciones **separadas** (con defaults derivados), no una sola lista.
+
+Lo que **no** se repitió y no necesita DSL todavía: wiring del servidor (una lista de resources), rutas
+(un catch-all), navegación (dos claves), y `defineResourceServer` (ningún resource del ejemplo tiene scope
+ni hooks; sí los e2e). Estimación con los puntos 1–3 y 5: `users` pasaría de 51 a ~15 líneas, y
+`orders` (con el 4) de 98 a ~30. Sigue en pie la decisión de WP1.0: la forma de la DSL se fija en Fase 3,
+cuando haya 5–10 resources reales; esta tabla es su entrada.
+
 ### Fase 2 — Paridad con el núcleo de Filament
 - View page + infolists; layout de schemas (section, grid, tabs, fieldset, wizard).
 - Reactividad: `visible`/`disabled`/`required`/`options` como closures con `get`/`set`/`operation`/`record`.

@@ -1,5 +1,14 @@
 import { describe, expect, expectTypeOf, it } from 'vitest';
-import { bulkRequestSchema, type IdCodec, intId, stringId, uuidId } from './ids.ts';
+import {
+  bulkRequestSchema,
+  ID_REQUIRED_MESSAGE,
+  type IdCodec,
+  type IdKind,
+  intId,
+  type RecordId,
+  stringId,
+  uuidId,
+} from './ids.ts';
 import { MAX_BULK_IDS } from './limits.ts';
 
 const parsed = <T extends string | number>(
@@ -112,6 +121,49 @@ describe('stringId', () => {
     expect(parsed(codec, 'abcdef')).toBeUndefined();
     expect(parsed(codec, 'ABC')).toBeUndefined();
     expect(codec.schema.safeParse('ABC').success).toBe(false);
+  });
+});
+
+describe('missing ids (WP1.6 review N10)', () => {
+  it.each([
+    ['int', intId()],
+    ['uuid', uuidId()],
+    ['string', stringId()],
+  ] as const)(
+    '%s: undefined and null say "Required", other types keep the codec message',
+    (_k, codec) => {
+      for (const input of [undefined, null]) {
+        const result = codec.schema.safeParse(input);
+        expect(result.success ? 'ok' : result.error.issues[0]?.message).toBe('Required');
+      }
+      const wrongType = codec.schema.safeParse(true);
+      expect(wrongType.success ? 'ok' : wrongType.error.issues[0]?.message).toMatch(/^Expected/);
+    },
+  );
+
+  // One rule (WP1.7 review I3): `Required` only for undefined/null in `schema` (a write body);
+  // filters and list items answer with the codec's format message.
+  it.each([
+    ['int', intId()],
+    ['uuid', uuidId()],
+    ['string', stringId()],
+  ] as const)('%s: only `schema` says "Required"', (_k, codec) => {
+    const message = (schema: IdCodec['schema'], input: unknown) => {
+      const result = schema.safeParse(input);
+      return result.success ? 'ok' : result.error.issues[0]?.message;
+    };
+    for (const input of [undefined, null]) {
+      expect(message(codec.schema, input)).toBe(ID_REQUIRED_MESSAGE);
+      expect(message(codec.filterSchema, input)).toMatch(/^Expected/);
+      expect(message(codec.itemSchema, input)).toMatch(/^Expected/);
+    }
+    // The bulk body reports a null element as a bad value, not as a missing field.
+    const bulk = bulkRequestSchema(codec as IdCodec<IdKind, RecordId>).safeParse({ ids: [null] });
+    expect(bulk.success ? 'ok' : bulk.error.issues[0]?.message).toMatch(/^Expected/);
+  });
+
+  it('keeps `ids` of a bulk body strict: no coercion of canonical strings', () => {
+    expect(bulkRequestSchema(intId()).safeParse({ ids: ['7'] }).success).toBe(false);
   });
 });
 

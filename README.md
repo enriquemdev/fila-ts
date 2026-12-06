@@ -4,7 +4,9 @@
 
 Admin panel toolkit for **NestJS + Next.js**, inspired by [Filament](https://filamentphp.com): define a resource once and get tables, forms, filters, actions and policies on both ends.
 
-> Status: Fase 0 — monorepo scaffold in place, no toolkit logic yet. See [docs/PLAN.md](docs/PLAN.md) and [docs/WORKPLAN.md](docs/WORKPLAN.md).
+> Status: Fase 1 (MVP) — `@fila-ts/core`, `@fila-ts/nest` and `@fila-ts/react` serve the example
+> admin end to end (customers, products, orders, users). **How to use it and add a resource:
+> [docs/usage.md](docs/usage.md).** Plan: [docs/PLAN.md](docs/PLAN.md), [docs/WORKPLAN.md](docs/WORKPLAN.md).
 
 fila-ts is an independent project and is not affiliated with or endorsed by Filament.
 
@@ -12,7 +14,8 @@ fila-ts is an independent project and is not affiliated with or endorsed by Fila
 
 - Node.js ≥ 24 (`.nvmrc`; developed on Node 26)
 - pnpm 12 (exact version pinned in `packageManager`)
-- Docker with Compose (e.g. OrbStack) for the example Postgres
+- Postgres 17 for the example: Docker with Compose (e.g. OrbStack) via `pnpm db:up`, or a native
+  Postgres with a `fila` role (point `apps/example-api/.env` at it)
 
 ## Setup
 
@@ -26,7 +29,7 @@ pnpm dev
 ```
 
 - API: http://localhost:4000/api/health
-- Web: http://localhost:3000 — admin panel at http://localhost:3000/admin
+- Web: http://localhost:3000 — admin panel at http://localhost:3000/admin (UI kit demo at `/ui-kit`)
 
 `pnpm dev` runs, through Turborepo: `tsdown --watch` for `@fila-ts/core` and `@fila-ts/nest` (the API
 restarts when they change), `nest build --watch` + `node --watch` for the API, and `next dev` for the web
@@ -40,8 +43,10 @@ packages/
   nest/          @fila-ts/nest    NestJS module (FilaModule)
   react/         @fila-ts/react   UI package: Base UI + shadcn tokens, Refine as engine
 apps/
-  example-api/   NestJS 12 (ESM, SWC) + Prisma 7 + Postgres
-  example-web/   Next.js 16 (App Router) + Tailwind 4 + shadcn + Refine
+  example-resources/  @fila-ts/example-resources: the shared resource definitions (private)
+  example-api/        NestJS 12 (ESM, SWC) + Prisma 7 + Postgres; FilaModule serves the resources
+  example-web/        Next.js 16 (App Router) + Tailwind 4; FilaPanel at /admin
+  contract-tests/     HTTP contract between the react data provider and FilaModule
 docker-compose.yml   Postgres for the example (compose project "fila-ts")
 docs/                plan, work plan and spike reports
 ```
@@ -67,7 +72,7 @@ docs/                plan, work plan and spike reports
 | `pnpm lint` | Biome check per package |
 | `pnpm format` / `pnpm check` | Biome format / check with fixes on the whole repo |
 | `pnpm test` | Unit tests (vitest) |
-| `pnpm e2e` | API e2e (supertest), then the admin's Playwright e2e, both against `fila_test` (migrated and seeded automatically; Playwright starts its own API on :4100 and a production build of the web app on :3100, and uses the installed Chrome — set `PLAYWRIGHT_CHROMIUM=1` for the bundled Chromium) |
+| `pnpm e2e` | API e2e (supertest), then the admin's Playwright e2e, both against `fila_test` (migrated and seeded automatically; Playwright starts its own API on :4100 and a production build of the web app on :3100 — override with `E2E_API_PORT`, `E2E_WEB_PORT`, `E2E_NEXT_DIST_DIR` — and uses the installed Chrome — set `PLAYWRIGHT_CHROMIUM=1` for the bundled Chromium) |
 | `pnpm db:up` / `db:down` | Start / stop Postgres (`docker compose`) |
 | `pnpm db:migrate` | `prisma migrate dev` + `prisma generate` |
 | `pnpm db:generate` | `prisma generate` (Prisma client in `apps/example-api/src/generated`, git-ignored) |

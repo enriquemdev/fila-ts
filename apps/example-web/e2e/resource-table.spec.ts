@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
 
 /**
- * ResourceTable (WP1.5), the default list view of the panel at /panel, against the real API.
+ * ResourceTable (WP1.5), the default list view of the panel at /admin, against the real API.
  *
  * The Playwright seed resets customers and orders only, so this suite creates its own products,
  * customers and orders through the API, all tagged with a per-run token, and scopes every
@@ -94,7 +94,7 @@ async function searchFor(page: Page, label: string, text: string) {
 }
 
 test('search is debounced, keeps focus and lands in the URL', async ({ page }) => {
-  await page.goto('/panel/products');
+  await page.goto('/admin/products');
   const box = await searchFor(page, 'Search products', TAG);
   await expect(page).toHaveURL(new RegExp(`search=${TAG}`));
   await expect(pagination(page)).toContainText('Showing 1–10 of 12');
@@ -108,7 +108,7 @@ test('search is debounced, keeps focus and lands in the URL', async ({ page }) =
 });
 
 test('sorts by a column: asc, desc, then back to the default', async ({ page }) => {
-  await page.goto(`/panel/products?search=${TAG}`);
+  await page.goto(`/admin/products?search=${TAG}`);
   const stockHeader = table(page, 'Products').getByRole('columnheader', { name: 'Stock' });
   const firstName = () => rows(page, 'Products').first().getByRole('link').first();
 
@@ -135,7 +135,7 @@ test('sorts by a column: asc, desc, then back to the default', async ({ page }) 
 test('a column that sorts descending by default goes asc, then back to the default (WP1.5 review I5)', async ({
   page,
 }) => {
-  await page.goto('/panel/orders');
+  await page.goto('/admin/orders');
   const created = table(page, 'Orders').getByRole('columnheader', { name: 'Created' });
   await expect(created).toHaveAttribute('aria-sort', 'descending');
 
@@ -150,7 +150,7 @@ test('a column that sorts descending by default goes asc, then back to the defau
 });
 
 test('filters: ternary, select and text, then reset', async ({ page }) => {
-  await page.goto(`/panel/products?search=${TAG}`);
+  await page.goto(`/admin/products?search=${TAG}`);
   await page.getByRole('combobox', { name: 'Active' }).click();
   await page.getByRole('option', { name: 'Inactive' }).click();
   await expect(pagination(page)).toContainText('of 4');
@@ -170,7 +170,7 @@ test('filters: ternary, select and text, then reset', async ({ page }) => {
 });
 
 test('paginates, changes the page size and clamps it from the URL', async ({ page }) => {
-  await page.goto(`/panel/products?search=${TAG}`);
+  await page.goto(`/admin/products?search=${TAG}`);
   await expect(pagination(page)).toContainText('Showing 1–10 of 12');
   const listRequests: string[] = [];
   page.on('request', (r) => {
@@ -192,7 +192,7 @@ test('paginates, changes the page size and clamps it from the URL', async ({ pag
 
   // Review WP1.3 I2: perPage above MAX_PER_PAGE is clamped, in the request and in the URL.
   const request = page.waitForRequest((r) => r.url().includes('/api/admin/products?'));
-  await page.goto(`/panel/products?perPage=500&search=${TAG}`);
+  await page.goto(`/admin/products?perPage=500&search=${TAG}`);
   expect(new URL((await request).url()).searchParams.get('perPage')).toBe('100');
   await expect(page).toHaveURL(/perPage=100/);
   await expect(pagination(page).getByRole('combobox', { name: 'Rows per page' })).toContainText(
@@ -201,7 +201,7 @@ test('paginates, changes the page size and clamps it from the URL', async ({ pag
 });
 
 test('selection resets when the query changes', async ({ page }) => {
-  await page.goto(`/panel/products?search=${TAG}`);
+  await page.goto(`/admin/products?search=${TAG}`);
   await page.getByRole('checkbox', { name: `Select ${TAG} Widget 01` }).click();
   const bar = page.getByRole('region', { name: 'Bulk actions' });
   await expect(bar).toContainText('1 selected');
@@ -212,7 +212,7 @@ test('selection resets when the query changes', async ({ page }) => {
 });
 
 test('row delete asks for confirmation', async ({ page }) => {
-  await page.goto(`/panel/products?search=${TAG}`);
+  await page.goto(`/admin/products?search=${TAG}`);
   await page.getByRole('button', { name: `Delete ${TAG} Widget 10` }).click();
   const dialog = page.getByRole('alertdialog');
   await expect(dialog).toContainText(`Delete ${TAG} Widget 10?`);
@@ -226,7 +226,7 @@ test('row delete asks for confirmation', async ({ page }) => {
 });
 
 test('bulk delete removes the selected rows and reports the count', async ({ page }) => {
-  await page.goto(`/panel/products?search=${TAG}`);
+  await page.goto(`/admin/products?search=${TAG}`);
   for (const n of ['01', '02']) {
     await page.getByRole('checkbox', { name: `Select ${TAG} Widget ${n}` }).click();
   }
@@ -241,7 +241,7 @@ test('bulk delete removes the selected rows and reports the count', async ({ pag
 });
 
 test('bulk delete of a record in use: 409, nothing deleted', async ({ page }) => {
-  await page.goto(`/panel/customers?search=${TAG}`);
+  await page.goto(`/admin/customers?search=${TAG}`);
   await expect(pagination(page)).toContainText('of 2');
   await page.getByRole('checkbox', { name: 'Select all rows on this page' }).click();
   await page
@@ -257,7 +257,7 @@ test('bulk delete of a record in use: 409, nothing deleted', async ({ page }) =>
 
 test('date range and relation filters', async ({ page }) => {
   // Customers created today: the per-run ones and the seed's "Recent" ones, not the old ones.
-  await page.goto('/panel/customers');
+  await page.goto('/admin/customers');
   await page.getByRole('search').getByRole('button', { name: 'Created' }).click();
   await page
     .getByRole('dialog')
@@ -270,7 +270,7 @@ test('date range and relation filters', async ({ page }) => {
   await expect(customers.getByRole('link', { name: 'Ada Lovelace', exact: true })).toHaveCount(0);
 
   // Orders by customer (options/:relation search) and by status.
-  await page.goto('/panel/orders');
+  await page.goto('/admin/orders');
   await page.getByRole('search').getByRole('button', { name: 'Customer' }).click();
   const popup = page.getByRole('dialog', { name: 'Customer' });
   await popup.getByRole('searchbox').fill(`${TAG} Busy`);
@@ -312,7 +312,7 @@ test('a failed list shows an error state (not "no results") and can retry', asyn
         })
       : route.continue(),
   );
-  await page.goto(`/panel/products?search=${TAG}`);
+  await page.goto(`/admin/products?search=${TAG}`);
   const alert = page.getByRole('main').getByRole('alert');
   await expect(alert).toContainText('Could not load products');
   await expect(page.getByText('No products found')).toHaveCount(0);
@@ -331,7 +331,7 @@ test('no axe violations on the table, with and without filters, light and dark',
   );
   for (const scheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: scheme });
-    for (const url of ['/panel/orders', `/panel/orders?filters=${dateRange}`]) {
+    for (const url of ['/admin/orders', `/admin/orders?filters=${dateRange}`]) {
       await page.goto(url);
       await expect(page.getByRole('search')).toBeVisible();
       await page.addScriptTag({ content: axeSource });

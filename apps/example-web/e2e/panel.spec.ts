@@ -1,11 +1,11 @@
 import { expect, type Page, type Request, test } from '@playwright/test';
 
 /**
- * The generic panel at /panel (WP1.3): `FilaPanel` + `FilaPage` with the shared example resources
- * and the default views (the list is `ResourceTable`, WP1.5). Runs after customers.spec.ts against
- * the same fila_test data; it only reads, and only relies on "Ada Lovelace" (never modified by the other suite).
- * products and orders are served by FilaModule's generated controllers (WP1.2); the Playwright seed
- * does not reset products, so their test only checks that the list loads.
+ * The generic panel at /admin (WP1.3): `FilaPanel` + `FilaPage` with the shared example resources
+ * and the default views (the list is `ResourceTable`, WP1.5). It only reads fila_test and only relies
+ * on "Ada Lovelace" (never modified by the other suites). Every resource is served by FilaModule's
+ * generated controllers; the Playwright seed does not reset products nor users, so their test only
+ * checks that the list loads.
  *
  * Next keeps visited pages mounted but hidden (cacheComponents/Activity): locators are role-based,
  * and hidden elements are not in the accessibility tree.
@@ -19,7 +19,7 @@ test.beforeEach(({ page }) => {
   apiRequests = [];
   page.on('pageerror', (error) => browserErrors.push(`pageerror: ${error.message}`));
   page.on('console', (message) => {
-    // Expected 404s (missing record, products without an API) are logged as failed resources.
+    // Expected 404s (missing record) are logged as failed resources.
     if (message.type() === 'error' && !message.text().startsWith('Failed to load resource')) {
       browserErrors.push(`console.error: ${message.text()}`);
     }
@@ -38,15 +38,15 @@ const apiCalls = (path: RegExp) =>
   apiRequests.filter((request) => path.test(new URL(request.url()).pathname)).length;
 
 test('home lists the resources and the layout links to them', async ({ page }) => {
-  await page.goto('/panel');
+  await page.goto('/admin');
   await expect(heading(page)).toHaveText('Dashboard');
   const main = page.getByRole('main');
-  for (const name of ['Customers', 'Products', 'Orders']) {
+  for (const name of ['Customers', 'Products', 'Orders', 'Users']) {
     await expect(main.getByRole('link', { name })).toBeVisible();
   }
   const nav = page.getByRole('navigation', { name: 'Main navigation' });
   await nav.getByRole('link', { name: 'Customers' }).click();
-  await expect(page).toHaveURL(/\/panel\/customers$/);
+  await expect(page).toHaveURL(/\/admin\/customers$/);
   await expect(nav.getByRole('link', { name: 'Customers' })).toHaveAttribute(
     'aria-current',
     'page',
@@ -54,7 +54,7 @@ test('home lists the resources and the layout links to them', async ({ page }) =
 });
 
 test('list shows real data from the API with one request, and paginates', async ({ page }) => {
-  await page.goto('/panel/customers');
+  await page.goto('/admin/customers');
   await expect(heading(page)).toHaveText('Customers');
   await expect(
     customersTable(page).getByRole('link', { name: 'Ada Lovelace', exact: true }),
@@ -76,9 +76,9 @@ test('list shows real data from the API with one request, and paginates', async 
 test('client-side navigation resolves show, edit and create from the route params', async ({
   page,
 }) => {
-  await page.goto('/panel/customers');
+  await page.goto('/admin/customers');
   await customersTable(page).getByRole('link', { name: 'Ada Lovelace', exact: true }).click();
-  await expect(page).toHaveURL(/\/panel\/customers\/\d+$/);
+  await expect(page).toHaveURL(/\/admin\/customers\/\d+$/);
   const showUrl = page.url();
   const id = showUrl.split('/').at(-1);
   await expect(heading(page)).toHaveText('Ada Lovelace');
@@ -100,20 +100,20 @@ test('client-side navigation resolves show, edit and create from the route param
 
   await page.getByRole('link', { name: 'Back to customers' }).click();
   await page.getByRole('link', { name: 'New customer' }).click();
-  await expect(page).toHaveURL(/\/panel\/customers\/create$/);
+  await expect(page).toHaveURL(/\/admin\/customers\/create$/);
   await expect(heading(page)).toHaveText('Create customer');
 });
 
 test('a missing record shows an error state after a single request (no 4xx retries)', async ({
   page,
 }) => {
-  await page.goto('/panel/customers/999999');
+  await page.goto('/admin/customers/999999');
   const alert = page.getByRole('main').getByRole('alert');
   await expect(alert).toContainText('Customer not found');
   await page.waitForTimeout(1500); // a retry would come after ~1 s
   expect(apiCalls(/\/api\/admin\/customers\/999999$/)).toBe(1);
 
-  await page.goto('/panel/customers/999999/edit');
+  await page.goto('/admin/customers/999999/edit');
   await expect(page.getByRole('main').getByRole('alert')).toContainText('Customer not found');
 });
 
@@ -121,11 +121,11 @@ test('unknown routes and malformed ids are not found, without calling the API', 
   page,
 }) => {
   for (const path of [
-    '/panel/nope',
-    '/panel/customers/abc',
-    '/panel/customers/007',
-    '/panel/customers/1/delete',
-    '/panel/customers/1/edit/more',
+    '/admin/nope',
+    '/admin/customers/abc',
+    '/admin/customers/007',
+    '/admin/customers/1/delete',
+    '/admin/customers/1/edit/more',
   ]) {
     await page.goto(path);
     await expect(heading(page), path).toHaveText('Page not found');
@@ -135,10 +135,13 @@ test('unknown routes and malformed ids are not found, without calling the API', 
   await expect(heading(page)).toHaveText('Customers');
 });
 
-test('products and orders load from the generated FilaModule endpoints', async ({ page }) => {
+test('products, orders and users load from the generated FilaModule endpoints', async ({
+  page,
+}) => {
   for (const [path, name] of [
-    ['/panel/products', 'Products'],
-    ['/panel/orders', 'Orders'],
+    ['/admin/products', 'Products'],
+    ['/admin/orders', 'Orders'],
+    ['/admin/users', 'Users'],
   ] as const) {
     const response = page.waitForResponse(
       (res) => new URL(res.url()).pathname === `/api/admin/${path.split('/').at(-1)}`,

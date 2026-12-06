@@ -25,6 +25,12 @@ export interface IdCodec<K extends IdKind = IdKind, T extends RecordId = RecordI
    * `int` id), because Refine keeps table filters in the URL and reads them back as strings.
    */
   readonly filterSchema: z.ZodType<T, unknown>;
+  /**
+   * Strict schema for ids that are elements of a list (bulk `ids`). Same spelling rules as
+   * `schema`, but a `null`/`undefined` element is a format error, not `Required`: it is an invalid
+   * value, not a missing field.
+   */
+  readonly itemSchema: z.ZodType<T, unknown>;
   /** Id → route segment (not URL-encoded). */
   format(id: T): string;
 }
@@ -33,6 +39,18 @@ const CANONICAL_INT = /^[1-9]\d{0,9}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: rejecting control characters is the point.
 const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
+
+/**
+ * Message for a missing id (`undefined`/`null`) in `schema` only, i.e. the id field of a write body
+ * such as an empty `belongsTo` field (WP1.6 review N10). Everywhere else (`filterSchema`,
+ * `itemSchema`, hence filters and bulk `ids`) a bad value, `null` included, gets the codec's format
+ * message (WP1.7 review I3).
+ */
+export const ID_REQUIRED_MESSAGE = 'Required';
+
+/** Type-check error of `schema`: `Required` when the id is missing, `message` for anything else. */
+const typeError = (message: string) => (issue: { input?: unknown }) =>
+  issue.input == null ? ID_REQUIRED_MESSAGE : message;
 
 const INT_MESSAGE = `Expected a positive integer id (1–${INT32_MAX}) without signs, spaces or leading zeros`;
 
@@ -47,11 +65,14 @@ function parseIntId(value: string): number | undefined {
  * spelling: decimal digits, no sign, no leading zeros, no spaces.
  */
 export function intId(): IdCodec<'int', number> {
-  const schema = z
-    .number({ error: INT_MESSAGE })
-    .int({ error: INT_MESSAGE })
-    .min(1, { error: INT_MESSAGE })
-    .max(INT32_MAX, { error: INT_MESSAGE });
+  const build = (typeMessage: (issue: { input?: unknown }) => string) =>
+    z
+      .number({ error: typeMessage })
+      .int({ error: INT_MESSAGE })
+      .min(1, { error: INT_MESSAGE })
+      .max(INT32_MAX, { error: INT_MESSAGE });
+  const schema = build(typeError(INT_MESSAGE));
+  const itemSchema = build(() => INT_MESSAGE);
   return Object.freeze({
     kind: 'int',
     parse(segment: string) {
@@ -59,9 +80,10 @@ export function intId(): IdCodec<'int', number> {
       return id === undefined ? err(INT_MESSAGE) : ok(id);
     },
     schema,
+    itemSchema,
     filterSchema: z.union(
       [
-        schema,
+        itemSchema,
         z.string({ error: INT_MESSAGE }).transform((value, ctx) => {
           const id = parseIntId(value);
           if (id !== undefined) return id;
@@ -82,17 +104,20 @@ const UUID_MESSAGE = 'Expected a UUID (8-4-4-4-12 hexadecimal digits)';
  * hex are accepted and normalized to lower case, which is what Prisma generates.
  */
 export function uuidId(): IdCodec<'uuid', string> {
-  const schema = z
-    .string({ error: UUID_MESSAGE })
-    .regex(UUID, { error: UUID_MESSAGE })
-    .transform((value) => value.toLowerCase());
+  const build = (typeMessage: (issue: { input?: unknown }) => string) =>
+    z
+      .string({ error: typeMessage })
+      .regex(UUID, { error: UUID_MESSAGE })
+      .transform((value) => value.toLowerCase());
+  const itemSchema = build(() => UUID_MESSAGE);
   return Object.freeze({
     kind: 'uuid',
     parse(segment: string) {
       return UUID.test(segment) ? ok(segment.toLowerCase()) : err(UUID_MESSAGE);
     },
-    schema,
-    filterSchema: schema,
+    schema: build(typeError(UUID_MESSAGE)),
+    itemSchema,
+    filterSchema: itemSchema,
     format: (id: string) => id,
   });
 }
@@ -118,14 +143,17 @@ export function stringId(options: StringIdOptions = {}): IdCodec<'string', strin
     !CONTROL_CHARS.test(value) &&
     value.trim() === value &&
     (!pattern || pattern.test(value));
-  const schema = z.string({ error: message }).refine(isValid, { error: message });
+  const build = (typeMessage: (issue: { input?: unknown }) => string) =>
+    z.string({ error: typeMessage }).refine(isValid, { error: message });
+  const itemSchema = build(() => message);
   return Object.freeze({
     kind: 'string',
     parse(segment: string) {
       return isValid(segment) ? ok(segment) : err(message);
     },
-    schema,
-    filterSchema: schema,
+    schema: build(typeError(message)),
+    itemSchema,
+    filterSchema: itemSchema,
     format: (id: string) => id,
   });
 }
@@ -133,12 +161,12 @@ export function stringId(options: StringIdOptions = {}): IdCodec<'string', strin
 /**
  * Body of `POST /:resource/bulk/:action`: `{ ids }` with 1–`MAX_BULK_IDS` ids in the resource's
  * codec. Unknown keys are rejected (`data` is reserved for custom bulk actions, Fase 2); repeated
- * ids are removed.
+ * ids are removed. A `null` element is a format error (`itemSchema`), not `Required`.
  */
 export function bulkRequestSchema<T extends RecordId>(codec: IdCodec<IdKind, T>) {
   return z.strictObject({
     ids: z
-      .array(codec.schema)
+      .array(codec.itemSchema)
       .min(1, { error: 'Select at least one record' })
       .max(MAX_BULK_IDS, { error: `At most ${MAX_BULK_IDS} records per bulk action` })
       .transform((ids) => [...new Set(ids)]),

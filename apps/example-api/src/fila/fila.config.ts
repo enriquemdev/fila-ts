@@ -1,14 +1,10 @@
 /**
- * fila-ts wiring of the example API (WP1.2): the shared resources, their server half and the
- * generated Prisma metadata.
- *
- * `customers` keeps its hand-made WP0.2 controller at `/api/admin/customers` (its e2e suite and the
- * `/admin` Playwright suite pin that behaviour) until WP1.7 swaps it. It is still registered, with
- * `controller: false`, because it is the `belongsTo` target of orders: its scope filters
- * `GET /api/admin/orders/options/customer` and the `customerId` that orders accept.
+ * fila-ts wiring of the example API: the shared resources and the generated Prisma metadata. Every
+ * resource gets its generated controller under `/api/admin/<name>`; none needs a server half
+ * (`defineResourceServer`) yet.
  */
-import { customers, orders, products } from '@fila-ts/example-resources';
-import { defineResourceServer, type FilaModuleForRootAsyncOptions } from '@fila-ts/nest';
+import { exampleResources } from '@fila-ts/example-resources';
+import type { FilaModuleForRootAsyncOptions } from '@fila-ts/nest';
 import { filaMetadata } from '../generated/fila/metadata.js';
 import type { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -29,14 +25,8 @@ declare module '@fila-ts/nest' {
   }
 }
 
-export const filaResources = [
-  defineResourceServer(customers, { controller: false }),
-  products,
-  orders,
-] as const;
-
 export const filaOptions: FilaModuleForRootAsyncOptions = {
-  resources: filaResources,
+  resources: exampleResources,
   metadata: filaMetadata,
   path: 'admin',
   isGlobal: true,

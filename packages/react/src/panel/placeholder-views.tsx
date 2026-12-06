@@ -254,9 +254,12 @@ export function PlaceholderShow(props: FilaRecordViewProps) {
       <PageHeader
         title={title ?? `${resource.label} ${String(id)}`}
         actions={
-          <PanelLink href={urls.edit(resource, id)} className={buttonClass}>
-            Edit
-          </PanelLink>
+          // Nothing to edit while loading or when the record is missing (404).
+          result && !query.isError ? (
+            <PanelLink href={urls.edit(resource, id)} className={buttonClass}>
+              Edit
+            </PanelLink>
+          ) : null
         }
       />
       {query.isError ? (
