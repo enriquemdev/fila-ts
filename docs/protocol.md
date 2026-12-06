@@ -573,7 +573,7 @@ Las reglas PUEDEN ser async. Se llaman con el usuario de `getUser` y, si hay reg
 | Operación | Ability |
 |---|---|
 | `GET /:resource`, inclusión en `_search` y en la navegación | `viewAny` |
-| `GET /:resource/options/:relation` | padre (`viewAny \|\| create \|\| update`) **y** destino `viewAny` (ver patrón solo-lookup abajo) |
+| `GET /:resource/options/:relation` | padre (`viewAny \|\| create`) **y** destino `viewAny` (ver patrón solo-lookup abajo). `update` no cuenta: es una ability de registro y el endpoint no lleva registro (re-check R-I3); un rol que edita sin listar necesita `viewAny` del padre |
 | `GET /:resource/:id` | `view` (registro) |
 | `POST /:resource` | `create` |
 | `PATCH /:resource/:id` | `update` (registro) |
@@ -587,8 +587,10 @@ Las reglas PUEDEN ser async. Se llaman con el usuario de `getUser` y, si hay reg
 **Patrón de resource solo-lookup**: cuando un rol puede crear o editar un padre (p. ej. `orders`) y
 seleccionar un destino (p. ej. `customers`) sin verlo en el menú ni abrirlo, declarar el destino con
 `navigation: { hidden: true }` y una policy con `viewAny: () => true` (acotada por su `scope`) y
-`view`/`create`/`update`/`delete`: `() => false`. Así `options/:relation` funciona sin exponer un oráculo
-sobre resources con `viewAny: false`.
+`view`/`create`/`update`/`delete`: `() => false`. Así `options/:relation` funciona para ese rol, pero
+`viewAny: true` también le abre `GET /:resource` del destino por API (todas las columnas de su whitelist,
+acotado por `scope`): el patrón oculta el destino de la UI, no de la API. Una ability `lookup` separada
+queda para Fase 3 (re-check R-N1).
 
 ### 12.3 `GET /_me`
 
@@ -774,6 +776,11 @@ En `POST`, `PATCH` y en el `data` de una action, **después** de la policy (§12
 - Las claves de `input` sin campo en el form no se tocan: su única regla es el schema (como en Fase 1).
 - Consecuencia: un campo que puede ocultarse DEBE ser opcional en `input` (`.nullish()`); la obligatoriedad
   condicional se expresa con `required`, no con el schema.
+- Cliente: el estado de los campos se obtiene con `resolveFormState(nodes, input)` (el mismo punto fijo
+  que `applyFormRules`; un valor no escribible no cuenta para sus dependientes), no con
+  `evaluateFormState`, que evalúa una sola pasada sobre los valores crudos y puede mostrar un campo que el
+  servidor descarta (re-check R-I2). El `default` de un campo no escribible en create es solo visual: el
+  servidor usa el `.default()` del schema.
 - Hasta WP2.4, `visible`, `disabled`, `required` y `options` son **solo visuales** (Gate F1, Gemini I5) y
   `defineResource` avisa en desarrollo de los campos `disabled` que siguen siendo escribibles.
 

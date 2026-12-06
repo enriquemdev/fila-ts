@@ -271,3 +271,17 @@ Todas las condiciones del checklist (§5), las 4 decisiones del orquestador y to
 - **R-N2 · Brief de 2.1 sin soporte en el ejemplo**: `enum Role` solo tiene `admin | editor` (`apps/example-api/prisma/schema.prisma:23-26`) y `DemoUser` es `{ id }` sin auth (`apps/example-api/src/fila/fila.config.ts:13-17`). Precisar que `viewer` es un rol sintético del usuario demo (cabecera/cookie, sin migración) y asignar a 2.1 los archivos no-test de `apps/example-web` que necesite para cambiar de rol en Playwright. Asignar también los barrels `packages/react/src/index.ts` / `packages/nest/src/index.ts` (o aceptar conflictos triviales de exports al integrar).
 - **R-N3 · `ResourceAbilityOptions.actions` "legacy"** ([`packages/core/src/policy/abilities.ts:325`](../../packages/core/src/policy/abilities.ts:325)): no tiene consumidores (WP2.0 no está publicado) y permite pasar una row action a `GET /_me`, que llamaría `rule(user, undefined)` (→ 500) y evaluaría `visible` de bulk sin registro. Quitarla y dejar solo `headerActions`/`bulkActions`.
 - **R-N4 · `hasForm` por defecto `true`** ([`packages/core/src/protocol/actions.ts:51,63`](../../packages/core/src/protocol/actions.ts:51)): olvidar la opción en 2.2 acepta `data` arbitrario en actions sin form. Hacerla obligatoria (o por defecto `false`).
+
+### Correcciones del re-check (orquestador)
+
+| Hallazgo | Arreglo |
+|---|---|
+| **R-I1** | `form-rules.ts`: sin tope fijo; `maxPasses = leaves.length + 1` (cada pasada que cambia revierte al menos un campo, que ya no vuelve a cambiar). La rama sin convergencia (inalcanzable salvo reglas no deterministas) marca todos los campos no escribibles. Test de cadena de 20 campos (falla con el tope de 16). |
+| **R-I2** | Nuevo `resolveFormState(nodes, input)` en core (= `applyFormRules(...).fields`) para el cliente; §14.2 y briefs de 2.3/2.4 lo usan en lugar de `evaluateFormState`. Test con el probe `type`/`companyName`/`vatId`. |
+| **R-I3** | `options/:relation`: padre `viewAny \|\| create` (sin `update`) en §12.2, decisiones WP2.0 y brief de 2.1. |
+| **R-I4** | Ola A: `routing/**` pasa a 2.1 (2.3 no lo necesita). Ola B: 2.2 posee `panel/default-views.ts` y monta la cabecera de edit con un wrapper (`topBarActions`) sin tocar `form/**` (2.4). |
+| **R-N1** | §12.2 y decisiones: el patrón solo-lookup oculta el destino de la UI, no de la API; ability `lookup` en Fase 3. |
+| **R-N2** | `viewer` es un rol sintético del usuario demo (sin migración); 2.1 posee los barrels y los archivos no-test de `apps/example-web` que necesite. |
+| **R-N3** | Quitada `ResourceAbilityOptions.actions`; solo `headerActions` / `bulkActions`. |
+| **R-N4** | `actionEnvelopeSchema`: `hasForm` por defecto `false` (fail closed). |
+
