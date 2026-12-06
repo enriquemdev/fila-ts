@@ -113,7 +113,18 @@ describe('deriveWhitelist · Fase 2', () => {
       table: { columns: [] },
       relationManagers: { issues: hasMany(() => issues, { inverse: 'assignee' }) },
     });
-    expect(whitelistIssues(() => elsewhere)).toMatch(/points to people, not to teams/);
+    expect(whitelistIssues(() => elsewhere)).toMatch(
+      /points to people \(different instance\), not to teams/,
+    );
+    // I8: a different resource instance with the same name `'people'` is also rejected.
+    const twinPeople = defineResource('people', {
+      model: 'Person',
+      schema: z.object({ id: z.number().int(), name: z.string() }),
+      input: z.object({ name: z.string() }),
+      table: { columns: [] },
+      relationManagers: { issues: hasMany(() => issues, { inverse: 'assignee' }) },
+    });
+    expect(whitelistIssues(() => twinPeople)).toMatch(/different instance/);
     const noList: ModelMetadata = {
       ...metadataF2,
       models: {
@@ -170,6 +181,28 @@ describe('deriveWhitelist · Fase 2', () => {
     expect(whitelistIssues(() => searching(['name', 'owner.name']))).toBe('');
     expect(whitelistIssues(() => searching(['score']))).toMatch(
       /globalSearch.fields\[0\]: "score" is number; only string fields are searchable/,
+    );
+  });
+
+  it('validates infolist entry types and badge enum keys via checkColumn (N4)', () => {
+    const badInfolist = defineResource('things', {
+      model: 'Ticket',
+      schema: z.object({
+        id: z.number().int(),
+        title: z.string(),
+        status: z.enum(['open', 'pending', 'closed']),
+      }),
+      input: z.object({ title: z.string() }),
+      table: { columns: [] },
+      infolist: {
+        schema: [
+          { type: 'money', field: 'title', currency: 'USD' },
+          { type: 'badge', field: 'status', colors: { nonexistent: 'danger' } },
+        ],
+      },
+    });
+    expect(whitelistIssues(() => badInfolist, metadataF2)).toMatch(
+      /infolist entry 0: a money column needs a number field; "title" is string[\s\S]*infolist entry 1: "nonexistent" is not a value of "status"/,
     );
   });
 });

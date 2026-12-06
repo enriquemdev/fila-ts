@@ -154,9 +154,9 @@ export function resolveRelationManagerTargets(parent: AnyResource): {
     } catch {
       inverseTarget = undefined;
     }
-    if (inverseTarget !== parent && inverseTarget?.name !== parent.name) {
+    if (inverseTarget !== parent) {
       issues.push(
-        `${where}: ${target.name}.${manager.inverse} points to ${inverseTarget?.name ?? 'nothing'}, not to ${parent.name}`,
+        `${where}: ${target.name}.${manager.inverse} points to ${inverseTarget ? `${inverseTarget.name} (different instance)` : 'nothing'}, not to ${parent.name}`,
       );
       continue;
     }

@@ -4,9 +4,15 @@ import { belongsTo, defineResource } from '../resource/define-resource.ts';
 import type { FieldMeta, ModelMetadata } from '../resource/metadata.ts';
 import { hasMany } from '../resource/relation-managers.ts';
 import type { AnyResource } from '../resource/types.ts';
-import { metadata, people } from './fixtures.ts';
+import { metadata } from './fixtures.ts';
 
 export const TICKET_STATUSES = ['open', 'pending', 'closed'] as const;
+
+const personF2Schema = z.object({
+  id: z.number().int(),
+  name: z.string(),
+  email: z.string(),
+});
 
 export const issues = defineResource('issues', {
   model: 'Ticket',
@@ -29,7 +35,9 @@ export const issues = defineResource('issues', {
     assigneeId: z.number().int().nullable(),
   }),
   relations: {
-    assignee: belongsTo(() => people, { foreignKey: 'assigneeId' }),
+    assignee: belongsTo<typeof personF2Schema>((): AnyResource => peopleWithIssues, {
+      foreignKey: 'assigneeId',
+    }),
   },
   table: {
     columns: [
@@ -114,12 +122,12 @@ export const issues = defineResource('issues', {
   softDeletes: true,
 });
 
-/** People with a relation manager of their issues. */
+/** People with a relation manager of their issues (mutually linked by identity with `issues`). */
 export const peopleWithIssues = defineResource('people', {
   model: 'Person',
   recordTitle: 'name',
-  schema: z.object({ id: z.number().int(), name: z.string() }),
-  input: z.object({ name: z.string() }),
+  schema: personF2Schema,
+  input: z.object({ name: z.string(), email: z.string() }),
   table: { columns: [{ type: 'text', field: 'name' }] },
   relationManagers: {
     issues: hasMany(() => issues, { inverse: 'assignee' }),

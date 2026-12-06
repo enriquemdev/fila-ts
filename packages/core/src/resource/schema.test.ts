@@ -106,4 +106,29 @@ describe('checkSchemaLayout', () => {
     ]);
     expect(check([{ type: 'wizard', steps: [] }]).join()).toMatch(/at least one step/);
   });
+
+  it('validates columns null/breakpoints and columnSpan, and walks malformed trees without throwing (N3)', () => {
+    const malformed = [
+      { type: 'section', columns: null, schema: [null] },
+      { type: 'grid', columns: { tablet: 2 }, schema: [] },
+      { type: 'text', name: 'a', columnSpan: 13 },
+      { type: 'text', name: 'b', columnSpan: { giant: 'full' } },
+      { type: 'section', columnSpan: 'half', schema: null },
+      { type: 'tabs', tabs: [null] },
+      { type: 'wizard', steps: [null] },
+    ];
+    const issues = check(malformed);
+    expect(issues.join('\n')).toMatch(/columns must be integers between 1 and 12/);
+    expect(issues.join('\n')).toMatch(/unknown breakpoint "tablet" in columns/);
+    expect(issues.join('\n')).toMatch(/columnSpan must be "full"/);
+    expect(issues.join('\n')).toMatch(/unknown breakpoint "giant" in columnSpan/);
+    expect(issues.join('\n')).toMatch(/not a tab/);
+    expect(issues.join('\n')).toMatch(/not a wizard step/);
+    // walkSchema / flattenSchema skip malformed nodes without throwing TypeError.
+    expect(() => walkSchema(malformed as readonly Node[])).not.toThrow();
+    expect(flattenSchema(malformed as readonly Node[]).map((leaf) => leaf.name)).toEqual([
+      'a',
+      'b',
+    ]);
+  });
 });

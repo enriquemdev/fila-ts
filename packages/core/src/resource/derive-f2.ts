@@ -15,13 +15,14 @@ import { describeZodField } from './introspect.ts';
 import type { ModelMeta } from './metadata.ts';
 import { resolveRelationManagerTargets } from './relation-managers.ts';
 import { type FormRootNode, flattenSchema } from './schema.ts';
-import type { AnyResource, FormField } from './types.ts';
+import type { AnyResource, Column, FormField } from './types.ts';
 
 type MutableField = { -readonly [K in keyof WhitelistField]: WhitelistField[K] };
 
 interface Described {
   readonly type: FieldType | undefined;
   readonly nullable: boolean;
+  readonly values?: readonly string[];
 }
 
 /** What `deriveWhitelist` lends to this step. */
@@ -30,6 +31,8 @@ export interface Fase2Context {
   readonly entry: (path: string, where: string) => MutableField | undefined;
   /** Type and nullability of a path, or `undefined` + an issue. */
   readonly describe: (path: string, where: string) => Described | undefined;
+  /** Validates a column/infolist-entry type and badge keys against the described field (N4). */
+  readonly checkColumn: (column: Column, field: Described, where: string) => void;
   /** Embed `relation.attribute` in every record (like a column showing it). */
   readonly addRelationSelect: (relation: string, attribute: string) => void;
   readonly model: ModelMeta | undefined;
@@ -58,10 +61,14 @@ export function deriveFase2(resource: AnyResource, context: Fase2Context): Fase2
     if (field) field.filterable = true;
   }
 
-  // Infolist: relation paths are embedded in the record, as columns are (the view page reads
-  // `GET /:id`).
+  // Infolist: entries share the table column renderers, so validate types/badge values and embed
+  // relation paths in the record (the view page reads `GET /:id`).
   for (const [index, entry] of resource.infolist.entries.entries()) {
-    if (context.describe(entry.field, `infolist entry ${index}`)) embed(context, entry.field);
+    const where = `infolist entry ${index}`;
+    const described = context.describe(entry.field, where);
+    if (!described) continue;
+    context.checkColumn(entry as Column, described, where);
+    embed(context, entry.field);
   }
 
   // Global search: fields are matched in the database (entries with every flag off, so the list

@@ -571,11 +571,20 @@ function checkForm(
   const where = form.schema !== undefined ? 'form.schema' : 'form.fields';
   if (form.schema === undefined && form.fields !== undefined) {
     // v0 flat list: no layout nodes allowed.
+    if (!Array.isArray(form.fields)) {
+      issues.push('form.fields: must be an array of fields');
+      return;
+    }
     for (const [index, node] of form.fields.entries()) {
+      if (typeof node !== 'object' || node === null || typeof node.type !== 'string') {
+        issues.push(`form.fields[${index}]: not a form field`);
+        continue;
+      }
       if (['section', 'grid', 'fieldset', 'tabs', 'wizard'].includes(node.type as string)) {
         issues.push(`form.fields[${index}]: layout nodes need form.schema`);
       }
     }
+    issues.push(...checkSchemaLayout(where, form.fields, { allowWizard: false }));
   } else {
     issues.push(...checkSchemaLayout(where, nodes, { allowWizard: true }));
   }

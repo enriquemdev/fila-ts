@@ -147,6 +147,22 @@ describe('defineResource · Fase 2 checks', () => {
     expect(definitionIssues({ form: { fields: [{ type: 'section', schema: [] }] } })).toMatch(
       /layout nodes need form.schema/,
     );
+    // N3: malformed nodes in form.schema / infolist / actions throw ResourceDefinitionError, not TypeError.
+    expect(
+      definitionIssues({
+        form: { schema: [null, { type: 'section', columns: null, schema: null }] },
+      }),
+    ).toMatch(/not a schema node[\s\S]*columns must be integers[\s\S]*must be an array of nodes/);
+    expect(
+      definitionIssues({ infolist: { schema: [null, { type: 'tabs', tabs: [null] }] } }),
+    ).toMatch(/not a schema node[\s\S]*not a tab/);
+    expect(
+      definitionIssues({
+        actions: () => ({
+          go: { kind: 'row', form: z.object({ x: z.string() }), fields: [null] },
+        }),
+      }),
+    ).toMatch(/not a schema node/);
   });
 
   it('rejects bad actions', () => {

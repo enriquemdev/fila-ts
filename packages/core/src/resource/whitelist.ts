@@ -213,6 +213,7 @@ export function deriveWhitelist(
   const fase2 = deriveFase2(resource, {
     entry,
     describe,
+    checkColumn: (column, field, where) => checkColumn(column, field, where, issues),
     addRelationSelect: (relation, attribute) =>
       addRelationSelect(relationSelects, relation, attribute),
     model,

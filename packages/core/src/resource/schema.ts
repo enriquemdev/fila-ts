@@ -192,12 +192,18 @@ export const LAYOUT_NODE_TYPES = ['section', 'grid', 'fieldset', 'tabs', 'wizard
 export type LayoutNodeType = (typeof LAYOUT_NODE_TYPES)[number];
 
 const LAYOUT_TYPES: ReadonlySet<string> = new Set(LAYOUT_NODE_TYPES);
+const BREAKPOINTS: ReadonlySet<string> = new Set(['default', 'sm', 'md', 'lg', 'xl', '2xl']);
 
 /** Whether a node is a layout node (by its `type`); leaves never use these type names. */
 export function isLayoutNode<L extends { readonly type: string }, C>(
   node: FormRootNode<L, C>,
 ): node is LayoutNode<L, C> | WizardNode<L, C> {
-  return LAYOUT_TYPES.has(node.type);
+  return (
+    typeof node === 'object' &&
+    node !== null &&
+    typeof node.type === 'string' &&
+    LAYOUT_TYPES.has(node.type)
+  );
 }
 
 /**
@@ -218,7 +224,8 @@ export interface SchemaLeaf<L, C> {
 
 /**
  * Every leaf of a schema in document order, with the containers around it. Tabs and wizard steps
- * count as containers (`tab`, `step`), so a hidden tab hides its fields.
+ * count as containers (`tab`, `step`), so a hidden tab hides its fields. Malformed nodes are
+ * skipped safely (structural validation is reported by `checkSchemaLayout`).
  */
 export function walkSchema<L extends { readonly type: string }, C>(
   nodes: readonly FormRootNode<L, C>[],
@@ -229,7 +236,9 @@ export function walkSchema<L extends { readonly type: string }, C>(
     containers: readonly SchemaContainer<C>[],
     prefix: string,
   ) => {
+    if (!Array.isArray(list)) return;
     list.forEach((node, index) => {
+      if (typeof node !== 'object' || node === null || typeof node.type !== 'string') return;
       const position = prefix ? `${prefix}.${index}` : String(index);
       if (!isLayoutNode(node)) {
         leaves.push({ leaf: node as L, containers });
@@ -244,7 +253,9 @@ export function walkSchema<L extends { readonly type: string }, C>(
       const inside = [...containers, self];
       switch (node.type) {
         case 'tabs':
+          if (!Array.isArray(node.tabs)) return;
           node.tabs.forEach((tab, tabIndex) => {
+            if (typeof tab !== 'object' || tab === null) return;
             const tabKey = tab.key ?? `${key}.tabs.${tabIndex}`;
             visit(
               tab.schema,
@@ -261,7 +272,9 @@ export function walkSchema<L extends { readonly type: string }, C>(
           });
           return;
         case 'wizard':
+          if (!Array.isArray(node.steps)) return;
           node.steps.forEach((step, stepIndex) => {
+            if (typeof step !== 'object' || step === null) return;
             const stepKey = step.key ?? `${key}.steps.${stepIndex}`;
             visit(
               step.schema,
@@ -293,9 +306,13 @@ export function flattenSchema<L extends { readonly type: string }, C>(
   return walkSchema(nodes).map(({ leaf }) => leaf);
 }
 
+function isValidGridCount(value: unknown): boolean {
+  return Number.isInteger(value) && (value as number) >= 1 && (value as number) <= MAX_GRID_COLUMNS;
+}
+
 /**
- * Structural problems of a schema (wizard placement, grid sizes, empty containers, duplicate
- * keys), as messages prefixed with `where`. Leaves are checked by the caller.
+ * Structural problems of a schema (wizard placement, grid sizes, columnSpan, empty containers,
+ * duplicate keys), as messages prefixed with `where`. Leaves are checked by the caller.
  */
 export function checkSchemaLayout<L extends { readonly type: string }, C>(
   where: string,
@@ -313,14 +330,55 @@ export function checkSchemaLayout<L extends { readonly type: string }, C>(
   };
   const checkColumns = (path: string, columns: GridColumns | undefined) => {
     if (columns === undefined) return;
-    const values = typeof columns === 'number' ? [columns] : Object.values(columns);
-    for (const value of values) {
-      if (
-        !Number.isInteger(value) ||
-        (value as number) < 1 ||
-        (value as number) > MAX_GRID_COLUMNS
-      ) {
+    if (typeof columns === 'number') {
+      if (!isValidGridCount(columns)) {
         issues.push(`${path}: columns must be integers between 1 and ${MAX_GRID_COLUMNS}`);
+      }
+      return;
+    }
+    if (typeof columns !== 'object' || columns === null || Array.isArray(columns)) {
+      issues.push(`${path}: columns must be integers between 1 and ${MAX_GRID_COLUMNS}`);
+      return;
+    }
+    const entries = Object.entries(columns);
+    if (entries.length === 0) {
+      issues.push(`${path}: columns must specify at least one breakpoint`);
+      return;
+    }
+    for (const [bp, value] of entries) {
+      if (!BREAKPOINTS.has(bp)) {
+        issues.push(`${path}: unknown breakpoint "${bp}" in columns`);
+        continue;
+      }
+      if (!isValidGridCount(value)) {
+        issues.push(`${path}: columns must be integers between 1 and ${MAX_GRID_COLUMNS}`);
+        return;
+      }
+    }
+  };
+  const checkColumnSpan = (path: string, span: unknown) => {
+    if (span === undefined) return;
+    if (span === 'full' || isValidGridCount(span)) return;
+    if (typeof span !== 'object' || span === null || Array.isArray(span)) {
+      issues.push(
+        `${path}: columnSpan must be "full", an integer between 1 and ${MAX_GRID_COLUMNS}, or a breakpoint map`,
+      );
+      return;
+    }
+    const entries = Object.entries(span);
+    if (entries.length === 0) {
+      issues.push(`${path}: columnSpan must specify at least one breakpoint`);
+      return;
+    }
+    for (const [bp, value] of entries) {
+      if (!BREAKPOINTS.has(bp)) {
+        issues.push(`${path}: unknown breakpoint "${bp}" in columnSpan`);
+        continue;
+      }
+      if (value !== 'full' && !isValidGridCount(value)) {
+        issues.push(
+          `${path}: columnSpan must be "full" or an integer between 1 and ${MAX_GRID_COLUMNS}`,
+        );
         return;
       }
     }
@@ -336,6 +394,7 @@ export function checkSchemaLayout<L extends { readonly type: string }, C>(
         issues.push(`${at}: not a schema node`);
         return;
       }
+      if ('columnSpan' in node) checkColumnSpan(at, (node as { columnSpan?: unknown }).columnSpan);
       if (!isLayoutNode(node)) return;
       checkKey(at, node.key);
       switch (node.type) {
@@ -350,6 +409,10 @@ export function checkSchemaLayout<L extends { readonly type: string }, C>(
           }
           node.steps.forEach((step, stepIndex) => {
             const stepAt = `${at}.steps[${stepIndex}]`;
+            if (typeof step !== 'object' || step === null) {
+              issues.push(`${stepAt}: not a wizard step`);
+              return;
+            }
             checkKey(stepAt, step.key);
             checkColumns(stepAt, step.columns);
             visit(step.schema, `${stepAt}.schema`, false);
@@ -362,6 +425,10 @@ export function checkSchemaLayout<L extends { readonly type: string }, C>(
           }
           node.tabs.forEach((tab, tabIndex) => {
             const tabAt = `${at}.tabs[${tabIndex}]`;
+            if (typeof tab !== 'object' || tab === null) {
+              issues.push(`${tabAt}: not a tab`);
+              return;
+            }
             checkKey(tabAt, tab.key);
             checkColumns(tabAt, tab.columns);
             visit(tab.schema, `${tabAt}.schema`, false);
