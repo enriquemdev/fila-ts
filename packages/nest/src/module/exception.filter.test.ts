@@ -1,5 +1,6 @@
 import {
   BadGatewayException,
+  BadRequestException,
   HttpException,
   InternalServerErrorException,
   NotFoundException,
@@ -39,6 +40,23 @@ describe('toFilaErrorBody: HttpException 5xx keeps its status (WP1.2 review I3)'
       statusCode: 500,
       message: 'Internal server error',
       code: 'internal',
+    });
+  });
+});
+
+describe('toFilaErrorBody: malformed JSON (Gate F1 N5)', () => {
+  it('answers a fixed message, not the text of JSON.parse', () => {
+    // What Nest's Express adapter builds from the body parser's SyntaxError (status 400).
+    const cause = new SyntaxError(`Unexpected token 'n', "null" is not valid JSON`);
+    const body = toFilaErrorBody(new BadRequestException(cause.message, { cause }), registry);
+    expect(body).toEqual({ statusCode: 400, message: 'Malformed JSON body', code: 'bad_request' });
+  });
+
+  it('keeps the message of any other 400', () => {
+    expect(toFilaErrorBody(new BadRequestException('Bad thing'), registry)).toEqual({
+      statusCode: 400,
+      message: 'Bad thing',
+      code: 'bad_request',
     });
   });
 });

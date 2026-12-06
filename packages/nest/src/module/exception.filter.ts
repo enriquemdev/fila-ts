@@ -35,6 +35,7 @@ const CODE_BY_STATUS: Readonly<Record<number, FilaErrorCode>> = {
 
 const PROTOCOL_KEYS = new Set(['statusCode', 'message', 'errors', 'code']);
 const INTERNAL = 'Internal server error';
+const MALFORMED_JSON = 'Malformed JSON body';
 
 /**
  * Maps any error to the protocol's error body (docs/protocol.md §9). Never sends a Prisma message,
@@ -62,7 +63,7 @@ export function toFilaErrorBody(
     ) {
       return response;
     }
-    return normalizeHttpException(status, response);
+    return normalizeHttpException(status, response, exception.cause);
   }
   if (isPrismaError(exception)) {
     return prismaErrorToFilaError(exception, registry.metadata) ?? filaError('internal', INTERNAL);
@@ -70,11 +71,16 @@ export function toFilaErrorBody(
   return filaError('internal', INTERNAL);
 }
 
-function normalizeHttpException(status: number, response: unknown): FilaErrorBody {
+function normalizeHttpException(status: number, response: unknown, cause: unknown): FilaErrorBody {
   const code = CODE_BY_STATUS[status];
   // A 5xx keeps its status (502 from an upstream, 503 in maintenance…) but never its text: it may
   // name internals (WP1.2 review I3).
   if (status >= 500) return { statusCode: status, message: INTERNAL, code: 'internal' };
+  // The body parser's 400 for malformed JSON carries the text of `JSON.parse` (`Unexpected token…`);
+  // the answer is a fixed message instead (Gate F1 N5).
+  if (status === 400 && cause instanceof SyntaxError) {
+    return { statusCode: 400, message: MALFORMED_JSON, code: 'bad_request' };
+  }
   const raw =
     typeof response === 'string'
       ? response
