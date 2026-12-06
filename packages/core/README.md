@@ -163,13 +163,18 @@ export const orders = defineResource('orders', {
 - **Closures** get `{ operation, get, record, can }` and are typed by the definition (`get('nope')` and a
   wrong `default` do not compile). They must be pure and synchronous: the same function runs in the browser
   and on the server, and one that throws fails closed. `applyFormRules` / `evaluateFormState` are the rule
-  engine (hidden, disabled or policy-denied fields are not written; `required`; `options`); the server
+  engine (fixed-point dropping/reversion of non-writable fields, schema `.default()` support on
+  create/actions, `required`, and dynamic `options` checked against resulting values on PATCH); the server
   enforces them from WP2.4, and until then they are visual only (Gate F1 I5).
-- **Policies** are server-only (`ResourcePolicy`, evaluated by `checkAbility`); the client gets abilities:
-  `GET /_me` (`meResponseSchema`) and `$abilities` on each record (`getRecordAbilities`, `abilityChecker`).
+- **Policies** are server-only (`ResourcePolicy`, evaluated by `checkAbility`: fail-closed when a resource
+  declares `policy` and omits an operation/action rule; allow without `policy` unless `strictPolicies: true`;
+  `policy.fields` opt-in; `policy.actions` discriminated by kind with `{ any, record }` for bulk); the client
+  gets abilities: `GET /_me` (`meResponseSchema`) and `$abilities` on each record (`getRecordAbilities`,
+  `abilityChecker` with optional optimistic fallback when `listRecordAbilities: false`).
 - **Actions**: `resolveActions(resource, 'table' | 'bulk' | 'list' | 'view' | 'edit')` lists built-in and
-  custom buttons as `ActionDescriptor`s; `actionEnvelopeSchema`, `actionResponseSchema`,
-  `prefixErrors`/`splitActionErrors` define `POST /:resource/actions/:action`.
+  custom buttons as `ActionDescriptor`s; `actionEnvelopeSchema(kind, codec, { hasForm })`,
+  `actionResponseSchema`, `prefixErrors`/`splitActionErrors` define `POST /:resource/actions/:action`.
+  Action forms do not support `belongsTo` in Fase 2 (handlers validate referential ids against target scopes).
 - **Infolist**: entries are table columns (same renderers); default: one per column.
 - **Relation managers**: `hasMany(() => target, { inverse })`; annotate the thunk for cyclic resources
   (`(): AnyResource => target`), as with `belongsTo`. `relationManagerPath(resource, id, relation)`.
