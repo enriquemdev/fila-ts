@@ -75,7 +75,7 @@ describe('admin customers (fila_test)', () => {
       expect(body.data).toHaveLength(25);
       expect(body.data[0]?.name).toBe('Customer 30');
       expect(Object.keys(body.data[0] ?? {}).sort()).toEqual(
-        ['createdAt', 'email', 'id', 'name', 'phone', 'updatedAt'].sort(),
+        ['$abilities', 'createdAt', 'email', 'id', 'name', 'phone', 'updatedAt'].sort(),
       );
 
       const page2 = await list({ page: 2, perPage: 25 });

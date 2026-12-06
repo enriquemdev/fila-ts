@@ -4,7 +4,7 @@
  * Decorators are applied as functions; the constructor injection is explicit (`@Inject`), because a
  * class built at runtime has no `design:paramtypes`.
  */
-import { bulkRequestSchema, notFoundError, type RecordId } from '@fila-ts/core';
+import { notFoundError } from '@fila-ts/core';
 import {
   All,
   Body,
@@ -30,10 +30,8 @@ import type { ResourceRuntime } from './registry.ts';
 import type { FilaRequest } from './request.ts';
 import { FilaExecution, filaHttpError, requestPath } from './request.ts';
 import { type FilaCall, FilaResourceService } from './resource.service.ts';
-import { FilaValidationPipe, type StandardSchema } from './validation.pipe.ts';
 
 type Request = FilaRequest & object;
-type Data = Record<string, unknown>;
 
 /** `order-items` → `OrderItems`. */
 function pascal(name: string): string {
@@ -49,7 +47,7 @@ export function controllerPath(path: string, name: string): string {
 }
 
 export function createResourceController(runtime: ResourceRuntime, path: string): Type<unknown> {
-  const { name, resource } = runtime;
+  const { name } = runtime;
 
   class ResourceController {
     constructor(readonly service: FilaResourceService) {}
@@ -66,11 +64,11 @@ export function createResourceController(runtime: ResourceRuntime, path: string)
       return this.service.get(name, id, call(request, execution));
     }
 
-    create(request: Request, execution: ExecutionContext, data: Data) {
+    create(request: Request, execution: ExecutionContext, data: unknown) {
       return this.service.create(name, data, call(request, execution));
     }
 
-    update(request: Request, execution: ExecutionContext, id: string, data: Data) {
+    update(request: Request, execution: ExecutionContext, id: string, data: unknown) {
       return this.service.update(name, id, data, call(request, execution));
     }
 
@@ -78,11 +76,7 @@ export function createResourceController(runtime: ResourceRuntime, path: string)
       return this.service.remove(name, id, call(request, execution));
     }
 
-    bulkDelete(
-      request: Request,
-      execution: ExecutionContext,
-      body: { readonly ids: readonly RecordId[] },
-    ) {
+    bulkDelete(request: Request, execution: ExecutionContext, body: unknown) {
       return this.service.bulkDelete(name, body, call(request, execution));
     }
   }
@@ -105,15 +99,15 @@ export function createResourceController(runtime: ResourceRuntime, path: string)
     });
     decorator(proto, method, descriptor);
   };
-  const body = (schema: StandardSchema) => Body(new FilaValidationPipe(schema));
-
+  // Bodies are raw here: `FilaResourceService` validates them **after** the policy, so a user
+  // without permission gets 403 even with an invalid body (401 → 404 → 403 → 422, WP2.1).
   route('list', Get(), []);
   route('options', Get('options/:relation'), [Param('relation')]);
   route('get', Get(':id'), [Param('id')]);
-  route('create', Post(), [body(resource.input)]);
-  route('bulkDelete', Post('bulk/delete'), [body(bulkRequestSchema(resource.id))]);
+  route('create', Post(), [Body()]);
+  route('bulkDelete', Post('bulk/delete'), [Body()]);
   HttpCode(200)(proto, 'bulkDelete', Object.getOwnPropertyDescriptor(proto, 'bulkDelete') ?? {});
-  route('update', Patch(':id'), [Param('id'), body(resource.update)]);
+  route('update', Patch(':id'), [Param('id'), Body()]);
   route('remove', Delete(':id'), [Param('id')]);
 
   SetMetadata(FILA_RESOURCE, name)(ResourceController);

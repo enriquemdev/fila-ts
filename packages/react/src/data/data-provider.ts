@@ -13,6 +13,7 @@
  * Every rejection is a `FilaHttpError` (see errors.ts). Platform-neutral: no React, no Next.
  */
 import {
+  ABILITIES_KEY,
   type AnyResource,
   deriveWhitelist,
   formatSort,
@@ -123,6 +124,16 @@ export type FilaDataProvider = Omit<DataProvider, 'getMany' | 'deleteMany' | 'cu
       params: DeleteManyParams<TVariables>,
     ) => Promise<FilaDeleteManyResponse<TData>>;
   };
+
+/**
+ * A write body never carries the `$abilities` a record arrived with (docs/protocol.md §12.4), e.g.
+ * when a host passes a fetched record as `variables`. The server ignores it anyway.
+ */
+function withoutAbilities(variables: unknown): unknown {
+  if (!isRecordObject(variables) || !Object.hasOwn(variables, ABILITIES_KEY)) return variables;
+  const { [ABILITIES_KEY]: _abilities, ...rest } = variables;
+  return rest;
+}
 
 /** Creates the data provider. One instance per panel (it holds no state besides its options). */
 export function createFilaDataProvider(options: FilaDataProviderOptions): FilaDataProvider {
@@ -343,7 +354,11 @@ export function createFilaDataProvider(options: FilaDataProviderOptions): FilaDa
       variables: TVariables;
       meta?: MetaQuery;
     }) {
-      const body = await request(resourceUrl(resource), { method: 'POST', body: variables, meta });
+      const body = await request(resourceUrl(resource), {
+        method: 'POST',
+        body: withoutAbilities(variables),
+        meta,
+      });
       return { data: expectRecord<TData>(body) };
     },
 
@@ -360,7 +375,7 @@ export function createFilaDataProvider(options: FilaDataProviderOptions): FilaDa
     }) {
       const body = await request(resourceUrl(resource, id), {
         method: 'PATCH',
-        body: variables,
+        body: withoutAbilities(variables),
         meta,
       });
       return { data: expectRecord<TData>(body) };

@@ -265,5 +265,5 @@ const { fieldErrors, formErrors } = splitFormErrors(body.errors, ['reference', '
 `defineResourceServer(resource, { scope, hooks })` and `FilaModule.forRoot({ prisma, getUser, resources,
 metadata })` live in `@fila-ts/nest`. `getUser` is mandatory and fails closed (401); `scope` restricts every
 operation, including writes and `belongsTo` options (docs/protocol.md §11). The Fase 2 server contracts
-(`policy`, action handlers, `strictPolicies`, `describeUser`) are typed there too; `defineResourceServer`
-rejects `policy` and `actions` until WP2.1/WP2.2 implement them.
+(`policy`, action handlers, `strictPolicies`, `describeUser`) are typed there too; policies are enforced
+since WP2.1, and `defineResourceServer` rejects `actions` until WP2.2 implements them.

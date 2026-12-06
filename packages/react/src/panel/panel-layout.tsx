@@ -5,6 +5,7 @@ import { LayoutDashboardIcon } from 'lucide-react';
 import { useMemo } from 'react';
 import { AdminShell } from '../layout/admin-shell.tsx';
 import { navigationFromResources } from '../layout/resource-navigation.tsx';
+import { useAbilities } from './abilities.tsx';
 import { defaultBreadcrumbLabels, defaultBreadcrumbs } from './breadcrumbs.ts';
 import { useFilaPanel } from './context.ts';
 import { defaultIdentityToUser } from './identity.ts';
@@ -17,7 +18,8 @@ import { useFilaShellConfig } from './shell-config.ts';
 /**
  * The default `FilaPanel` layout: `AdminShell` driven by the panel.
  *
- * - Navigation from the resources (`navigation.group`/`sort`/`icon`/`hidden`) + a home item.
+ * - Navigation from the resources (`navigation.group`/`sort`/`icon`/`hidden`) + a home item,
+ *   without the resources the user may not list (`viewAny: false` in `GET /_me`, WP2.1).
  * - Active item from the current pathname; brand linking to the panel home.
  * - Breadcrumbs and top-bar actions from the visible page (`useFilaPageHeader`). Before any page
  *   registered (server render, hydration) they are derived from the pathname, so the first paint
@@ -37,8 +39,12 @@ export function PanelLayout({ children }: FilaLayoutProps) {
 
   const homeLabel = options.homeLabel ?? 'Dashboard';
   const { navigationGroups, navigation: customizeNavigation } = options;
+  const abilities = useAbilities();
   const navigation = useMemo(() => {
-    const groups = navigationFromResources(panel.resources, {
+    const listable = panel.resources.filter((resource) =>
+      abilities.allows(resource.name, 'viewAny'),
+    );
+    const groups = navigationFromResources(listable, {
       href: (resource) => panel.urls.list(resource),
       icons: config.icons,
       ...(navigationGroups ? { groups: navigationGroups } : {}),
@@ -53,7 +59,15 @@ export function PanelLayout({ children }: FilaLayoutProps) {
           }),
     });
     return customizeNavigation ? customizeNavigation(groups) : groups;
-  }, [panel.resources, panel.urls, config.icons, navigationGroups, homeLabel, customizeNavigation]);
+  }, [
+    panel.resources,
+    abilities,
+    panel.urls,
+    config.icons,
+    navigationGroups,
+    homeLabel,
+    customizeNavigation,
+  ]);
 
   const breadcrumbLabels = options.breadcrumbLabels;
   const breadcrumbs = useMemo(() => {

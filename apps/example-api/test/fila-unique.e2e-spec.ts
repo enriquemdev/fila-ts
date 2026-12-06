@@ -37,7 +37,10 @@ const orderServer = defineResourceServer(orders, {
       resources: [customers, orderServer],
       metadata: filaMetadata,
       inject: [PrismaService],
-      useFactory: (prisma: PrismaService) => ({ prisma, getUser: () => ({ id: 'u' }) }),
+      useFactory: (prisma: PrismaService) => ({
+        prisma,
+        getUser: () => ({ id: 'u', role: 'admin' as const }),
+      }),
     }),
   ],
   providers: [{ provide: APP_FILTER, useExisting: FilaExceptionFilter }],

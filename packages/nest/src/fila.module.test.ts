@@ -66,10 +66,12 @@ describe('FilaModule.forRoot', () => {
       'TeamsFilaController',
       'PeopleFilaController',
       'TicketsFilaController',
+      'FilaMeController',
       // Last: unmatched routes under the path answer 401, then 404 (Gate F1 Gemini I1).
       'BackofficeFilaFallbackController',
     ]);
-    expect(Reflect.getMetadata(PATH_METADATA, controllers[3] as object)).toBe('backoffice');
+    expect(Reflect.getMetadata(PATH_METADATA, controllers[3] as object)).toBe('backoffice/_me');
+    expect(Reflect.getMetadata(PATH_METADATA, controllers[4] as object)).toBe('backoffice');
     const teamsController = controllers[0] as NonNullable<(typeof controllers)[0]>;
     expect(Reflect.getMetadata(PATH_METADATA, teamsController)).toBe('backoffice/teams');
     expect(Reflect.getMetadata(FILA_RESOURCE, teamsController)).toBe('teams');
@@ -119,10 +121,12 @@ describe('FilaModule.forRoot', () => {
     // The fallback is per resource with a generated controller, never the whole app.
     expect(controllers.map((c) => c.name)).toEqual([
       'PeopleFilaController',
+      'FilaMeController',
       'PeopleFilaFallbackController',
     ]);
     expect(Reflect.getMetadata(PATH_METADATA, controllers[0] as object)).toBe('people');
-    expect(Reflect.getMetadata(PATH_METADATA, controllers[1] as object)).toBe('people');
+    expect(Reflect.getMetadata(PATH_METADATA, controllers[1] as object)).toBe('_me');
+    expect(Reflect.getMetadata(PATH_METADATA, controllers[2] as object)).toBe('people');
   });
 
   it('forRootAsync resolves the runtime options from a factory and honours isGlobal', async () => {
@@ -135,6 +139,7 @@ describe('FilaModule.forRoot', () => {
     expect(dynamic.global).toBe(true);
     expect(dynamic.controllers?.map((c) => c.name)).toEqual([
       'TeamsFilaController',
+      'FilaMeController',
       'AdminFilaFallbackController',
     ]);
     const ref = await Test.createTestingModule({ imports: [dynamic] }).compile();
@@ -292,19 +297,30 @@ describe('FilaModule startup validation (one ResourceDefinitionError)', () => {
     );
   });
 
-  it('rejects strictPolicies: true in onModuleInit until WP2.1 implements policies (WP2.0 review I5)', async () => {
-    const dynamic = FilaModule.forRoot({
+  it('accepts strictPolicies: true (WP2.1) and rejects non-boolean strictPolicies or describeUser', async () => {
+    const strict = FilaModule.forRoot({
       prisma: fakePrisma(['team']),
       getUser,
       strictPolicies: true,
       resources: [teams],
       metadata: fixtureMetadata,
     });
+    const ok = await Test.createTestingModule({ imports: [strict] }).compile();
+    await expect(ok.init()).resolves.toBeDefined();
+    await ok.close();
+
+    const dynamic = FilaModule.forRoot({
+      prisma: fakePrisma(['team']),
+      getUser,
+      strictPolicies: 'yes' as never,
+      describeUser: {} as never,
+      resources: [teams],
+      metadata: fixtureMetadata,
+    });
     const ref = await Test.createTestingModule({ imports: [dynamic] }).compile();
     await expect(ref.init()).rejects.toThrow(ResourceDefinitionError);
-    await expect(ref.init()).rejects.toThrow(
-      /strictPolicies: true is not implemented yet \(WP2\.1\)/,
-    );
+    await expect(ref.init()).rejects.toThrow(/strictPolicies must be a boolean/);
+    await expect(ref.init()).rejects.toThrow(/describeUser must be a function/);
   });
 
   it('rejects softDeletes resources in buildRegistry until WP2.6 implements soft deletes (WP2.0 review I5)', () => {

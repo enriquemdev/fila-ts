@@ -7,9 +7,12 @@ import 'reflect-metadata';
 import {
   belongsTo,
   defineResource,
+  getRecordAbilities,
   MAX_IN_VALUES,
   MAX_OPTIONS,
+  type MeResponse,
   type ModelMetadata,
+  meResponseSchema,
   serializeOptionsQuery,
   stringId,
 } from '@fila-ts/core';
@@ -24,6 +27,7 @@ import {
   type FilaDataProvider,
   fetchRelationOptions,
   getFormErrors,
+  isFilaHttpError,
 } from '@fila-ts/react';
 import type { INestApplication } from '@nestjs/common';
 import { APP_FILTER } from '@nestjs/core';
@@ -384,9 +388,20 @@ describe('client ↔ real FilaModule HTTP contract', () => {
         FilaModule.forRoot({
           prisma,
           getUser: () => ({ id: 'contract-user' }),
+          describeUser: () => ({ id: 'contract-user', name: 'Contract user' }),
           resources: [
             customers,
-            countries,
+            // Countries can be listed and picked, never written (WP2.1 policies).
+            defineResourceServer(countries, {
+              policy: {
+                viewAny: () => true,
+                view: () => true,
+                create: () => false,
+                update: () => false,
+                delete: () => false,
+                deleteAny: () => false,
+              },
+            }),
             defineResourceServer(orders, {
               scope: () => ({ reference: { not: 'ORD-FORBIDDEN' } }),
             }),
@@ -553,5 +568,37 @@ describe('client ↔ real FilaModule HTTP contract', () => {
       .catch((e: unknown) => e);
     expect(forbiddenErr).toMatchObject({ statusCode: 403, code: 'forbidden' });
     expect(getFormErrors(forbiddenErr, ['reference', 'customerId']).formErrors).toHaveLength(1);
+  });
+
+  it('GET /_me and $abilities: the client reads what the server sends (WP2.1)', async () => {
+    const me = await dp.custom<MeResponse>({ url: '_me', method: 'get' });
+    const parsed = meResponseSchema.parse(me.data);
+    expect(parsed.user).toEqual({ id: 'contract-user', name: 'Contract user' });
+    expect(parsed.resources.countries).toEqual({
+      viewAny: true,
+      create: false,
+      deleteAny: false,
+      actions: {},
+      fields: {},
+    });
+    expect(parsed.resources.orders).toMatchObject({ viewAny: true, create: true });
+
+    const order = await dp.getOne({ resource: 'orders', id: 1 });
+    expect(getRecordAbilities(order.data)).toEqual({
+      view: true,
+      update: true,
+      delete: true,
+      actions: {},
+      fields: {},
+    });
+    const list = await dp.getList({ resource: 'countries' });
+    expect(list.data.map((row) => getRecordAbilities(row)?.update)).toEqual([false, false, false]);
+
+    // The policy answers 403 before the body is validated, as a FilaHttpError.
+    const denied = await dp
+      .create({ resource: 'countries', variables: { id: '', name: '' } })
+      .catch((error: unknown) => error);
+    expect(isFilaHttpError(denied) && denied.statusCode).toBe(403);
+    expect(isFilaHttpError(denied) && denied.code).toBe('forbidden');
   });
 });

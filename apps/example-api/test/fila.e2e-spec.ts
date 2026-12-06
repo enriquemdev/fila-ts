@@ -79,6 +79,8 @@ describe('FilaModule: products and orders (fila_test)', () => {
         active: true,
         createdAt: '2026-01-01T12:00:00.000Z',
         updatedAt: expect.any(String),
+        // Record abilities of the demo admin (docs/protocol.md §12.4); no `fields` in lists.
+        $abilities: { view: true, update: true, delete: true, actions: {} },
       });
 
       const page3 = await list<ProductJson>(PRODUCTS, { page: 3, perPage: 12 });
@@ -217,6 +219,8 @@ describe('FilaModule: products and orders (fila_test)', () => {
         active: true,
         createdAt: expect.any(String),
         updatedAt: expect.any(String),
+        // A single-record response always carries `fields` (docs/protocol.md §12.4).
+        $abilities: { view: true, update: true, delete: true, actions: {}, fields: {} },
       });
       expect(await prisma.product.count()).toBe(31);
     });

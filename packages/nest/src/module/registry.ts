@@ -13,6 +13,7 @@ import {
   type ResourceWhitelist,
 } from '@fila-ts/core';
 import type { AnyResourceServer, FilaModuleExtras } from '../contracts.ts';
+import { checkPolicy } from '../policy/policy.ts';
 import { createRecordSerializer, type RecordSerializer } from '../prisma/serialize.ts';
 import { createListQueryCompiler, type ListQueryCompiler } from '../query/compile.ts';
 import { isResourceServer } from './define-resource-server.ts';
@@ -109,6 +110,7 @@ export function buildRegistry(extras: Partial<FilaModuleExtras>): FilaRegistry {
         report(name, `hooks.${hook} must be a function`);
       }
     }
+    for (const issue of checkPolicy(server.resource, server.policy)) report(name, issue);
     if (
       server.listRecordAbilities !== undefined &&
       typeof server.listRecordAbilities !== 'boolean'

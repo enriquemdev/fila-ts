@@ -18,7 +18,7 @@ function startup(resource: Resources[number]) {
   return () =>
     FilaModule.forRoot({
       prisma,
-      getUser: () => ({ id: 'alice' }),
+      getUser: () => ({ id: 'alice', role: 'admin' as const }),
       resources: [customers, resource],
       metadata: filaMetadata,
     });

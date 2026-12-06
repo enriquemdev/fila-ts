@@ -164,6 +164,38 @@ defineResourceServer(orders, {
   is deleted.
 - `list` runs `findMany` + `count` in one `RepeatableRead` transaction, so `total` matches `data`.
 
+### Policies and `GET /_me`
+
+```ts
+defineResourceServer<typeof orders, AppUser>(orders, {
+  policy: {
+    before: (user) => (user.superAdmin ? true : undefined), // Gate::before
+    viewAny: () => true,
+    view: () => true,
+    create: (user) => user.role === 'admin',
+    update: (user) => user.role === 'admin',
+    delete: (user, order) => user.role === 'admin' && order.status === 'pending',
+    deleteAny: (user) => user.role === 'admin',
+    fields: { notes: (user) => user.role === 'admin' }, // opt-in field writes
+  },
+  listRecordAbilities: true, // default; false omits $abilities in lists
+});
+FilaModule.forRoot({ …, strictPolicies: false, describeUser: (user) => ({ id: user.id, name: user.name }) });
+```
+
+- Evaluated on every request with `checkAbility` (`@fila-ts/core`): **401 → 404 (route, id, scope) →
+  403 (policy) → 422 (body)**. Bodies of `create`/`update`/`bulk/delete` are validated in
+  `FilaResourceService`, after the policy, so a user without permission gets 403 for any body.
+- With a policy, a missing rule denies; without one everything is allowed unless `strictPolicies`.
+  `fields` is opt-in (denied keys are dropped before validation). The policy is checked at startup
+  (unknown rules, actions or fields → `ResourceDefinitionError`).
+- `options/:relation` needs `viewAny || create` on the parent and `viewAny` on the target; bulk delete
+  needs `deleteAny` and deletes (and counts) only the records `delete` allows.
+- Records carry `$abilities` (lists unless `listRecordAbilities: false`; `get`/`create`/`update`
+  always, with `fields`). `GET /{path}/_me` answers `{ user, resources }` (`meResponseSchema`): the
+  known keys of `describeUser` and the resource abilities of every resource with a controller.
+- Rules are called with the record as the API returns it; keep them cheap (they run per row in lists).
+
 ### Endpoints
 
 Under `/{globalPrefix}/{path}/{resource}` (e.g. `/api/admin/orders`):

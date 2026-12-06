@@ -204,8 +204,9 @@ export interface ResourceServerOptions<R extends AnyResource, TUser, TWhere exte
   scope?: ResourceScope<TUser, TWhere>;
   hooks?: ResourceHooks<R, TUser>;
   /**
-   * WP2.0 contract, enforced from WP2.1 (`defineResourceServer` rejects it until then): who may do
-   * what (docs/protocol.md §12). Evaluated on every request; the client only sees the abilities.
+   * Who may do what (docs/protocol.md §12; enforced since WP2.1). Evaluated on every request; the
+   * client only sees the abilities. A plain object with own properties (checked at startup: an
+   * unknown rule, action or field is a `ResourceDefinitionError`).
    */
   policy?: ResourcePolicy<R, TUser>;
   /**
@@ -214,7 +215,7 @@ export interface ResourceServerOptions<R extends AnyResource, TUser, TWhere exte
    */
   actions?: ActionHandlers<R, TUser>;
   /**
-   * WP2.0 contract (read from WP2.1): whether list responses (`GET /:resource` and relation manager
+   * Whether list responses (`GET /:resource` and relation manager
    * lists) attach `$abilities` to each row (docs/protocol.md §12.4). Default `true`. Set `false`
    * to opt out on high-cost policies; single-record responses (`get`, `create`, `update`, row
    * `action`) always include `$abilities` + `fields`, and the UI falls back to optimistic row
@@ -280,15 +281,14 @@ export interface FilaModuleOptions<TUser = FilaUser> {
   /** Defaults: Prisma's (`maxWait` 2 s, `timeout` 5 s). */
   transaction?: FilaTransactionOptions;
   /**
-   * WP2.0 contract (read from WP2.1; rejected at startup until then): require every resource to
-   * declare a `policy` — resources without a policy deny operations instead of allowing
+   * Require every resource to declare a `policy` (WP2.1) — resources without a policy deny operations instead of allowing
    * (docs/protocol.md §12.2). Resources *with* a policy always fail closed on missing operation or
    * action rules regardless of this flag (`policy.fields` stays opt-in). Default `false`.
    */
   strictPolicies?: boolean;
   /**
-   * WP2.0 contract (read from WP2.1): the `user` of `GET /_me`. Only what it returns is sent, never
-   * the user object itself. Default: `{}`.
+   * The `user` of `GET /_me` (WP2.1). Only its known keys (`id`, `name`, `email`, `avatarUrl`) are
+   * sent, never the user object itself; an invalid value (`meUserSchema`) is a 500. Default: `{}`.
    */
   describeUser?: (user: TUser) => Awaitable<MeUser>;
 }

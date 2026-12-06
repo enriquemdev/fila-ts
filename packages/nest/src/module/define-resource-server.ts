@@ -2,8 +2,8 @@ import type { AnyResource } from '@fila-ts/core';
 import type { FilaUser, ResourceServer, ResourceServerOptions, WhereInput } from '../contracts.ts';
 
 /**
- * The server half of a resource: its `scope`, hooks and whether `FilaModule` generates its
- * controller (docs/protocol.md §11). Lives in the API, never in the shared resource package.
+ * The server half of a resource: its `scope`, hooks, `policy` and whether `FilaModule` generates its
+ * controller (docs/protocol.md §11, §12). Lives in the API, never in the shared resource package.
  *
  * ```ts
  * export const orderServer = defineResourceServer<typeof orders, AppUser, Prisma.OrderWhereInput>(
@@ -23,17 +23,12 @@ export function defineResourceServer<
   resource: R,
   options: ResourceServerOptions<R, NoInfer<TUser>, NoInfer<TWhere>> = {},
 ): ResourceServer<R, TUser, TWhere> {
-  // Fase 2 contracts (WP2.0) without an implementation yet: fail loudly instead of ignoring a
-  // policy the host believes is enforced.
-  for (const [key, lane] of [
-    ['policy', 'WP2.1'],
-    ['actions', 'WP2.2'],
-  ] as const) {
-    if (options[key] !== undefined) {
-      throw new Error(
-        `defineResourceServer(${resource.name}): \`${key}\` is not implemented yet (${lane}); it would be ignored`,
-      );
-    }
+  // Fase 2 contract (WP2.0) without an implementation yet: fail loudly instead of ignoring
+  // handlers the host believes are wired.
+  if (options.actions !== undefined) {
+    throw new Error(
+      `defineResourceServer(${resource.name}): \`actions\` is not implemented yet (WP2.2); it would be ignored`,
+    );
   }
   return Object.freeze({
     kind: 'resourceServer',
@@ -47,6 +42,9 @@ export function defineResourceServer<
           ),
         }
       : {}),
+    // Kept as is (not copied): rules are called with the policy as `this`. Checked at startup
+    // (`buildRegistry`), enforced on every request (docs/protocol.md §12).
+    ...(options.policy === undefined ? {} : { policy: options.policy }),
     ...(options.listRecordAbilities === undefined
       ? {}
       : { listRecordAbilities: options.listRecordAbilities }),

@@ -82,6 +82,13 @@ export * from './layout/states.tsx';
 export * from './layout/types.ts';
 export * from './layout/user-menu.tsx';
 // Panel (WP1.3): <FilaPanel> (Refine + resources + views registry) and its hooks.
+// Abilities (WP2.1): GET /_me in the panel; `abilityChecker` and `getRecordAbilities` come from core.
+export {
+  FILA_ME_QUERY_KEY,
+  type FilaAbilities,
+  type FilaAbilitiesStatus,
+  useAbilities,
+} from './panel/abilities.tsx';
 export {
   defaultBreadcrumbLabels,
   defaultBreadcrumbs,
@@ -152,6 +159,7 @@ export type {
 // Routing (WP1.3): the catch-all page and route helpers.
 export { FilaPage, type FilaPageProps } from './routing/fila-page.tsx';
 export { FilaView, type FilaViewProps } from './routing/fila-view.tsx';
+export { FilaForbidden, useRouteAccess } from './routing/route-access.tsx';
 export {
   createFilaUrls,
   type FilaNotFoundReason,

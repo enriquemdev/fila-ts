@@ -79,10 +79,9 @@ describe('Fase 2 server contracts', () => {
     expectTypeOf<ResourceServer<typeof invoices, User, object>>().toExtend<AnyResourceServer>();
   });
 
-  it('rejects policy and actions until WP2.1/WP2.2 implement them, and keeps listRecordAbilities', () => {
-    expect(() =>
-      defineResourceServer<typeof invoices, User>(invoices, { policy: { viewAny: () => true } }),
-    ).toThrow(/`policy` is not implemented yet \(WP2.1\)/);
+  it('keeps the policy (WP2.1), rejects actions until WP2.2 implements them, and keeps listRecordAbilities', () => {
+    const policy = { viewAny: () => true };
+    expect(defineResourceServer<typeof invoices, User>(invoices, { policy }).policy).toBe(policy);
     expect(() =>
       defineResourceServer<typeof invoices, User>(invoices, {
         actions: {

@@ -25,7 +25,9 @@ test.beforeEach(({ page }) => {
     }
   });
   page.on('request', (request) => {
-    if (request.url().includes('/api/admin/')) apiRequests.push(request);
+    // The panel's one `GET _me` per session (abilities, WP2.1) is not a page's data request.
+    const url = request.url();
+    if (url.includes('/api/admin/') && !url.includes('/api/admin/_me')) apiRequests.push(request);
   });
 });
 test.afterEach(() => {
