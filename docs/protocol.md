@@ -399,8 +399,10 @@ FilaModule.forRoot({
 });
 ```
 
-- `getUser` es **obligatorio** en `FilaModuleOptions`. Si devuelve `null`/`undefined`, la petición termina
-  con 401 `unauthorized` antes de cualquier otro trabajo (no se parsea el query ni se toca la base de datos).
+- `getUser` es **obligatorio** en `FilaModuleOptions`. Si devuelve un valor *falsy* (`null`, `undefined`, `false`, `0`, `''`, `NaN`), la petición termina
+  con 401 `unauthorized` antes de cualquier otro trabajo (no se parsea el query ni se toca la base de datos). Cualquier falsy, no solo `null`/`undefined`: el patrón de
+  Passport `req.isAuthenticated() && req.user` devuelve `false` sin sesión y NO debe entrar como usuario
+  (Gate F1 I2). Un valor truthy se acepta tal cual como usuario.
 - Si lanza, el error se propaga (una `HttpException` conserva su status; lo demás es 500).
 - No existe un modo "público". Una demo que quiera el panel abierto escribe `getUser: () => ({ id: 'demo' })`
   y esa decisión queda a la vista en su código.

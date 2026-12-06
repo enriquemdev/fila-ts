@@ -15,7 +15,7 @@ const JSON_TYPE = /^application\/json\s*(?:;|$)/i;
 
 /**
  * Runs first on every generated endpoint (docs/protocol.md §1, §11.1):
- * 1. `getUser`: no user → 401 `unauthorized` before any other work (it fails closed; whatever it
+ * 1. `getUser`: no user (any falsy value) → 401 `unauthorized` before any other work (it fails closed; whatever it
  *    throws propagates);
  * 2. a request with a body must be JSON → 415 `unsupported_media_type`.
  */
@@ -27,7 +27,9 @@ export class FilaGuard implements CanActivate {
     const request = context.switchToHttp().getRequest<FilaRequest & object>();
     markFilaRequest(request);
     const user = await this.options.getUser(context);
-    if (user === null || user === undefined) {
+    // Any falsy value fails closed, not only null/undefined: `req.isAuthenticated() && req.user`
+    // returns `false` without a session (docs/protocol.md §11.1, Gate F1 I2).
+    if (!user) {
       throw filaHttpError(filaError('unauthorized', 'Authentication required'));
     }
     setRequestUser(request, user);
