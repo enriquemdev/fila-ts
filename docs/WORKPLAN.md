@@ -518,6 +518,13 @@ En cadena:
 - revisión global final (subtarea Opus nueva) sobre `main`, centrada en seguridad de la whitelist y la validación;
 - actualizar PLAN.md: qué patrones se repiten y qué debería volverse DSL.
 
+#### Gate F1 (2026-12-06) — pasado
+Dos revisiones globales independientes sobre `main` @0f7e221, una por familia de modelos ([`F1-gate-claude.md`](reviews/F1-gate-claude.md), [`F1-gate-gemini.md`](reviews/F1-gate-gemini.md)). Veredicto de ambas: **pasa con condiciones**, sin bloqueantes; ~130 ataques HTTP sin saltarse la whitelist ni el `scope`. Condiciones cerradas antes de abrir la Fase 2 (secciones "Correcciones" de cada informe):
+- FK escrita sin `belongsTo` declarado y nulabilidad zod ≠ BD hacen fallar el arranque; `FilaGuard` falla cerrado ante cualquier valor falsy de `getUser`.
+- 401 antes que 404 bajo el prefijo admin (controlador de fallback) y antes del body parser con `FilaAuthMiddleware` (opt-in, instalado en el ejemplo); P2002 solo nombra campos escribibles del resource (cierra WP1.2 N2); `FormField.disabled` documentado como solo visual, con aviso en desarrollo.
+- La tabla no genera peticiones que el servidor rechace (tope `MAX_IN_VALUES` y `MAX_FILTERS_PARAM_LENGTH`); un 422 solo con `_form` no dice "fix the highlighted fields".
+- Abiertos, no bloqueantes: U2 (`prepublishOnly`, Fase 3), `exclude` del prefijo global, nits de WP1.5/WP1.7 listados en sus informes.
+
 ## 7. Fase 2 — Paridad con el núcleo de Filament
 
 Se detalla en briefs al cerrar la Fase 1, porque depende de lo aprendido. Orden y lanes previstos:
