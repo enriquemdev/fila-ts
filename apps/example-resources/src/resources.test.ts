@@ -5,6 +5,8 @@
 import {
   type AnyResource,
   deriveWhitelist,
+  getFieldMeta,
+  getModelMeta,
   type InferCreateData,
   type InferId,
   type InferRecord,
@@ -94,10 +96,14 @@ describe('example resources against the real schema', () => {
   it.each(exampleResources.map((resource) => [resource.name, resource] as const))(
     '%s: every schema field matches the nullability of its column',
     (_name, resource: AnyResource) => {
-      const model = metadata.models[resource.model];
-      const keys = Object.keys(resource.schema.shape).filter((key) => model.fields[key]);
-      expect(keys.length).toBeGreaterThan(0);
-      for (const key of keys) {
+      const model = getModelMeta(metadata, resource.model);
+      if (!model) throw new Error(`model ${resource.model} is missing from the metadata`);
+      const columns = Object.keys(resource.schema.shape).flatMap((key) => {
+        const column = getFieldMeta(model, key);
+        return column ? [column] : [];
+      });
+      expect(columns.length).toBeGreaterThan(0);
+      for (const column of columns) {
         const flipped: ModelMetadata = {
           ...metadata,
           models: {
@@ -106,13 +112,13 @@ describe('example resources against the real schema', () => {
               ...model,
               fields: {
                 ...model.fields,
-                [key]: { ...model.fields[key], isRequired: !model.fields[key].isRequired },
+                [column.name]: { ...column, isRequired: !column.isRequired },
               },
             },
           },
         };
-        expect(() => deriveWhitelist(resource, flipped), `${resource.name}.${key}`).toThrow(
-          new RegExp(`schema: "${key}" is (nullable|optional)`),
+        expect(() => deriveWhitelist(resource, flipped), `${resource.name}.${column.name}`).toThrow(
+          new RegExp(`schema: "${column.name}" is (nullable|optional)`),
         );
       }
     },
