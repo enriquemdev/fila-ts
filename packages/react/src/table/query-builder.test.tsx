@@ -383,7 +383,7 @@ describe('QueryBuilder nested AND/OR groups and MAX_FILTER_DEPTH', () => {
 
     // Add nested OR group (at depth 2; its conditions sit at depth 3 = MAX_FILTER_DEPTH)
     await u.click(within(dialog).getByRole('button', { name: 'Add group' }));
-    const group = within(dialog).getByRole('group', { name: 'Filter group' });
+    const group = within(dialog).getByRole('group', { name: 'Group 2' });
     // Cannot add another subgroup inside depth-2 group because depth 4 > MAX_FILTER_DEPTH.
     expect(within(group).queryByRole('button', { name: 'Add group' })).toBeNull();
 
@@ -549,5 +549,133 @@ describe('QueryBuilder protocol limits and validation (Gate F1 Gemini I4)', () =
     expect(
       result.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.html).join(' | ')}`),
     ).toEqual([]);
+  });
+});
+
+describe('QueryBuilder accessibility and commit guards (WP2.8 review N2–N6)', () => {
+  const twoConditions: ConditionalFilter = {
+    operator: 'and',
+    value: [
+      { field: 'stock', operator: 'eq', value: 1 },
+      { field: 'stock', operator: 'eq', value: 2 },
+    ],
+  };
+
+  it('names each condition as a group with fixed control names (N2)', async () => {
+    render(<Harness initialValue={twoConditions} />);
+    const dialog = await openBuilder(user());
+    const second = within(dialog).getByRole('group', { name: 'Condition 2' });
+    expect(within(second).getByRole('combobox', { name: 'Field' })).toBeTruthy();
+    expect(within(second).getByRole('combobox', { name: 'Operator' })).toBeTruthy();
+    expect(within(second).getByRole('textbox', { name: 'Value' })).toBeTruthy();
+    expect(within(second).getByRole('button', { name: 'Remove condition 2' })).toBeTruthy();
+    expect(within(dialog).getByRole('button', { name: 'Remove condition 1' })).toBeTruthy();
+  });
+
+  it('links the row error to its input (N3)', async () => {
+    render(<Harness />);
+    const u = user();
+    const dialog = await openBuilder(u);
+    await u.click(within(dialog).getByRole('button', { name: 'Add condition' }));
+    const row = within(dialog).getByRole('group', { name: 'Condition 1' });
+    await pickSelectOption(u, row, /^Field/, 'Stock');
+    const input = within(row).getByRole('textbox', { name: 'Value' });
+    await u.type(input, 'x{Enter}');
+    const alert = await within(dialog).findByRole('alert');
+    expect(input.getAttribute('aria-invalid')).toBe('true');
+    expect(input.getAttribute('aria-describedby')).toBe(alert.id);
+    expect(alert.id).not.toBe('');
+  });
+
+  it('moves focus to the new row, and never to body after removing one (N3)', async () => {
+    render(<Harness initialValue={twoConditions} />);
+    const u = user();
+    const dialog = await openBuilder(u);
+
+    await u.click(within(dialog).getByRole('button', { name: 'Remove condition 2' }));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        within(dialog).getByRole('button', { name: 'Remove condition 1' }),
+      ),
+    );
+
+    await u.click(within(dialog).getByRole('button', { name: 'Remove condition 1' }));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        within(dialog).getByRole('button', { name: 'Add condition' }),
+      ),
+    );
+
+    await u.click(within(dialog).getByRole('button', { name: 'Add condition' }));
+    const row = within(dialog).getByRole('group', { name: 'Condition 1' });
+    await waitFor(() =>
+      expect(document.activeElement).toBe(within(row).getByRole('combobox', { name: 'Field' })),
+    );
+  });
+
+  it('picks a single relation value with radios for eq (N4)', async () => {
+    const onChange = vi.fn();
+    render(<Harness onChange={onChange} />);
+    const u = user();
+    const dialog = await openBuilder(u);
+    await u.click(within(dialog).getByRole('button', { name: 'Add condition' }));
+    const row = within(dialog).getByRole('group', { name: 'Condition 1' });
+    await pickSelectOption(u, row, /^Field/, 'Customer id');
+    await pickSelectOption(u, row, /^Operator/, QUERY_BUILDER_OPERATOR_LABELS.eq);
+    await u.click(within(row).getByRole('button', { name: /^Value/ }));
+    const popup = await screen.findByRole('dialog', { name: 'Customer id' });
+    expect(await within(popup).findByRole('radiogroup', { name: 'Customer id' })).toBeTruthy();
+    expect(within(popup).queryByRole('checkbox')).toBeNull();
+    await u.click(within(popup).getByRole('radio', { name: 'Grace Hopper' }));
+    await waitFor(() =>
+      expect(onChange.mock.lastCall?.[0]).toEqual({
+        operator: 'and',
+        value: [{ field: 'customerId', operator: 'eq', value: 2 }],
+      }),
+    );
+  });
+
+  it('refuses a change that only passes the limits once the quick filters count (N5a)', async () => {
+    // A tree exactly at MAX_FILTERS_PARAM_LENGTH after the added condition; the active quick
+    // filter pushes the combined `?filters=` over it.
+    const added = { field: 'title', operator: 'eq' as const, value: 'b'.repeat(60) };
+    const pad = (n: number): Filter => ({
+      field: 'title',
+      operator: 'contains',
+      value: 'a'.repeat(n),
+    });
+    const lengthOf = (conditions: Filter[]) =>
+      JSON.stringify([{ operator: 'and', value: [...conditions, added] }]).length;
+    const conditions: Filter[] = [];
+    for (;;) {
+      const room = MAX_FILTERS_PARAM_LENGTH - lengthOf([...conditions, pad(0)]);
+      if (room <= MAX_STRING_LENGTH) {
+        conditions.push(pad(room));
+        break;
+      }
+      const step = room - JSON.stringify(pad(0)).length - 1;
+      conditions.push(pad(Math.min(MAX_STRING_LENGTH, step)));
+    }
+    expect(lengthOf(conditions)).toBe(MAX_FILTERS_PARAM_LENGTH);
+
+    const onChange = vi.fn();
+    render(
+      <Harness
+        initialValue={{ operator: 'and', value: conditions }}
+        tableFilters={{ active: true }}
+        onChange={onChange}
+      />,
+    );
+    const u = user();
+    const dialog = await openBuilder(u);
+    await u.click(within(dialog).getByRole('button', { name: 'Add condition' }));
+    const row = within(dialog).getByRole('group', { name: `Condition ${conditions.length + 1}` });
+    await pickSelectOption(u, row, /^Operator/, QUERY_BUILDER_OPERATOR_LABELS.eq);
+    await u.click(within(row).getByRole('textbox', { name: 'Value' }));
+    await u.paste(added.value);
+    await u.keyboard('{Enter}');
+
+    expect(onChange).not.toHaveBeenCalled();
+    expect(within(dialog).getByRole('status').textContent).toMatch(/Filter limit reached/i);
   });
 });

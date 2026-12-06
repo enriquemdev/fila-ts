@@ -88,6 +88,7 @@ const products = defineResource('products', {
       { type: 'boolean', field: 'active' },
     ],
     filters: [{ type: 'ternary', field: 'active', trueLabel: 'Active', falseLabel: 'Inactive' }],
+    queryBuilder: ['stock'],
     search: ['name'],
     defaultSort: [{ field: 'name', order: 'asc' }],
     perPageOptions: [2, 10],
@@ -238,6 +239,22 @@ describe('ResourceTable mounted in FilaPanel', () => {
     expect(
       within(grid).getByRole('columnheader', { name: 'Stock' }).getAttribute('aria-sort'),
     ).toBe('none');
+  });
+
+  it('goes back to page 1 when the query builder changes (review WP2.8 N5d)', async () => {
+    renderTable('?page=2');
+    const grid = await table();
+    await within(grid).findByRole('link', { name: 'Product 3' });
+    const u = user();
+    await u.click(screen.getByRole('button', { name: /^Filters/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Advanced filters' });
+    await u.click(within(dialog).getByRole('button', { name: 'Add condition' }));
+    await u.type(within(dialog).getByRole('textbox', { name: 'Value' }), '10{Enter}');
+    await waitFor(() => {
+      const url = new URL(window.location.href);
+      expect(url.searchParams.get('filters')).not.toBeNull();
+      expect(url.searchParams.get('page')).toBeNull();
+    });
   });
 
   it('ignores the query of another page and canonicalizes a dirty URL it navigates to (review WP1.5 I6)', async () => {
