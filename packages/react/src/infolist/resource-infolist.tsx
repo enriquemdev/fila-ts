@@ -11,6 +11,7 @@ import {
 } from '@fila-ts/core';
 import { useMemo } from 'react';
 import type { FilaIconRegistry } from '../layout/icon-registry.tsx';
+import { closureNodeVisibility, evaluateVisible } from '../schema/form-state.ts';
 import { hasSurfaceLayout, SchemaRenderer } from '../schema/schema-renderer.tsx';
 import { DEFAULT_TABLE_LOCALE } from '../table/format.ts';
 import { Card, CardContent } from '../ui/card.tsx';
@@ -59,6 +60,8 @@ export function ResourceInfolist({
     [can, record],
   );
 
+  const isEntryVisible = (entry: InfolistEntry) => evaluateVisible(entry.visible, context);
+
   const schema = resource.infolist.schema as readonly FormRootNode<
     InfolistEntry,
     InfolistContext<AnyValues>
@@ -70,20 +73,22 @@ export function ResourceInfolist({
   const rendered = (
     <SchemaRenderer
       nodes={schema}
-      context={context}
+      isNodeVisible={closureNodeVisibility(context, isEntryVisible)}
       columns={hasAnyLayout ? undefined : { default: 1, sm: 2 }}
       icons={icons}
       className={surfaceLayout ? className : undefined}
       getLeafKey={(entry, index) => `${entry.field}-${index}`}
-      renderLeaf={(entry) => (
-        <InfolistEntryView
-          resource={resource}
-          entry={entry}
-          record={record}
-          context={context}
-          locale={locale}
-        />
-      )}
+      renderLeaf={(entry) =>
+        isEntryVisible(entry) && (
+          <InfolistEntryView
+            resource={resource}
+            entry={entry}
+            record={record}
+            context={context}
+            locale={locale}
+          />
+        )
+      }
     />
   );
 

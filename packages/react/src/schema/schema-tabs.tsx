@@ -1,25 +1,19 @@
 'use client';
 
 import { Tabs } from '@base-ui/react/tabs';
-import {
-  type FormRootNode,
-  flattenSchema,
-  type SchemaNode,
-  type TabNode,
-  type TabsNode,
-} from '@fila-ts/core';
+import type { SchemaNode, TabNode, TabsNode } from '@fila-ts/core';
 import { cn } from 'cn';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import type { FilaIconRegistry } from '../layout/icon-registry.tsx';
 import { Badge } from '../ui/badge.tsx';
-import { evaluateVisible } from './form-state.ts';
+import { leavesOf, type NodeVisibility } from './form-state.ts';
 import { gridColumnsClass } from './grid.ts';
 import { SchemaIcon } from './schema-icon.tsx';
 
 export interface SchemaTabsProps<L extends { readonly type: string }, C> {
   readonly node: TabsNode<L, C>;
   readonly nodeKey: string;
-  readonly context: C;
+  readonly isNodeVisible: NodeVisibility<L, C>;
   readonly getLeafId?: ((leaf: L) => string) | undefined;
   readonly errorLeafIds?: ReadonlySet<string> | undefined;
   readonly revealLeaf?: { readonly id: string; readonly seq: number } | null | undefined;
@@ -45,7 +39,7 @@ interface VisibleTab<L extends { readonly type: string }, C> {
 export function SchemaTabs<L extends { readonly type: string }, C>({
   node,
   nodeKey,
-  context,
+  isNodeVisible,
   getLeafId,
   errorLeafIds,
   revealLeaf,
@@ -56,19 +50,14 @@ export function SchemaTabs<L extends { readonly type: string }, C>({
   const visibleTabs = useMemo<VisibleTab<L, C>[]>(() => {
     const list: VisibleTab<L, C>[] = [];
     node.tabs.forEach((tab, index) => {
-      if (!evaluateVisible(tab.visible, context)) return;
+      const leaves = leavesOf(tab.schema);
+      if (!isNodeVisible(tab, leaves)) return;
       const key = tab.key ?? `${nodeKey}.tabs.${index}`;
-      let leafIds: Set<string> | null = null;
-      if (getLeafId) {
-        leafIds = new Set<string>();
-        for (const leaf of flattenSchema(tab.schema as readonly FormRootNode<L, C>[])) {
-          leafIds.add(getLeafId(leaf));
-        }
-      }
+      const leafIds = getLeafId ? new Set(leaves.map(getLeafId)) : null;
       list.push({ key, tab, leafIds });
     });
     return list;
-  }, [context, getLeafId, node.tabs, nodeKey]);
+  }, [getLeafId, isNodeVisible, node.tabs, nodeKey]);
 
   const [selectedKey, setSelectedKey] = useState<string>(() => visibleTabs[0]?.key ?? '');
   const lastRevealSeqRef = useRef<number | null>(null);

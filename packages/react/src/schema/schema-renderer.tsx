@@ -12,7 +12,7 @@ import {
 import { cn } from 'cn';
 import type { ReactNode } from 'react';
 import type { FilaIconRegistry } from '../layout/icon-registry.tsx';
-import { evaluateVisible } from './form-state.ts';
+import { leavesOf, type NodeVisibility } from './form-state.ts';
 import { columnSpanClass, gridColumnsClass } from './grid.ts';
 import { SchemaSection } from './schema-section.tsx';
 import { SchemaTabs } from './schema-tabs.tsx';
@@ -21,9 +21,12 @@ import { SchemaWizard, type SchemaWizardConfig } from './schema-wizard.tsx';
 export interface SchemaRendererProps<L extends { readonly type: string }, C> {
   /** Root schema nodes: leaves and/or layout nodes (`wizard` allowed only as the sole root). */
   readonly nodes: readonly FormRootNode<L, C>[];
-  /** Context passed to layout `visible` closures (`FormContext` or `InfolistContext`). */
-  readonly context: C;
-  /** Renders one leaf node. Return `null`/`undefined`/`false` to omit it from the grid. */
+  /**
+   * Whether a layout node, tab or wizard step is shown: `formNodeVisibility(states)` in forms
+   * (fixed-point field states), `closureNodeVisibility(context)` in infolists.
+   */
+  readonly isNodeVisible: NodeVisibility<L, C>;
+  /** Renders one leaf node. Return `null`/`undefined`/`false` to omit it (no empty grid cell). */
   readonly renderLeaf: (leaf: L, index: number) => ReactNode;
   /** Stable React key for a leaf node. */
   readonly getLeafKey: (leaf: L, index: number) => string;
@@ -86,7 +89,7 @@ function readColumnSpan(node: unknown): ColumnSpan | undefined {
  */
 export function SchemaRenderer<L extends { readonly type: string }, C>({
   nodes,
-  context,
+  isNodeVisible,
   renderLeaf,
   getLeafKey,
   getLeafId,
@@ -116,7 +119,7 @@ export function SchemaRenderer<L extends { readonly type: string }, C>({
       }
 
       const layout = node as LayoutNode<L, C>;
-      if (!evaluateVisible(layout.visible, context)) return;
+      if (!isNodeVisible(layout, leavesOf<L, C>([layout]))) return;
 
       const key = layout.key ?? position;
       const spanClass = columnSpanClass(layout.columnSpan);
@@ -167,7 +170,7 @@ export function SchemaRenderer<L extends { readonly type: string }, C>({
             <SchemaTabs
               node={layout}
               nodeKey={key}
-              context={context}
+              isNodeVisible={isNodeVisible}
               getLeafId={getLeafId}
               errorLeafIds={errorLeafIds}
               revealLeaf={revealLeaf}
@@ -196,7 +199,7 @@ export function SchemaRenderer<L extends { readonly type: string }, C>({
         <SchemaWizard
           node={wizardNode}
           nodeKey={key}
-          context={context}
+          isNodeVisible={isNodeVisible}
           getLeafId={getLeafId}
           errorLeafIds={errorLeafIds}
           revealLeaf={revealLeaf}

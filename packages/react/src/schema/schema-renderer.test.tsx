@@ -5,7 +5,7 @@ import { userEvent } from '@testing-library/user-event';
 import axe from 'axe-core';
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import { evaluateVisible, resolveClientFormState } from './form-state.ts';
+import { closureNodeVisibility, formNodeVisibility, resolveClientFormState } from './form-state.ts';
 import { SchemaRenderer } from './schema-renderer.tsx';
 
 interface DemoLeaf {
@@ -74,7 +74,7 @@ describe('SchemaRenderer', () => {
     const { rerender, container } = render(
       <SchemaRenderer
         nodes={nodes}
-        context={{ flags: {} }}
+        isNodeVisible={closureNodeVisibility({ flags: {} })}
         renderLeaf={renderDemoLeaf}
         getLeafKey={(l) => l.name}
         getLeafId={(l) => l.name}
@@ -112,7 +112,7 @@ describe('SchemaRenderer', () => {
     rerender(
       <SchemaRenderer
         nodes={nodes}
-        context={{ flags: {} }}
+        isNodeVisible={closureNodeVisibility({ flags: {} })}
         renderLeaf={renderDemoLeaf}
         getLeafKey={(l) => l.name}
         getLeafId={(l) => l.name}
@@ -152,7 +152,7 @@ describe('SchemaRenderer', () => {
     const { container } = render(
       <SchemaRenderer
         nodes={nodes}
-        context={{ flags: {} }}
+        isNodeVisible={closureNodeVisibility({ flags: {} })}
         renderLeaf={renderDemoLeaf}
         getLeafKey={(l) => l.name}
       />,
@@ -199,7 +199,7 @@ describe('SchemaRenderer', () => {
     const { rerender, container } = render(
       <SchemaRenderer
         nodes={nodes}
-        context={{ flags: { showNotes: true } }}
+        isNodeVisible={closureNodeVisibility({ flags: { showNotes: true } })}
         renderLeaf={renderDemoLeaf}
         getLeafKey={(l) => l.name}
         getLeafId={(l) => l.name}
@@ -230,7 +230,7 @@ describe('SchemaRenderer', () => {
     rerender(
       <SchemaRenderer
         nodes={nodes}
-        context={{ flags: { showNotes: true } }}
+        isNodeVisible={closureNodeVisibility({ flags: { showNotes: true } })}
         renderLeaf={renderDemoLeaf}
         getLeafKey={(l) => l.name}
         getLeafId={(l) => l.name}
@@ -247,7 +247,7 @@ describe('SchemaRenderer', () => {
     rerender(
       <SchemaRenderer
         nodes={nodes}
-        context={{ flags: { showNotes: false } }}
+        isNodeVisible={closureNodeVisibility({ flags: { showNotes: false } })}
         renderLeaf={renderDemoLeaf}
         getLeafKey={(l) => l.name}
         getLeafId={(l) => l.name}
@@ -296,7 +296,7 @@ describe('SchemaRenderer', () => {
     const { container } = render(
       <SchemaRenderer
         nodes={nodes}
-        context={{ flags: {} }}
+        isNodeVisible={closureNodeVisibility({ flags: {} })}
         renderLeaf={renderDemoLeaf}
         getLeafKey={(l) => l.name}
         getLeafId={(l) => l.name}
@@ -381,7 +381,7 @@ describe('SchemaRenderer', () => {
     render(
       <SchemaRenderer
         nodes={nodes}
-        context={{ flags: {} }}
+        isNodeVisible={closureNodeVisibility({ flags: {} })}
         renderLeaf={renderDemoLeaf}
         getLeafKey={(l) => l.name}
         wizard={{ validateStep, submitAction: <button type="submit">Done</button> }}
@@ -421,7 +421,7 @@ describe('SchemaRenderer', () => {
     render(
       <SchemaRenderer
         nodes={nodes}
-        context={{ flags: {} }}
+        isNodeVisible={closureNodeVisibility({ flags: {} })}
         renderLeaf={renderDemoLeaf}
         getLeafKey={(l) => l.name}
       />,
@@ -465,19 +465,27 @@ describe('resolveClientFormState', () => {
 
     expect(resolved.byName.get('role')?.writable).toBe(false);
     expect(resolved.byName.get('secret')?.visible).toBe(false);
-    expect(resolved.context.get('role')).toBe('editor');
     const adminSection = nodes[1];
-    if (adminSection && 'visible' in adminSection) {
-      expect(evaluateVisible(adminSection.visible, resolved.context)).toBe(false);
-    }
+    if (adminSection === undefined || !('schema' in adminSection)) throw new Error('fixture');
+    const visibility = formNodeVisibility(resolved);
+    expect(visibility(adminSection, [{ type: 'text', name: 'secret' }])).toBe(false);
 
-    // On edit, fixed point reverts `role` to the stored `record.role`.
+    // On edit, the fixed point reverts `role` to the stored `record.role`.
     const onEdit = resolveClientFormState(nodes, {
       operation: 'edit',
       values: { role: 'admin', secret: 'x' },
       record: { role: 'editor', secret: null },
     });
     expect(onEdit.byName.get('secret')?.visible).toBe(false);
-    expect(onEdit.context.get('role')).toBe('editor');
+
+    // A real admin value (writable role) opens the section.
+    const writable = resolveClientFormState([{ type: 'select', name: 'role' }, ...nodes.slice(1)], {
+      operation: 'create',
+      values: { role: 'admin' },
+      schema,
+    });
+    expect(formNodeVisibility(writable)(adminSection, [{ type: 'text', name: 'secret' }])).toBe(
+      true,
+    );
   });
 });

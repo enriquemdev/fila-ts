@@ -1,24 +1,27 @@
 /**
- * Client-side evaluation of schema visibility and fixed-point form state (`resolveFormState`).
+ * Visibility of schema nodes on the client (docs/protocol.md §14.2–§14.3, §15).
  *
- * Forms MUST evaluate closures through `resolveClientFormState`, which delegates to `@fila-ts/core`'s
- * `resolveFormState` (same bounded fixed point as server `applyFormRules`, docs/protocol.md §14.2)
- * and builds the matching fixed-point `FormContext` so layout containers (`section`, `grid`,
- * `fieldset`, `tabs`, `tab`, `step`) see the exact same effective values as leaves.
+ * - Forms evaluate their closures **only** through `@fila-ts/core`'s `resolveFormState` (the same
+ *   bounded fixed point as the server's `applyFormRules`, never `evaluateFormState`). A field's
+ *   state already folds in every container around it (section, grid, fieldset, tabs, tab, step), so
+ *   a layout node is shown when at least one field inside it is visible (`formNodeVisibility`):
+ *   container closures never run against unresolved values.
+ * - Infolists evaluate `visible` closures directly with their `InfolistContext`
+ *   (`closureNodeVisibility`): they are presentation only.
  */
 import {
-  type AnyValues,
   type Dynamic,
   type FieldState,
-  type FormContext,
+  type FormField,
+  type FormRootNode,
   type FormRuleInput,
   type FormRuleNodes,
-  formContext,
+  flattenSchema,
   resolveFormState,
+  type SchemaNode,
 } from '@fila-ts/core';
-import type { z } from 'zod';
 
-/** Evaluates a `Dynamic<boolean, C>` `visible` prop, failing closed on exceptions (protocol §14.3). */
+/** Evaluates a `Dynamic<boolean, C>` `visible` prop. Only `=== true` shows; a throw hides (§14.3). */
 export function evaluateVisible<C>(visible: Dynamic<boolean, C> | undefined, context: C): boolean {
   if (visible === undefined) return true;
   if (typeof visible !== 'function') return visible === true;
@@ -29,89 +32,59 @@ export function evaluateVisible<C>(visible: Dynamic<boolean, C> | undefined, con
   }
 }
 
-export interface ResolvedClientFormState {
-  readonly fields: readonly FieldState[];
-  readonly byName: ReadonlyMap<string, FieldState>;
-  /** Fixed-point `FormContext` with non-writable fields reverted to their fallback values. */
-  readonly context: FormContext<AnyValues, AnyValues>;
-}
+/**
+ * Decides whether a layout node, tab or wizard step is rendered, from its `visible` prop and the
+ * leaves inside it (in document order).
+ */
+export type NodeVisibility<L, C> = (
+  node: { readonly visible?: Dynamic<boolean, C> | undefined },
+  leaves: readonly L[],
+) => boolean;
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function setOwn(target: Record<string, unknown>, key: string, value: unknown): void {
-  Object.defineProperty(target, key, {
-    value,
-    enumerable: true,
-    writable: true,
-    configurable: true,
-  });
-}
-
-function extractSchemaDefaults(schema: FormRuleInput['schema']): Record<string, unknown> {
-  const defaults: Record<string, unknown> = {};
-  if (!schema || typeof schema !== 'object' || !('shape' in schema)) return defaults;
-  for (const [key, fieldSchema] of Object.entries(schema.shape)) {
-    try {
-      const parsed = (fieldSchema as z.ZodType).safeParse(undefined);
-      if (parsed.success && parsed.data !== undefined) {
-        setOwn(defaults, key, parsed.data);
-      }
-    } catch {
-      // Ignore throwing defaults; validation reports them.
-    }
-  }
-  return defaults;
+/** The leaves under some schema nodes (helper for `NodeVisibility` callers). */
+export function leavesOf<L extends { readonly type: string }, C>(
+  nodes: readonly SchemaNode<L, C>[],
+): L[] {
+  return flattenSchema(nodes as readonly FormRootNode<L, C>[]);
 }
 
 /**
- * Evaluates form fields with `@fila-ts/core`'s `resolveFormState` (bounded fixed point, never
- * `evaluateFormState`) and derives the fixed-point `FormContext` for layout containers.
+ * Node visibility from `visible` closures (infolists, previews). With `isLeafVisible`, a node whose
+ * leaves are all hidden is hidden too (no empty cards or tabs).
+ */
+export function closureNodeVisibility<L, C>(
+  context: C,
+  isLeafVisible?: (leaf: L) => boolean,
+): NodeVisibility<L, C> {
+  return (node, leaves) =>
+    evaluateVisible(node.visible, context) &&
+    (isLeafVisible === undefined || leaves.some((leaf) => isLeafVisible(leaf)));
+}
+
+/** The resolved field states of a form, by name. */
+export interface ResolvedClientFormState {
+  readonly fields: readonly FieldState[];
+  readonly byName: ReadonlyMap<string, FieldState>;
+}
+
+/**
+ * Evaluates a form's fields with `resolveFormState` (fixed point; a non-writable value never counts
+ * for its dependents), indexed by field name.
  */
 export function resolveClientFormState(
   nodes: FormRuleNodes,
   input: FormRuleInput,
 ): ResolvedClientFormState {
   const fields = resolveFormState(nodes, input);
-  const byName = new Map<string, FieldState>();
-  for (const field of fields) {
-    byName.set(field.name, field);
-  }
+  return { fields, byName: new Map(fields.map((field) => [field.name, field])) };
+}
 
-  const effectiveValues: Record<string, unknown> = {};
-  if (isPlainRecord(input.values)) {
-    for (const key of Object.keys(input.values)) {
-      setOwn(effectiveValues, key, input.values[key]);
-    }
-  }
-
-  const record = isPlainRecord(input.record) ? input.record : undefined;
-  const schemaDefaults = input.operation === 'edit' ? {} : extractSchemaDefaults(input.schema);
-
-  if (input.operation !== 'edit') {
-    for (const key of Object.keys(schemaDefaults)) {
-      if (!Object.hasOwn(effectiveValues, key) || effectiveValues[key] === undefined) {
-        setOwn(effectiveValues, key, schemaDefaults[key]);
-      }
-    }
-  }
-
-  for (const field of fields) {
-    if (field.writable) continue;
-    if (input.operation === 'edit') {
-      if (record && Object.hasOwn(record, field.name)) {
-        setOwn(effectiveValues, field.name, record[field.name]);
-      } else {
-        delete effectiveValues[field.name];
-      }
-    } else if (Object.hasOwn(schemaDefaults, field.name)) {
-      setOwn(effectiveValues, field.name, schemaDefaults[field.name]);
-    } else {
-      delete effectiveValues[field.name];
-    }
-  }
-
-  const context = formContext({ ...input, values: effectiveValues, schema: undefined });
-  return { fields, byName, context };
+/**
+ * Node visibility of a form: shown when any field inside is visible in `state` (the field states
+ * already include every container's `visible` at the fixed point).
+ */
+export function formNodeVisibility<C>(
+  state: ResolvedClientFormState,
+): NodeVisibility<FormField, C> {
+  return (_node, leaves) => leaves.some((leaf) => state.byName.get(leaf.name)?.visible === true);
 }

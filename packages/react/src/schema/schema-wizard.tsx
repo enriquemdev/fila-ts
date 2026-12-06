@@ -1,12 +1,6 @@
 'use client';
 
-import {
-  type FormRootNode,
-  flattenSchema,
-  type SchemaNode,
-  type WizardNode,
-  type WizardStep,
-} from '@fila-ts/core';
+import type { SchemaNode, WizardNode, WizardStep } from '@fila-ts/core';
 import { cn } from 'cn';
 import { CheckIcon, ChevronLeftIcon, ChevronRightIcon } from 'lucide-react';
 import {
@@ -22,7 +16,7 @@ import type { FilaIconRegistry } from '../layout/icon-registry.tsx';
 import { Badge } from '../ui/badge.tsx';
 import { Button } from '../ui/button.tsx';
 import { Card, CardContent, CardFooter, CardHeader } from '../ui/card.tsx';
-import { evaluateVisible } from './form-state.ts';
+import { leavesOf, type NodeVisibility } from './form-state.ts';
 import { gridColumnsClass } from './grid.ts';
 import { SchemaIcon } from './schema-icon.tsx';
 
@@ -59,7 +53,7 @@ export interface SchemaWizardConfig<L> {
 export interface SchemaWizardProps<L extends { readonly type: string }, C> {
   readonly node: WizardNode<L, C>;
   readonly nodeKey: string;
-  readonly context: C;
+  readonly isNodeVisible: NodeVisibility<L, C>;
   readonly getLeafId?: ((leaf: L) => string) | undefined;
   readonly errorLeafIds?: ReadonlySet<string> | undefined;
   readonly revealLeaf?: { readonly id: string; readonly seq: number } | null | undefined;
@@ -85,7 +79,7 @@ interface VisibleStep<L extends { readonly type: string }, C> {
 export function SchemaWizard<L extends { readonly type: string }, C>({
   node,
   nodeKey,
-  context,
+  isNodeVisible,
   getLeafId,
   errorLeafIds,
   revealLeaf,
@@ -97,20 +91,14 @@ export function SchemaWizard<L extends { readonly type: string }, C>({
   const visibleSteps = useMemo<VisibleStep<L, C>[]>(() => {
     const list: VisibleStep<L, C>[] = [];
     node.steps.forEach((step, index) => {
-      if (!evaluateVisible(step.visible, context)) return;
+      const leaves = leavesOf(step.schema);
+      if (!isNodeVisible(step, leaves)) return;
       const key = step.key ?? `${nodeKey}.steps.${index}`;
-      const leaves = flattenSchema(step.schema as readonly FormRootNode<L, C>[]);
-      let leafIds: Set<string> | null = null;
-      if (getLeafId) {
-        leafIds = new Set<string>();
-        for (const leaf of leaves) {
-          leafIds.add(getLeafId(leaf));
-        }
-      }
+      const leafIds = getLeafId ? new Set(leaves.map(getLeafId)) : null;
       list.push({ key, step, leaves, leafIds });
     });
     return list;
-  }, [context, getLeafId, node.steps, nodeKey]);
+  }, [getLeafId, isNodeVisible, node.steps, nodeKey]);
 
   const [selectedKey, setSelectedKey] = useState<string>(() => visibleSteps[0]?.key ?? '');
   const [validating, setValidating] = useState(false);

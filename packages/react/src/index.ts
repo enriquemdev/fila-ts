@@ -172,7 +172,11 @@ export {
 } from './routing/routes.ts';
 // ── Schema layouts (WP2.3): shared SchemaNode renderer for forms, infolists and action modals ───
 export {
+  closureNodeVisibility,
   evaluateVisible,
+  formNodeVisibility,
+  leavesOf,
+  type NodeVisibility,
   type ResolvedClientFormState,
   resolveClientFormState,
 } from './schema/form-state.ts';
