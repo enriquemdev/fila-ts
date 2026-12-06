@@ -16,7 +16,7 @@ const shell = { themeToggle: { mode: 'menu' } } as const;
 
 /**
  * The generic panel: the shell (sidebar, header, breadcrumbs) is `FilaPanel`'s default layout, its
- * navigation comes from the resources' `navigation` metadata (group "Shop", sort, icon keys), and
+ * navigation comes from the resources' `navigation` metadata (groups "Shop" and "Settings", sort, icon keys), and
  * the sidebar state comes from the cookie read in `layout.tsx`. No `authProvider` yet: no user
  * menu.
  */

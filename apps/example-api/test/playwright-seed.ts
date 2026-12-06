@@ -44,7 +44,7 @@ const customers = [
 ];
 
 await prisma.$executeRawUnsafe(
-  'TRUNCATE TABLE "OrderItem", "Order", "Customer" RESTART IDENTITY CASCADE',
+  'TRUNCATE TABLE "OrderItem", "Order", "Product", "Customer", "User" RESTART IDENTITY CASCADE',
 );
 await prisma.customer.createMany({ data: customers });
 console.log(`Seeded ${customers.length} customers into fila_test`);

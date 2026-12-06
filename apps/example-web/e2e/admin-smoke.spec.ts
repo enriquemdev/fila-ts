@@ -17,7 +17,8 @@ test.beforeEach(({ page }) => {
   browserErrors = [];
   page.on('pageerror', (error) => browserErrors.push(`pageerror: ${error.message}`));
   page.on('console', (message) => {
-    if (message.type() === 'error' && !message.text().startsWith('Failed to load resource')) {
+    // No 4xx/5xx is expected in this happy path: a failed request must fail the test too.
+    if (message.type() === 'error') {
       browserErrors.push(`console.error: ${message.text()}`);
     }
   });

@@ -2,9 +2,9 @@ import { defineResource } from '@fila-ts/core';
 import { z } from 'zod';
 
 /**
- * Same rules as the hand-made WP0.2 schema (`apps/example-api/src/customers/customer.schema.ts`), so
- * WP1.7 can swap it without changing behaviour. NUL characters are rejected by the server for every
- * body (docs/protocol.md §5.1), so the schema does not repeat that check.
+ * Input rules of `customers` (the same ones the hand-made WP0.2 CRUD had). NUL characters are
+ * rejected by the server for every body (docs/protocol.md §5.1), so the schema does not repeat that
+ * check.
  */
 export const customerInput = z.object({
   name: z

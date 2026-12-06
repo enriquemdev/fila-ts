@@ -316,10 +316,11 @@ describe('admin customers (fila_test)', () => {
       expect(
         (await http().patch(`${BASE}/2`).send({ email: 'nope' }).expect(422)).body.errors,
       ).toEqual({ email: ['Invalid email address'] });
-      expect(
-        (await http().patch(`${BASE}/2`).send({ email: 'customer03@example.com' }).expect(422)).body
-          .errors,
-      ).toEqual({ email: [expect.any(String)] });
+      const dup = await http()
+        .patch(`${BASE}/2`)
+        .send({ email: 'customer03@example.com' })
+        .expect(422);
+      expect(dup.body).toMatchObject({ code: 'unique', errors: { email: [expect.any(String)] } });
       expect((await http().patch(`${BASE}/999`).send({ name: 'Ghost' }).expect(404)).body).toEqual({
         statusCode: 404,
         message: 'Customer not found',

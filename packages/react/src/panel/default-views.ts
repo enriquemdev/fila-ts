@@ -6,8 +6,8 @@ import { DefaultNotFound, PlaceholderHome, PlaceholderShow } from './placeholder
 import type { ResolvedFilaViews } from './views.ts';
 
 /**
- * Views used when neither `resourceViews` nor `views` of `FilaPanel` set one. WP1.5 replaces `list`
- * with `ResourceTable` and WP1.6 `create`/`edit` with `ResourceForm`.
+ * Views used when neither `resourceViews` nor `views` of `FilaPanel` set one: `ResourceTable` (list)
+ * and `ResourceForm` (create/edit). Only `home` and `show` are placeholders (infolists, Fase 2).
  */
 export const defaultViews: ResolvedFilaViews = {
   home: PlaceholderHome,
