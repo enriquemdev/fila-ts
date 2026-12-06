@@ -77,6 +77,10 @@ cualquier inconsistencia entre el resource y la base de datos es un error de arr
   confirma la metadata. La base de datos decide la nulabilidad, el tipo numérico (`Int` → `int`, `BigInt`,
   `Float`, `Decimal`) y los valores de los enums. `@db.Date` → `date`; el resto de `DateTime` → `datetime`.
   La clave primaria y las claves foráneas de `belongsTo` son `id` y usan el codec del resource (§8).
+- **Nulabilidad**: el cliente deriva su whitelist solo del schema zod; el servidor, de la base de datos.
+  Para que las dos sean iguales, la nulabilidad del `schema` (`.nullable()`/`.optional()`) DEBE coincidir con la
+  de la columna (`String?`): una discrepancia en cualquier sentido es un `ResourceDefinitionError` al arrancar
+  (Gate F1 I3).
 - Un path a través de una relación opcional (FK nullable) es nullable: sin registro relacionado, el atributo
   vale `NULL` a todos los efectos (§5.4).
 - Todo lo que no esté en la whitelist (campo, path, operador, relación, clave de orden) → 400.
@@ -426,6 +430,10 @@ excepciones:
   `update` del padre: el scope del destino no distingue "lo crean" de "lo referencian", WP1.2 I1): un id
   fuera de él → 422 en ese campo. Por eso un destino de `belongsTo` DEBE estar registrado
   en el módulo.
+- **Una clave foránea solo se escribe a través de un `belongsTo` declarado** (estructural, Gate F1 I1): con
+  metadata, una clave de `input`/`update` que sea la FK de una relación del modelo sin `belongsTo` que la
+  declare es un `ResourceDefinitionError` al arrancar ("declare `belongsTo` o quítela del input"). Así toda
+  FK aceptada en una escritura pasa por la comprobación del scope del destino (arriba).
 - `undefined` = sin restricción. Si lanza, la petición se aborta.
 - **Lecturas a través de una relación** (decisión v0, revisión WP1.0 I6): la relación embebida en el
   record (`customer: { id, name }`) y los filtros, el orden y la búsqueda por `rel.campo` aplican **solo
@@ -439,7 +447,11 @@ excepciones:
 `beforeCreate(data, ctx)`, `beforeUpdate(data, ctx + record)`, `afterSave(record, ctx)`,
 `beforeDelete(record, ctx)`, `afterDelete(record, ctx)` (los `mutateFormDataBefore*` y `after*` de las
 páginas de Filament). Se ejecutan dentro de la transacción de la escritura, después de validar. Los
-`before*` de escritura devuelven los datos a escribir y PUEDEN añadir columnas (`createdById`). Lanzar una
+`before*` de escritura devuelven los datos a escribir y PUEDEN añadir columnas (`createdById`). Lo que un
+hook añade o cambia **no se vuelve a validar**: las claves foráneas (y cualquier otra columna) que un hook
+escribe son responsabilidad del hook, que es código del host de confianza y corre dentro de la transacción;
+el servidor solo comprueba contra el scope del destino las FK que llegan en el cuerpo (Gate F1 I1). Si un hook
+deriva una FK de datos del cliente, debe comprobarla él (`tx` está en su contexto). Lanzar una
 `HttpException` aborta la escritura con ese status. El bulk delete ejecuta los hooks de delete por registro, en una sola transacción `RepeatableRead` (un
 cambio concurrente en un registro que los hooks ya vieron → 409 `conflict`, P2034); `afterDelete` solo se
 ejecuta para los registros que de verdad se borraron (si un `beforeDelete` saca uno del scope, no se borra

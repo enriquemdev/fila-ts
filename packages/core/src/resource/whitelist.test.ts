@@ -370,18 +370,17 @@ describe('deriveWhitelist · with metadata', () => {
     expect(issues(() => tickets, metadata)).toEqual([]);
   });
 
-  it('lets the database decide nullability and number kinds (I4)', () => {
+  it('lets the database decide number kinds (I4); nullability must agree (Gate F1 I3)', () => {
     const meta = withPersonFields({
-      name: { ...metadata.models.Person.fields.name, isRequired: false },
       score: { ...metadata.models.Person.fields.score, type: 'Decimal' },
     });
     const whitelist = deriveWhitelist(people, meta);
-    expect(whitelist.fields.get('name')).toMatchObject({
+    expect(whitelist.fields.get('score')).toMatchObject({ numberKind: 'decimal' });
+    expect(whitelist.fields.get('phone')).toMatchObject({
       nullable: true,
       operators: expect.arrayContaining(['null', 'nnull']),
     });
-    expect(whitelist.fields.get('score')).toMatchObject({ numberKind: 'decimal' });
-    expect(deriveWhitelist(people).fields.get('name')?.nullable).toBe(false);
+    expect(whitelist.fields.get('name')?.nullable).toBe(false);
   });
 
   it.each([
@@ -499,6 +498,83 @@ describe('deriveWhitelist · with metadata', () => {
     expect(issues(relation('assigneeId'), wrongTarget).join('\n')).toMatch(
       /points to Ticket in the database/,
     );
+  });
+
+  describe('foreign keys written without a belongsTo (Gate F1 I1)', () => {
+    const ticketsWith = (relations: boolean, input: z.ZodObject) =>
+      defineResource('tickets', {
+        model: 'Ticket',
+        recordTitle: 'title',
+        schema: z.object({
+          id: z.number().int(),
+          title: z.string(),
+          assigneeId: z.number().int().nullable(),
+        }),
+        input,
+        ...(relations
+          ? { relations: { assignee: belongsTo(() => people, { foreignKey: 'assigneeId' }) } }
+          : {}),
+        table: { columns: [] },
+      });
+    const withKey = z.object({ title: z.string(), assigneeId: z.number().int().nullable() });
+
+    it('rejects an input key that is the foreign key of an undeclared relation', () => {
+      expect(issues(() => ticketsWith(false, withKey), metadata)).toEqual([
+        expect.stringMatching(
+          /^input: "assigneeId" is the foreign key of relation "assignee" in the database; declare it with `belongsTo`/,
+        ),
+        // `update` defaults to the partial `input`.
+        expect.stringMatching(/^update: "assigneeId" is the foreign key of relation "assignee"/),
+      ]);
+    });
+
+    it('rejects it in update too', () => {
+      const resource = defineResource('tickets', {
+        model: 'Ticket',
+        schema: z.object({ id: z.number().int(), title: z.string() }),
+        input: z.object({ title: z.string() }),
+        update: z.object({ assigneeId: z.number().int() }),
+        table: { columns: [] },
+      });
+      expect(issues(() => resource, metadata)).toEqual([
+        expect.stringMatching(/^update: "assigneeId" is the foreign key of relation "assignee"/),
+      ]);
+    });
+
+    it('accepts it with the belongsTo declared, and without the key in input', () => {
+      expect(issues(() => ticketsWith(true, withKey), metadata)).toEqual([]);
+      expect(issues(() => ticketsWith(false, z.object({ title: z.string() })), metadata)).toEqual(
+        [],
+      );
+    });
+
+    it('does not check without metadata (the server always passes it)', () => {
+      expect(issues(() => ticketsWith(false, withKey))).toEqual([]);
+    });
+  });
+
+  describe('nullability must match the database (Gate F1 I3)', () => {
+    it('rejects a nullable schema field over a required column', () => {
+      const meta = withPersonFields({
+        phone: { ...metadata.models.Person.fields.phone, isRequired: true },
+      });
+      expect(issues(() => people, meta)).toContain(
+        'schema: "phone" is nullable in the schema but required in the database; remove `.nullable()`/`.optional()` or make the column optional',
+      );
+    });
+
+    it('rejects a non-nullable schema field over an optional column', () => {
+      const meta = withPersonFields({
+        name: { ...metadata.models.Person.fields.name, isRequired: false },
+      });
+      expect(issues(() => people, meta)).toEqual([
+        'schema: "name" is optional in the database but not nullable in the schema; add `.nullable()` (the record can carry null)',
+      ]);
+    });
+
+    it('is not an error without metadata, where the schema decides', () => {
+      expect(issues(() => people)).toEqual([]);
+    });
   });
 
   it('checks the id codec against the key type', () => {

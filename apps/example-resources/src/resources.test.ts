@@ -89,6 +89,35 @@ describe('example resources against the real schema', () => {
     },
   );
 
+  // Gate F1 I3: the client derives its whitelist from the zod schema, the server from the database;
+  // a resource whose nullability disagrees with the column does not start.
+  it.each(exampleResources.map((resource) => [resource.name, resource] as const))(
+    '%s: every schema field matches the nullability of its column',
+    (_name, resource: AnyResource) => {
+      const model = metadata.models[resource.model];
+      const keys = Object.keys(resource.schema.shape).filter((key) => model.fields[key]);
+      expect(keys.length).toBeGreaterThan(0);
+      for (const key of keys) {
+        const flipped: ModelMetadata = {
+          ...metadata,
+          models: {
+            ...metadata.models,
+            [resource.model]: {
+              ...model,
+              fields: {
+                ...model.fields,
+                [key]: { ...model.fields[key], isRequired: !model.fields[key].isRequired },
+              },
+            },
+          },
+        };
+        expect(() => deriveWhitelist(resource, flipped), `${resource.name}.${key}`).toThrow(
+          new RegExp(`schema: "${key}" is (nullable|optional)`),
+        );
+      }
+    },
+  );
+
   it('customers', () => {
     const whitelist = deriveWhitelist(customers, metadata);
     expect(summary(whitelist)).toEqual({
