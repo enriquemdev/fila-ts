@@ -388,6 +388,78 @@ infolist: {
   the row action (`defaultTableActions` does not add it). The record title appears in the heading and
   the breadcrumbs, with an Edit link.
 
+#### Custom actions
+
+An action is a button that runs server code: `row` (table row and view/edit header), `header` (list
+page header, no record) or `bulk` (bulk bar, on the selected rows). Normative rules:
+[`protocol.md`](protocol.md) §13. It takes three pieces.
+
+**1. The definition** (shared package): what the button is, its form and when it applies.
+
+```ts
+// apps/example-resources/src/orders.ts
+actions: ({ action }) => ({
+  markDelivered: action({
+    kind: 'row',
+    label: 'Mark delivered',
+    icon: 'truck',
+    color: 'success',
+    // Enforced on the server too: false → 403 (row/header) or the record is skipped (bulk).
+    visible: ({ record }) => record !== undefined && record.status !== 'delivered',
+    modal: { heading: 'Mark the order as delivered?', submitLabel: 'Mark delivered' },
+    form: z.object({ notes: z.string().trim().max(200).nullish() }), // → 422 under data.notes
+    fields: [{ type: 'textarea', name: 'notes', label: 'Delivery note' }], // same nodes as a form
+    successNotification: { title: 'Order delivered' }, // when the handler returns none
+  }),
+  exportSummary: action({ kind: 'header', label: 'Export summary', icon: 'file-text' }),
+  cancel: action({
+    kind: 'bulk',
+    color: 'danger',
+    confirmation: { title: 'Cancel the selected orders?', confirmLabel: 'Cancel orders' },
+    form: z.object({ reason: z.string().trim().min(3) }),
+    fields: [{ type: 'textarea', name: 'reason', required: true }],
+  }),
+}),
+```
+
+Other options: `tooltip`, `placement: { table, page }` (row actions; both by default),
+`fillForm(({ record }) => …)` (initial values) and `successNotification: false`. Without `form`, the
+body must not carry `data` (422).
+
+**2. The handlers** (API only). Every custom action needs one, or the API does not start
+(`missing handler`). They run inside the action's transaction (`tx`), after the scope, the policy,
+`visible` and the form were checked. A handler may return `{ notification, redirect }`; anything else
+is a 500.
+
+```ts
+// apps/example-api/src/fila/order-actions.ts
+export const orderActions: ActionHandlers<typeof orders, DemoUser> = {
+  markDelivered: async ({ tx, record, data }) => {
+    await tx.order.update({ where: { id: record.id }, data: { status: 'delivered' } });
+  },
+  exportSummary: async ({ tx }) => ({
+    notification: { status: 'info', title: `${await tx.order.count()} orders` },
+  }),
+  cancel: async ({ tx, records, data }) => { /* records: the allowed ones only */ },
+};
+
+defineResourceServer(orders, { policy: orderPolicy, actions: orderActions });
+```
+
+**3. Who may run it** (`policy.actions`): `(user)` for a header action,
+`(user, record)` for a row action, `{ any: (user) => …, record: (user, record) => … }` for a bulk action
+(`any` gates the request and the button; `record` filters, and denied records are `skipped`). A
+resource without `policy` allows every action (unless `strictPolicies`); with a `policy`, an action
+without a rule is denied (fail closed). `GET /_me` and the record's `$abilities.actions` carry the result, so the
+panel hides what is denied; the server answers 403 regardless.
+
+In the panel nothing else is needed: the list header, each row, the bulk bar and the view and edit
+headers show the actions that apply. After a run, the resource's lists and record pages read again,
+the notification is shown as plain text, and a `redirect` (`{ resource, view, id? }`) goes to that
+panel page. A row action whose record left the user's scope sends the page back to the list. A bulk
+run with skipped records says how many were skipped. A role without bulk actions sees no selection
+column.
+
 ### 3. Register it — one line
 
 ```ts
