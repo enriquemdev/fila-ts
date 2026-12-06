@@ -208,6 +208,36 @@ cerrar la puerta, pero **solo implementamos un ORM**.
 | `resolveView(slug)` + switch por resource | `react`: `FilaPage` (WP1.3) | Elegir la vista con los `params` de la ruta, **nunca** con `useResourceParams()` (WORKPLAN §5, desviación WP0.2) |
 | Schema zod duplicado en API y web, con un test que compara las dos copias | `core` | Una sola definición, importada por los dos lados |
 
+**Resultado (WP1.7, 2026-12-06):** cumplido. `users` cuesta **42 líneas en un archivo + 2 en
+`index.ts`**, sin migración (el modelo `User` ya existía), sin código en la API y sin archivos de ruta.
+Los cuatro resources se sirven con `FilaModule` y se pintan con `FilaPanel` en `/admin`; el CRUD de
+WP0.2 ya no existe. Guía: [`docs/usage.md`](usage.md).
+
+### Patrones repetidos en Fase 1 → candidatos a DSL
+
+Medido sobre `customers` (67 líneas), `products` (73), `orders` (98) y `users` (42). Ningún resource
+necesitó `defineResourceServer`, así que todo lo repetido está en la definición compartida. Por orden de
+cuánto ahorraría:
+
+| # | Qué se repite | Dónde | Candidato a API fluida |
+|---|---|---|---|
+| 1 | **Cada campo se nombra 3–5 veces**: en `schema` (record), `input`, `table.columns`, `form.fields` y `search`. `name` aparece 5 veces en customers, products y users. | los 4 | Un builder por campo que genere las cinco piezas: `text('name').required().min(2).max(100).searchable().sortable()`; `form`/`columns` por defecto en el orden de declaración, con `.hiddenOnTable()` / `.hiddenOnForm()` para excepciones. |
+| 2 | **El record `schema` repite tipos que ya sabe la metadata**: `id: z.number().int()`, `createdAt`/`updatedAt: z.iso.datetime()`, `nullable()` según `?`, `decimalString()` según `Decimal`. 6–8 líneas por resource, sin decisiones. | los 4 | Derivar el record desde la metadata del generador + los campos declarados; `timestamps()` para `createdAt`/`updatedAt`. El zod explícito queda como escape. |
+| 3 | **Valores de enum copiados a mano** (`ORDER_STATUSES`, `USER_ROLES`) con un test que los compara con la metadata. | orders, users | Que `fila-prisma-generator` emita las tuplas (`filaEnums.Role`) o que `select('role').enum('Role')` las lea de la metadata. |
+| 4 | **Una relación `belongsTo` se declara en 5 sitios**: `customerId: customers.id.schema` en `input`, `relations.customer`, el field `belongsTo`, el filtro `select` con `relation` y la columna/búsqueda `customer.name`. | orders | `belongsTo('customer', () => customers).titleAttribute('name').searchable(['name','email']).filterable().column()` que derive FK, codec, field, filtro y columna. |
+| 5 | **Normalizaciones de texto**: `.trim()` en todo string; email `trim().toLowerCase().max(255).pipe(z.email())`; opcional `nullish().transform(v => v \|\| null)` (phone, notes). | los 4 | Defaults del builder: `text()` recorta y pasa `''` a `null` si es nullable; `email()` normaliza y valida; `max` por defecto desde `@db.VarChar(n)`. |
+| 6 | **Mensajes de validación escritos a mano** ("Name must have at least 2 characters", "Name is required"). | customers, products, orders, users | Mensajes por defecto en core (con el label del campo) e i18n en Fase 3; el string propio queda como opción. |
+| 7 | **`createdAt` como columna "Created" ordenable + filtro `dateRange` + `defaultSort` desc**. | customers, orders (+ columna en products, users) | Preset `createdAtColumn()` / `timestamps({ column: true, filter: true, defaultSort: 'desc' })`. |
+| 8 | **Regex de decimales por precisión** (`PRICE` para `Decimal(10,2)`, `TOTAL` para `Decimal(12,2)`). | products, orders | `money('price')` / `decimal('total')` que lea precisión y escala de `nativeType` y genere el regex, el `step` y la columna `money`. |
+| 9 | **Colores de badge por valor de enum** y `select` de enum sin opciones (salen de `z.enum`). | orders, users | `badge('status').colors({...})` sobre el mismo builder del campo; opciones del select desde el enum. |
+| 10 | **`form.fields` replica el orden y los nombres de `input`** con hints (`autoComplete`, `placeholder`, `helperText`). | los 4 | Form derivado de los campos (punto 1), con los hints como métodos (`.autoComplete('email')`). |
+
+Lo que **no** se repitió y no necesita DSL todavía: wiring del servidor (una lista de resources), rutas
+(un catch-all), navegación (dos claves), y `defineResourceServer` (ningún resource del ejemplo tiene scope
+ni hooks; sí los e2e). Estimación con los puntos 1–3 y 5: `users` pasaría de 42 a ~15 líneas, y
+`orders` (con el 4) de 98 a ~30. Sigue en pie la decisión de WP1.0: la forma de la DSL se fija en Fase 3,
+cuando haya 5–10 resources reales; esta tabla es su entrada.
+
 ### Fase 2 — Paridad con el núcleo de Filament
 - View page + infolists; layout de schemas (section, grid, tabs, fieldset, wizard).
 - Reactividad: `visible`/`disabled`/`required`/`options` como closures con `get`/`set`/`operation`/`record`.
