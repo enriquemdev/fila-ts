@@ -420,7 +420,7 @@ describe('QueryBuilder nested AND/OR groups and MAX_FILTER_DEPTH', () => {
     expect(screen.getByRole('button', { name: /^Filters/ }).textContent).toContain('3');
 
     // Reset clears everything.
-    await u.click(within(dialog).getByRole('button', { name: 'Reset' }));
+    await u.click(within(dialog).getByRole('button', { name: 'Clear conditions' }));
     expect(onChange.mock.lastCall?.[0]).toBeUndefined();
   });
 });

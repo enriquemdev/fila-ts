@@ -388,7 +388,7 @@ export function QueryBuilder({
           )}
           {draft.children.length > 0 && (
             <Button type="button" variant="ghost" size="sm" onClick={handleReset}>
-              Reset
+              Clear conditions
             </Button>
           )}
         </div>
