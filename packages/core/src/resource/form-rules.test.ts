@@ -1,0 +1,176 @@
+import { describe, expect, it } from 'vitest';
+import { issues } from '../test/fixtures-f2.ts';
+import {
+  applyFormRules,
+  evaluateFormState,
+  type FormRuleNodes,
+  isEmptyFormValue,
+} from './form-rules.ts';
+
+const nodes = issues.form.schema as FormRuleNodes;
+
+const state = (
+  values: Record<string, unknown>,
+  extra: Partial<Parameters<typeof evaluateFormState>[1]> = {},
+) =>
+  Object.fromEntries(
+    evaluateFormState(nodes, { operation: 'create', values, ...extra }).map((field) => [
+      field.name,
+      field,
+    ]),
+  );
+
+describe('evaluateFormState', () => {
+  it('evaluates visible, disabled, required and options from the values', () => {
+    const open = state({ status: 'open' });
+    expect(open.reason).toMatchObject({ visible: false, required: false, writable: false });
+    expect(open.title).toMatchObject({ visible: true, disabled: false, writable: true });
+    expect(open.priority?.options).toHaveLength(2);
+
+    const closed = state({ status: 'closed' });
+    expect(closed.reason).toMatchObject({ visible: true, required: true, writable: true });
+    expect(closed.priority?.options).toEqual([{ value: 1, label: 'Low' }]);
+  });
+
+  it('uses the operation and the field policy', () => {
+    const edit = state({}, { operation: 'edit', record: { id: 1 } });
+    expect(edit.title).toMatchObject({ disabled: true, writable: false });
+    const denied = state({}, { canWriteField: (name) => name !== 'assigneeId' });
+    expect(denied.assigneeId).toMatchObject({ visible: true, disabled: true, writable: false });
+  });
+
+  it('hides the fields of hidden containers (tabs, sections, steps)', () => {
+    const fields = evaluateFormState(
+      [
+        { type: 'section', visible: () => false, schema: [{ type: 'text', name: 'a' }] },
+        {
+          type: 'tabs',
+          tabs: [
+            {
+              label: 'T',
+              visible: ({ can }) => can('update'),
+              schema: [{ type: 'text', name: 'b' }],
+            },
+          ],
+        },
+      ],
+      { operation: 'edit', values: {}, can: () => false },
+    );
+    expect(fields.map((field) => [field.name, field.visible])).toEqual([
+      ['a', false],
+      ['b', false],
+    ]);
+  });
+
+  it('fails closed when a closure throws', () => {
+    const boom = () => {
+      throw new Error('boom');
+    };
+    const [field] = evaluateFormState(
+      [{ type: 'select', name: 'a', visible: boom, options: boom }],
+      { operation: 'create', values: {} },
+    );
+    expect(field).toMatchObject({ visible: false, writable: false, options: [] });
+    const [disabled] = evaluateFormState(
+      [{ type: 'text', name: 'a', disabled: boom, required: boom }],
+      {
+        operation: 'create',
+        values: {},
+      },
+    );
+    expect(disabled).toMatchObject({ disabled: true, required: true, writable: false });
+    const [policy] = evaluateFormState([{ type: 'text', name: 'a' }], {
+      operation: 'create',
+      values: {},
+      canWriteField: boom,
+    });
+    expect(policy?.writable).toBe(false);
+  });
+
+  it('only allows a closure result that is exactly true', () => {
+    const [field] = evaluateFormState(
+      [{ type: 'text', name: 'a', visible: (() => 'yes') as never }],
+      { operation: 'create', values: {} },
+    );
+    expect(field?.visible).toBe(false);
+  });
+});
+
+describe('applyFormRules', () => {
+  it('drops the keys of fields that are not writable', () => {
+    const body = { title: 'Changed', status: 'open', reason: 'sneaky', priority: 1 };
+    const record = { id: 1, title: 'Old', reason: null };
+    const result = applyFormRules(nodes, body, {
+      operation: 'edit',
+      values: { ...record, ...body },
+      record,
+    });
+    expect(result.data).toEqual({ status: 'open', priority: 1 });
+    expect(result.dropped).toEqual(['title', 'reason']);
+    expect(result.errors).toEqual({});
+  });
+
+  it('reports Required on the merged values (a PATCH cannot skip a required field)', () => {
+    const body = { status: 'closed' };
+    const record = { id: 1, status: 'open', reason: null };
+    const result = applyFormRules(nodes, body, {
+      operation: 'edit',
+      values: { ...record, ...body },
+      record,
+    });
+    expect(result.errors).toEqual({ reason: ['Required'] });
+    const ok = applyFormRules(
+      nodes,
+      { status: 'closed', reason: 'Fixed' },
+      {
+        operation: 'create',
+        values: { status: 'closed', reason: 'Fixed' },
+      },
+    );
+    expect(ok.errors).toEqual({});
+  });
+
+  it('rejects values outside explicit options', () => {
+    const body = { status: 'closed', reason: 'x', priority: 2 };
+    const result = applyFormRules(nodes, body, { operation: 'create', values: body });
+    expect(result.errors).toEqual({ priority: ['Invalid option'] });
+    const strict = applyFormRules(
+      nodes,
+      { priority: '1' },
+      { operation: 'create', values: { priority: '1' } },
+    );
+    expect(strict.errors).toEqual({ priority: ['Invalid option'] });
+  });
+
+  it('leaves input keys without a form field to the input schema', () => {
+    const result = applyFormRules(
+      [{ type: 'text', name: 'a' }],
+      { a: 'x', b: 'y' },
+      {
+        operation: 'create',
+        values: { a: 'x', b: 'y' },
+      },
+    );
+    expect(result.data).toEqual({ a: 'x', b: 'y' });
+  });
+
+  it('is safe with prototype keys', () => {
+    const body = JSON.parse('{"__proto__": {"polluted": true}, "constructor": 1}') as Record<
+      string,
+      unknown
+    >;
+    const result = applyFormRules([{ type: 'text', name: '__proto__', visible: false }], body, {
+      operation: 'create',
+      values: body,
+    });
+    expect(Object.hasOwn(result.data, '__proto__')).toBe(false);
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+  });
+});
+
+describe('isEmptyFormValue', () => {
+  it('treats missing, null, blank strings and empty lists as empty', () => {
+    expect([undefined, null, '', '  ', []].every(isEmptyFormValue)).toBe(true);
+    expect([0, false, 'x', [1]].some(isEmptyFormValue)).toBe(false);
+  });
+});

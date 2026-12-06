@@ -43,3 +43,10 @@ export const INT32_MAX = 2_147_483_647;
  */
 export const MIN_DATE = '0001-01-01';
 export const MAX_DATE = '9999-12-31';
+
+/** Results per resource in a global search (docs/protocol.md §17), unless the resource sets one. */
+export const DEFAULT_GLOBAL_SEARCH_LIMIT = 5;
+/** Upper bound of a resource's `globalSearch.limit`. */
+export const MAX_GLOBAL_SEARCH_LIMIT = 20;
+/** Ids in one bulk action request (same as bulk delete). */
+export const MAX_ACTION_IDS = MAX_BULK_IDS;

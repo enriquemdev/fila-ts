@@ -6,6 +6,24 @@
 import type { z } from 'zod';
 import type { IdCodec, IdKind, RecordId } from '../protocol/ids.ts';
 import type { SortOrder } from '../protocol/types.ts';
+import type {
+  ActionHelpers,
+  ActionMap,
+  BuiltinBulkAction,
+  BuiltinHeaderAction,
+  BuiltinRowAction,
+  EmptyActions,
+} from './actions.ts';
+import type { InfolistDefinition, ResolvedInfolist } from './infolist.ts';
+import type { RelationManagerMap } from './relation-managers.ts';
+import type {
+  Bivariant,
+  ColumnSpan,
+  Dynamic,
+  FieldUpdateContext,
+  FormContext,
+  FormRootNode,
+} from './schema.ts';
 
 /** Any zod object schema (`z.object`, `z.strictObject`). */
 export type ObjectSchema = z.ZodObject<z.core.$ZodShape, z.core.$ZodObjectConfig>;
@@ -230,6 +248,23 @@ export interface TableDefinition<
   readonly perPageOptions?: readonly number[];
   /** Must be one of `perPageOptions`. Default: `DEFAULT_PER_PAGE` if listed, else the first option. */
   readonly defaultPerPage?: number;
+  /**
+   * Built-in actions in the list page header. Default `['create']`. Custom header actions are
+   * declared in `actions` (`kind: 'header'`) and follow these.
+   */
+  readonly headerActions?: readonly BuiltinHeaderAction[];
+  /**
+   * Built-in row actions, in order. Default `['edit', 'delete']`, plus `restore` and `forceDelete`
+   * with soft deletes (shown on trashed rows only). Custom row actions follow.
+   */
+  readonly actions?: readonly BuiltinRowAction[];
+  /** Built-in bulk actions. Default `['delete']` (+ `restore`, `forceDelete` with soft deletes). */
+  readonly bulkActions?: readonly BuiltinBulkAction[];
+  /**
+   * Paths offered by the query builder (WP2.8, tablecn-style filter list): each one becomes
+   * filterable with every operator of its type, like a declared filter (docs/protocol.md §3).
+   */
+  readonly queryBuilder?: readonly P[];
 }
 
 /** A table with every default applied (what `Resource.table` holds). */
@@ -245,79 +280,175 @@ export interface ResolvedTable<
   readonly defaultSort: readonly SortDefinition<P>[];
   readonly perPageOptions: readonly number[];
   readonly defaultPerPage: number;
+  readonly headerActions: readonly BuiltinHeaderAction[];
+  readonly actions: readonly BuiltinRowAction[];
+  readonly bulkActions: readonly BuiltinBulkAction[];
+  readonly queryBuilder: readonly P[];
 }
 
 // ── form ────────────────────────────────────────────────────────────────────────────────────────
 
-interface FieldBase<N extends string> {
-  /** Key of the resource's input schema. */
+/** Any record or values object (the default type of closures when nothing more is known). */
+export type AnyValues = Readonly<Record<string, unknown>>;
+
+/** Input type of the field `N` of the values `V` (`unknown` for a name that is not a key). */
+export type FieldValue<N extends string, V> = N extends keyof V ? V[N] : unknown;
+
+/**
+ * Common props of a form field. `V` are the form values (`z.input` of the input schema, or of an
+ * action's form) and `Rec` the record type, so closures are typed (`get('status')`, `record?.id`).
+ *
+ * Server enforcement (docs/protocol.md §14; wired in WP2.4, until then the server ignores these
+ * props and only `input`/`update` validate):
+ * - `visible`, `disabled` (and a field policy, `ResourcePolicy.fields`) decide whether the field is
+ *   **writable**: a hidden or disabled field is dropped from the body before validation, so it is
+ *   never written (update keeps the stored value, create gets the schema default);
+ * - `required` adds a `Required` error when the value is empty (the input schema stays the
+ *   authority for types: `required: false` never relaxes it);
+ * - `options` (select) rejects a value that is not one of the options.
+ * `default`, `afterStateUpdated`, `label`, `placeholder`, `helperText` and `columnSpan` are UI only.
+ */
+interface FieldBase<N extends string, V, Rec> {
+  /** Key of the resource's input schema (or of the action's form schema). */
   readonly name: N;
   readonly label?: string;
   readonly placeholder?: string;
   /** Hint under the field. */
   readonly helperText?: string;
-  readonly disabled?: boolean;
+  /** Show the field. Hidden → not validated and not written (enforced, §14). Default `true`. */
+  readonly visible?: Dynamic<boolean, FormContext<V, Rec>>;
+  /** Read-only. Disabled → not written, whatever the body says (enforced, §14). Default `false`. */
+  readonly disabled?: Dynamic<boolean, FormContext<V, Rec>>;
+  /** Empty value → 422 `Required` (enforced, §14), on top of the input schema. */
+  readonly required?: Dynamic<boolean, FormContext<V, Rec>>;
+  /**
+   * Initial value on **create** (UI only: the server default is the input schema's `.default()`).
+   * Overrides the schema default in the form.
+   */
+  readonly default?: Dynamic<FieldValue<N, V> | null, FormContext<V, Rec>>;
+  /** Runs when the user changes the field (UI only, never on the server); may `set` other fields. */
+  readonly afterStateUpdated?: Bivariant<FieldUpdateContext<V, Rec, FieldValue<N, V>>, void>;
+  /** Columns the field spans in its grid. */
+  readonly columnSpan?: ColumnSpan;
 }
 
-export interface TextField<N extends string = string> extends FieldBase<N> {
+export interface TextField<N extends string = string, V = AnyValues, Rec = AnyValues>
+  extends FieldBase<N, V, Rec> {
   readonly type: 'text';
   readonly autoComplete?: string;
 }
 
-export interface EmailField<N extends string = string> extends FieldBase<N> {
+export interface EmailField<N extends string = string, V = AnyValues, Rec = AnyValues>
+  extends FieldBase<N, V, Rec> {
   readonly type: 'email';
   readonly autoComplete?: string;
 }
 
-export interface TextareaField<N extends string = string> extends FieldBase<N> {
+export interface TextareaField<N extends string = string, V = AnyValues, Rec = AnyValues>
+  extends FieldBase<N, V, Rec> {
   readonly type: 'textarea';
   readonly rows?: number;
 }
 
-export interface NumberField<N extends string = string> extends FieldBase<N> {
+export interface NumberField<N extends string = string, V = AnyValues, Rec = AnyValues>
+  extends FieldBase<N, V, Rec> {
   readonly type: 'number';
   readonly min?: number;
   readonly max?: number;
   readonly step?: number;
 }
 
-/** Options: explicit `options`, or the enum values of the input field. */
-export interface SelectField<N extends string = string> extends FieldBase<N> {
+/**
+ * Options: explicit `options` (static or computed from other fields), or the enum values of the
+ * input field. Explicit options are **enforced**: the server rejects any other value (422, §14).
+ */
+export interface SelectField<N extends string = string, V = AnyValues, Rec = AnyValues>
+  extends FieldBase<N, V, Rec> {
   readonly type: 'select';
-  readonly options?: readonly SelectOption[];
+  readonly options?: Dynamic<readonly SelectOption[], FormContext<V, Rec>>;
 }
 
-export interface ToggleField<N extends string = string> extends FieldBase<N> {
+export interface ToggleField<N extends string = string, V = AnyValues, Rec = AnyValues>
+  extends FieldBase<N, V, Rec> {
   readonly type: 'toggle';
 }
 
-export interface DateField<N extends string = string> extends FieldBase<N> {
+export interface DateField<N extends string = string, V = AnyValues, Rec = AnyValues>
+  extends FieldBase<N, V, Rec> {
   readonly type: 'date' | 'datetime';
 }
 
 /** Choose the related record; `name` must be the relation's foreign key. */
-export interface BelongsToField<N extends string = string, R extends string = string>
-  extends FieldBase<N> {
+export interface BelongsToField<
+  N extends string = string,
+  R extends string = string,
+  V = AnyValues,
+  Rec = AnyValues,
+> extends FieldBase<N, V, Rec> {
   readonly type: 'belongsTo';
   readonly relation: R;
   /** Search options on the server as the user types (otherwise the first `MAX_OPTIONS` are listed). */
   readonly searchable?: boolean;
 }
 
-export type FormField<N extends string = string, R extends string = string> =
-  | TextField<N>
-  | EmailField<N>
-  | TextareaField<N>
-  | NumberField<N>
-  | SelectField<N>
-  | ToggleField<N>
-  | DateField<N>
-  | BelongsToField<N, R>;
+/** The field types of one field name (each closure typed for that name). */
+type FieldsNamed<N extends string, R extends string, V, Rec> =
+  | TextField<N, V, Rec>
+  | EmailField<N, V, Rec>
+  | TextareaField<N, V, Rec>
+  | NumberField<N, V, Rec>
+  | SelectField<N, V, Rec>
+  | ToggleField<N, V, Rec>
+  | DateField<N, V, Rec>
+  | BelongsToField<N, R, V, Rec>;
+
+/**
+ * A form field. Distributes over the names, so `default` and `afterStateUpdated` are typed for the
+ * field they belong to (`default: 'pending'` is checked against `status`).
+ */
+export type FormField<
+  N extends string = string,
+  R extends string = string,
+  V = AnyValues,
+  Rec = AnyValues,
+> = { [K in N]: FieldsNamed<K, R, V, Rec> }[N];
 
 export type FormFieldType = FormField['type'];
 
-export interface FormDefinition<N extends string = string, R extends string = string> {
-  readonly fields: readonly FormField<N, R>[];
+/** A node of a form schema: a field, a layout node, or (at the root) a wizard. */
+export type FormNode<
+  N extends string = string,
+  R extends string = string,
+  V = AnyValues,
+  Rec = AnyValues,
+> = FormRootNode<FormField<N, R, V, Rec>, FormContext<V, Rec>>;
+
+/**
+ * The form of a resource. Either a flat list of `fields` (v0, still valid) or a `schema` with layout
+ * nodes (sections, grids, tabs, fieldsets, one root wizard; WP2.0). Never both.
+ */
+export type FormDefinition<
+  N extends string = string,
+  R extends string = string,
+  V = AnyValues,
+  Rec = AnyValues,
+> =
+  | { readonly fields: readonly FormField<N, R, V, Rec>[]; readonly schema?: undefined }
+  | { readonly schema: readonly FormNode<N, R, V, Rec>[]; readonly fields?: undefined };
+
+/**
+ * A form with every default applied (`Resource.form`): `fields` is always the flat list of every
+ * field in document order (what Fase 1 code reads), `schema` the layout (the fields themselves when
+ * the definition had no layout).
+ */
+export interface ResolvedForm<
+  N extends string = string,
+  R extends string = string,
+  V = AnyValues,
+  Rec = AnyValues,
+> {
+  readonly fields: readonly FormField<N, R, V, Rec>[];
+  readonly schema: readonly FormNode<N, R, V, Rec>[];
 }
 
 // ── resource ────────────────────────────────────────────────────────────────────────────────────
@@ -344,12 +475,48 @@ export type DerivedUpdateSchema<I extends ObjectSchema> = z.ZodObject<
   ConfigOf<I>
 >;
 
+/**
+ * Global search (Filament's globally searchable attributes, docs/protocol.md §17). `true` searches
+ * `table.search` (or the `recordTitle` when the table has no search) and shows the `recordTitle`.
+ */
+export interface GlobalSearchDefinition<SP extends string = string, P extends string = string> {
+  /** String paths matched by the search (AND of terms, OR of fields, like the table, §6). */
+  readonly fields?: readonly SP[];
+  /** Paths shown under each result's title (`customer.name`). */
+  readonly details?: readonly P[];
+  /** Results per resource. Default `DEFAULT_GLOBAL_SEARCH_LIMIT`, at most `MAX_GLOBAL_SEARCH_LIMIT`. */
+  readonly limit?: number;
+}
+
+/** `globalSearch` with every default applied. */
+export interface ResolvedGlobalSearch<SP extends string = string, P extends string = string> {
+  readonly fields: readonly SP[];
+  readonly details: readonly P[];
+  readonly limit: number;
+}
+
+/**
+ * Soft deletes (docs/protocol.md §18): `field` is a nullable date-time key of the record schema
+ * (default `deletedAt`); a record is *trashed* when it is not `null`.
+ */
+export interface SoftDeletesDefinition<K extends string = string> {
+  readonly field: K;
+}
+
+export interface ResolvedSoftDeletes {
+  readonly field: string;
+}
+
+/** Record type of a definition (record schema + embedded relations), as closures see it. */
+export type RecordType<S extends ObjectSchema, Rel> = Simplify<z.output<S> & RelatedRecords<Rel>>;
+
 export interface ResourceDefinition<
   S extends ObjectSchema,
   I extends ObjectSchema,
   Rel extends RelationMap,
   Id extends IdCodec,
   U extends ObjectSchema,
+  Act,
 > {
   /** Prisma model name (`Customer`). */
   readonly model: string;
@@ -380,7 +547,29 @@ export interface ResourceDefinition<
     NoInfer<SearchPathsOf<S, Rel>>,
     NoInfer<KeysOf<Rel>>
   >;
-  readonly form?: FormDefinition<NoInfer<KeysOf<z.input<I>>>, NoInfer<KeysOf<Rel>>>;
+  /** Create/edit form: flat `fields` (v0) or a `schema` with layouts. */
+  readonly form?: FormDefinition<
+    NoInfer<KeysOf<z.input<I>>>,
+    NoInfer<KeysOf<Rel>>,
+    NoInfer<z.input<I>>,
+    NoInfer<RecordType<S, Rel>>
+  >;
+  /** View page. Default: one entry per table column, in order. */
+  readonly infolist?: InfolistDefinition<NoInfer<PathsOf<S, Rel>>, NoInfer<RecordType<S, Rel>>>;
+  /**
+   * Custom actions (docs/protocol.md §13), declared through the `action` helper so their closures
+   * see the record type: `actions: ({ action }) => ({ markPaid: action({ kind: 'row', … }) })`.
+   * Called once by `defineResource`. Their handlers and policies live on the server.
+   */
+  readonly actions?: (helpers: ActionHelpers<NoInfer<RecordType<S, Rel>>>) => Act;
+  /** Tables of related records on the view/edit pages (`hasMany`, docs/protocol.md §16). */
+  readonly relationManagers?: RelationManagerMap;
+  /** Take part in the global search (docs/protocol.md §17). Default: no. */
+  readonly globalSearch?:
+    | boolean
+    | GlobalSearchDefinition<NoInfer<SearchPathsOf<S, Rel>>, NoInfer<PathsOf<S, Rel>>>;
+  /** `true` (field `deletedAt`) or `{ field }` (docs/protocol.md §18). Default: hard deletes. */
+  readonly softDeletes?: boolean | SoftDeletesDefinition<NoInfer<KeysOf<z.output<S>>>>;
   readonly navigation?: NavigationDefinition;
 }
 
@@ -392,6 +581,7 @@ export interface Resource<
   Rel extends RelationMap = RelationMap,
   Id extends IdCodec = IdCodec,
   U extends ObjectSchema = ObjectSchema,
+  Act extends ActionMap = ActionMap,
 > {
   readonly name: Name;
   readonly model: string;
@@ -404,7 +594,18 @@ export interface Resource<
   readonly update: U;
   readonly relations: Rel;
   readonly table: ResolvedTable<PathsOf<S, Rel>, SearchPathsOf<S, Rel>, KeysOf<Rel>>;
-  readonly form: FormDefinition<KeysOf<z.input<I>>, KeysOf<Rel>>;
+  /**
+   * Closures keep their precise types in the definition (where they are written); here they take
+   * `AnyValues`, so every resource stays assignable to `AnyResource` (a closure over `get('status')`
+   * would make the values type invariant). Consumers evaluate them generically anyway.
+   */
+  readonly form: ResolvedForm<KeysOf<z.input<I>>, KeysOf<Rel>>;
+  readonly infolist: ResolvedInfolist<PathsOf<S, Rel>>;
+  /** Custom actions by name (built-ins are not listed here; see `resolveActions`). */
+  readonly actions: Act;
+  readonly relationManagers: RelationManagerMap;
+  readonly globalSearch: ResolvedGlobalSearch<SearchPathsOf<S, Rel>, PathsOf<S, Rel>> | undefined;
+  readonly softDeletes: ResolvedSoftDeletes | undefined;
   readonly navigation: NavigationDefinition;
 }
 
@@ -414,23 +615,28 @@ export type AnyResource = Resource<
   ObjectSchema,
   RelationMap,
   IdCodec,
-  ObjectSchema
+  ObjectSchema,
+  ActionMap
 >;
+
+/** `Act` as inferred by `defineResource`: no `actions` → no custom actions. */
+export type NormalizeActions<Act> = string extends keyof Act ? EmptyActions : Act;
 
 // ── inference helpers ───────────────────────────────────────────────────────────────────────────
 
-/** Related records as embedded in a record (`{ customer: { id, name } }`); only selected fields. */
-export type RelatedRecords<Rel> = {
-  [K in keyof Rel]?: Partial<RecordOf<RelationTarget<Rel[K]>>> | null;
-};
+/**
+ * Related records as embedded in a record (`{ customer: { id, name } }`); only selected fields.
+ * Nothing for an unknown relation map (`AnyResource`), so its record stays `Record<string, unknown>`.
+ */
+export type RelatedRecords<Rel> = string extends keyof Rel
+  ? Record<never, never>
+  : { [K in keyof Rel]?: Partial<RecordOf<RelationTarget<Rel[K]>>> | null };
 
 /** Flattens an intersection into one object type (for readable hovers and exact type tests). */
-type Simplify<T> = { [K in keyof T]: T[K] } & {};
+export type Simplify<T> = { [K in keyof T]: T[K] } & {};
 
 /** A record as the API returns it: the record schema plus embedded `belongsTo` relations. */
-export type InferRecord<R extends AnyResource> = Simplify<
-  z.output<R['schema']> & RelatedRecords<R['relations']>
->;
+export type InferRecord<R extends AnyResource> = RecordType<R['schema'], R['relations']>;
 /** Form values (input of the create schema). */
 export type InferInput<R extends AnyResource> = z.input<R['input']>;
 /** Validated create payload (what the server writes). */
@@ -442,3 +648,5 @@ export type InferId<R extends AnyResource> =
   R['id'] extends IdCodec<IdKind, infer T> ? T : RecordId;
 /** Paths a table of this resource may reference. */
 export type ResourcePath<R extends AnyResource> = PathsOf<R['schema'], R['relations']>;
+/** Names of the custom actions of a resource. */
+export type ActionName<R extends AnyResource> = KeysOf<R['actions']>;

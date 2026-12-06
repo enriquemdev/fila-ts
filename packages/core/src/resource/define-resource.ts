@@ -1,19 +1,44 @@
 import { z } from 'zod';
 import { type IdCodec, intId } from '../protocol/ids.ts';
-import { DEFAULT_PER_PAGE, DEFAULT_PER_PAGE_OPTIONS, MAX_PER_PAGE } from '../protocol/limits.ts';
+import {
+  DEFAULT_GLOBAL_SEARCH_LIMIT,
+  DEFAULT_PER_PAGE,
+  DEFAULT_PER_PAGE_OPTIONS,
+  MAX_GLOBAL_SEARCH_LIMIT,
+  MAX_PER_PAGE,
+} from '../protocol/limits.ts';
 import { fieldLabel } from '../strings.ts';
+import {
+  type ActionDefinition,
+  type ActionKind,
+  type AnyActionDefinition,
+  actionHelpers,
+  checkActions,
+  defaultTableActions,
+} from './actions.ts';
+import { checkInfolist, type InfolistDefinition, resolveInfolist } from './infolist.ts';
+import { describeZodField } from './introspect.ts';
+import { checkRelationManagers, type RelationManagerMap } from './relation-managers.ts';
+import { checkSchemaLayout, type FormRootNode, flattenSchema, walkSchema } from './schema.ts';
 import type {
   AnyResource,
   BelongsToRelation,
   DerivedUpdateSchema,
   EmptyRelations,
   FormDefinition,
+  FormField,
+  GlobalSearchDefinition,
+  NormalizeActions,
   ObjectSchema,
   RecordOf,
+  RecordType,
   RelationMap,
+  ResolvedGlobalSearch,
+  ResolvedSoftDeletes,
   Resource,
   ResourceDefinition,
   SchemaTarget,
+  SoftDeletesDefinition,
   StringKeysOf,
   TableDefinition,
 } from './types.ts';
@@ -171,11 +196,23 @@ export function belongsTo(
   });
 }
 
+/** Default soft-delete column (Laravel and Prisma convention). */
+export const DEFAULT_SOFT_DELETE_FIELD = 'deletedAt';
+
 /**
- * Defines a resource: the record and input schemas, how its table and form look, and its relations.
- * Shared by the server (endpoints, validation, whitelist) and the client (table, form). Checks the
- * definition and throws `ResourceDefinitionError` if it references unknown fields or relations;
+ * Defines a resource: the record and input schemas, how its table, form and view page look, its
+ * relations, actions and relation managers. Shared by the server (endpoints, validation, whitelist)
+ * and the client (table, form, infolist). Checks the definition and throws
+ * `ResourceDefinitionError` if it references unknown fields or relations;
  * `deriveWhitelist(resource, metadata)` checks it against the database on top of that.
+ *
+ * Custom actions are declared through a builder so their closures see the record type:
+ *
+ * ```ts
+ * actions: ({ action }) => ({
+ *   markPaid: action({ kind: 'row', visible: ({ record }) => record?.status === 'pending' }),
+ * }),
+ * ```
  */
 export function defineResource<
   const Name extends string,
@@ -184,10 +221,35 @@ export function defineResource<
   const Rel extends RelationMap = EmptyRelations,
   Id extends IdCodec = IdCodec<'int', number>,
   U extends ObjectSchema = DerivedUpdateSchema<I>,
->(name: Name, definition: ResourceDefinition<S, I, Rel, Id, U>): Resource<Name, S, I, Rel, Id, U> {
+  // No `const`: inferred from the builder's return type. Without `actions` it stays the
+  // constraint, which `NormalizeActions` turns into "no custom actions".
+  Act extends Readonly<
+    Record<string, ActionDefinition<ActionKind, ObjectSchema | undefined, RecordType<S, Rel>>>
+  > = Readonly<
+    Record<string, ActionDefinition<ActionKind, ObjectSchema | undefined, RecordType<S, Rel>>>
+  >,
+>(
+  name: Name,
+  definition: ResourceDefinition<S, I, Rel, Id, U, Act>,
+): Resource<Name, S, I, Rel, Id, U, NormalizeActions<Act>> {
   const issues: string[] = [];
   const relations = (definition.relations ?? {}) as Rel;
-  checkDefinition(name, definition, relations, issues);
+  const softDeletes = resolveSoftDeletes(definition.softDeletes);
+  // The builder is what the types accept; an object of actions (a resolved resource spread into a
+  // new definition) is accepted too, so `defineResource(name, { ...resource, … })` works.
+  let actions: Readonly<Record<string, AnyActionDefinition>> = {};
+  const built: unknown =
+    typeof definition.actions === 'function'
+      ? definition.actions(actionHelpers)
+      : (definition.actions as unknown);
+  if (built !== undefined) {
+    if (typeof built !== 'object' || built === null || Array.isArray(built)) {
+      issues.push('actions must return an object of actions by name');
+    } else {
+      actions = built as Readonly<Record<string, AnyActionDefinition>>;
+    }
+  }
+  checkDefinition(name, definition as LooseDefinition, relations, softDeletes, actions, issues);
 
   let update = definition.update;
   if (!update) {
@@ -206,8 +268,14 @@ export function defineResource<
     (perPageOptions.includes(DEFAULT_PER_PAGE)
       ? DEFAULT_PER_PAGE
       : (perPageOptions[0] ?? DEFAULT_PER_PAGE));
+  const tableActions = defaultTableActions(softDeletes !== undefined);
+  const formSchema: readonly unknown[] = definition.form?.schema ?? definition.form?.fields ?? [];
+  const formFields = walkSchema(formSchema as readonly FormRootNode<FormField, unknown>[]).map(
+    ({ leaf }) => leaf,
+  );
+  type Out = Resource<Name, S, I, Rel, Id, U, NormalizeActions<Act>>;
 
-  const resource: Resource<Name, S, I, Rel, Id, U> = {
+  const resource: Out = {
     name,
     model: definition.model,
     label: definition.label ?? fieldLabel(definition.model),
@@ -226,11 +294,52 @@ export function defineResource<
       defaultSort: Object.freeze([...(table.defaultSort ?? [])]),
       perPageOptions,
       defaultPerPage,
+      headerActions: Object.freeze([...(table.headerActions ?? tableActions.headerActions)]),
+      actions: Object.freeze([...(table.actions ?? tableActions.actions)]),
+      bulkActions: Object.freeze([...(table.bulkActions ?? tableActions.bulkActions)]),
+      queryBuilder: Object.freeze([...(table.queryBuilder ?? [])]),
     }),
-    form: Object.freeze({ fields: Object.freeze([...(definition.form?.fields ?? [])]) }),
+    form: Object.freeze({
+      fields: Object.freeze(formFields),
+      schema: Object.freeze([...formSchema]),
+    }) as Out['form'],
+    infolist: resolveInfolist(definition.infolist, table.columns) as Out['infolist'],
+    actions: Object.freeze({ ...actions }) as NormalizeActions<Act>,
+    relationManagers: Object.freeze({ ...(definition.relationManagers ?? {}) }),
+    globalSearch: resolveGlobalSearch(
+      definition.globalSearch as boolean | GlobalSearchDefinition | undefined,
+      table.search ?? [],
+      definition.recordTitle,
+    ) as Out['globalSearch'],
+    softDeletes,
     navigation: Object.freeze({ ...definition.navigation }),
   };
   return Object.freeze(resource);
+}
+
+function resolveSoftDeletes(
+  definition: boolean | SoftDeletesDefinition | undefined,
+): ResolvedSoftDeletes | undefined {
+  if (definition === undefined || definition === false) return undefined;
+  return Object.freeze({
+    field: definition === true ? DEFAULT_SOFT_DELETE_FIELD : definition.field,
+  });
+}
+
+function resolveGlobalSearch(
+  definition: boolean | GlobalSearchDefinition | undefined,
+  tableSearch: readonly string[],
+  recordTitle: string | undefined,
+): ResolvedGlobalSearch | undefined {
+  if (definition === undefined || definition === false) return undefined;
+  const options = definition === true ? {} : definition;
+  const fields =
+    options.fields ?? (tableSearch.length > 0 ? tableSearch : recordTitle ? [recordTitle] : []);
+  return Object.freeze({
+    fields: Object.freeze([...fields]),
+    details: Object.freeze([...(options.details ?? [])]),
+    limit: options.limit ?? DEFAULT_GLOBAL_SEARCH_LIMIT,
+  });
 }
 
 /** The parts of a definition `checkDefinition` reads, without the generic constraints. */
@@ -242,6 +351,10 @@ interface LooseDefinition {
   readonly update?: ObjectSchema;
   readonly table: TableDefinition;
   readonly form?: FormDefinition;
+  readonly infolist?: InfolistDefinition;
+  readonly relationManagers?: RelationManagerMap;
+  readonly globalSearch?: boolean | GlobalSearchDefinition;
+  readonly softDeletes?: boolean | SoftDeletesDefinition;
 }
 
 /**
@@ -252,6 +365,8 @@ function checkDefinition(
   name: string,
   definition: LooseDefinition,
   relations: RelationMap,
+  softDeletes: ResolvedSoftDeletes | undefined,
+  actions: Readonly<Record<string, AnyActionDefinition>>,
   issues: string[],
 ): void {
   if (!RESOURCE_NAME.test(name)) {
@@ -380,22 +495,158 @@ function checkDefinition(
     issues.push(`table.defaultPerPage ${table.defaultPerPage} is not one of perPageOptions`);
   }
 
+  checkForm(definition.form, inputKeys, relations, issues);
+  checkTableF2(table, checkPath, issues);
+  issues.push(...checkInfolist(definition.infolist, isPath));
+  issues.push(...checkActions(actions, table, softDeletes !== undefined));
+  issues.push(
+    ...checkRelationManagers(definition.relationManagers ?? {}, {
+      relations: new Set(Object.keys(relations)),
+      recordKeys,
+    }),
+  );
+  checkGlobalSearch(definition, checkPath, issues);
+  checkSoftDeletes(definition, softDeletes, recordKeys, issues);
+}
+
+/** Form: flat `fields` or a `schema` (never both), layout rules, field names and relations. */
+function checkForm(
+  definition: FormDefinition | undefined,
+  inputKeys: ReadonlySet<string>,
+  relations: RelationMap,
+  issues: string[],
+): void {
+  if (definition === undefined) return;
+  const form = definition as {
+    readonly fields?: readonly FormField[];
+    readonly schema?: readonly FormRootNode<FormField, unknown>[];
+  };
+  if (form.fields !== undefined && form.schema !== undefined) {
+    // A resolved form (`resource.form`) has both: its fields are exactly the schema's leaves.
+    const leaves = flattenSchema(form.schema);
+    const resolved =
+      leaves.length === form.fields.length && leaves.every((leaf, i) => leaf === form.fields?.[i]);
+    if (!resolved) {
+      issues.push('form: use either fields (flat) or schema (with layouts), not both');
+      return;
+    }
+  }
+  const nodes = form.schema ?? form.fields ?? [];
+  const where = form.schema !== undefined ? 'form.schema' : 'form.fields';
+  if (form.schema === undefined && form.fields !== undefined) {
+    // v0 flat list: no layout nodes allowed.
+    for (const [index, node] of form.fields.entries()) {
+      if (['section', 'grid', 'fieldset', 'tabs', 'wizard'].includes(node.type as string)) {
+        issues.push(`form.fields[${index}]: layout nodes need form.schema`);
+      }
+    }
+  } else {
+    issues.push(...checkSchemaLayout(where, nodes, { allowWizard: true }));
+  }
   const fieldNames = new Set<string>();
-  for (const [index, field] of (definition.form?.fields ?? []).entries()) {
-    const where = `form.fields[${index}]`;
-    if (!inputKeys.has(field.name)) issues.push(`${where}: "${field.name}" is not a key of input`);
-    if (fieldNames.has(field.name)) issues.push(`form.fields: "${field.name}" appears twice`);
+  walkSchema(nodes).forEach(({ leaf: field }, index) => {
+    const at =
+      form.schema === undefined
+        ? `form.fields[${index}]`
+        : `form field ${index} (${JSON.stringify(field.name)})`;
+    if (!inputKeys.has(field.name)) issues.push(`${at}: "${field.name}" is not a key of input`);
+    if (fieldNames.has(field.name)) issues.push(`${where}: "${field.name}" appears twice`);
     fieldNames.add(field.name);
     if (field.type === 'belongsTo') {
       const relation = Object.hasOwn(relations, field.relation)
         ? relations[field.relation]
         : undefined;
-      if (!relation) issues.push(`${where}: unknown relation "${field.relation}"`);
+      if (!relation) issues.push(`${at}: unknown relation "${field.relation}"`);
       else if (relation.foreignKey !== field.name) {
         issues.push(
-          `${where}: a belongsTo field must be named after the foreign key "${relation.foreignKey}"`,
+          `${at}: a belongsTo field must be named after the foreign key "${relation.foreignKey}"`,
         );
       }
+    }
+  });
+}
+
+/** Table keys added in WP2.0 (`queryBuilder`; the action lists are checked by `checkActions`). */
+function checkTableF2(
+  table: TableDefinition,
+  checkPath: (where: string, path: unknown) => void,
+  issues: string[],
+): void {
+  const seen = new Set<string>();
+  for (const [index, path] of (table.queryBuilder ?? []).entries()) {
+    checkPath(`table.queryBuilder[${index}]`, path);
+    if (seen.has(path)) issues.push(`table.queryBuilder: "${path}" appears twice`);
+    seen.add(path);
+  }
+}
+
+function checkGlobalSearch(
+  definition: LooseDefinition,
+  checkPath: (where: string, path: unknown) => void,
+  issues: string[],
+): void {
+  const globalSearch = definition.globalSearch;
+  if (globalSearch === undefined || globalSearch === false) return;
+  if (definition.recordTitle === undefined) {
+    issues.push('globalSearch: needs a recordTitle (the title of each result)');
+  }
+  if (globalSearch === true) return;
+  if (typeof globalSearch !== 'object' || globalSearch === null) {
+    issues.push('globalSearch: must be true or { fields?, details?, limit? }');
+    return;
+  }
+  if (globalSearch.fields !== undefined && globalSearch.fields.length === 0) {
+    issues.push('globalSearch.fields: must not be empty');
+  }
+  for (const [index, path] of (globalSearch.fields ?? []).entries()) {
+    checkPath(`globalSearch.fields[${index}]`, path);
+  }
+  for (const [index, path] of (globalSearch.details ?? []).entries()) {
+    checkPath(`globalSearch.details[${index}]`, path);
+  }
+  const limit = globalSearch.limit;
+  if (
+    limit !== undefined &&
+    (!Number.isInteger(limit) || limit < 1 || limit > MAX_GLOBAL_SEARCH_LIMIT)
+  ) {
+    issues.push(`globalSearch.limit: must be an integer between 1 and ${MAX_GLOBAL_SEARCH_LIMIT}`);
+  }
+}
+
+/**
+ * Soft deletes: the field is a nullable date-time of the record schema, and never writable through
+ * `input`/`update` (only delete and restore change it, docs/protocol.md §18).
+ */
+function checkSoftDeletes(
+  definition: LooseDefinition,
+  softDeletes: ResolvedSoftDeletes | undefined,
+  recordKeys: ReadonlySet<string>,
+  issues: string[],
+): void {
+  if (definition.softDeletes !== undefined && typeof definition.softDeletes !== 'boolean') {
+    if (typeof definition.softDeletes !== 'object' || definition.softDeletes === null) {
+      issues.push('softDeletes: must be true or { field }');
+      return;
+    }
+  }
+  if (!softDeletes) return;
+  const field = softDeletes.field;
+  if (!recordKeys.has(field)) {
+    issues.push(`softDeletes: "${field}" is not a key of schema (the record must select it)`);
+  } else {
+    const info = describeZodField(definition.schema.shape[field] as z.core.$ZodType);
+    if (info.type !== 'datetime' || !info.nullable) {
+      issues.push(
+        `softDeletes: "${field}" must be a nullable date-time (z.iso.datetime().nullable())`,
+      );
+    }
+  }
+  for (const [label, schema] of [
+    ['input', definition.input],
+    ['update', definition.update],
+  ] as const) {
+    if (schema && Object.hasOwn(schema.shape, field)) {
+      issues.push(`${label}: "${field}" is the soft-delete column; only delete/restore write it`);
     }
   }
 }

@@ -71,11 +71,15 @@ export function resolveFieldMeta(resource: AnyResource, field: FormField): Resol
   };
 }
 
-/** Options of a `select` field: explicit `field.options` or the input field's enum values. */
+/**
+ * Options of a `select` field: explicit `field.options` or the input field's enum values. Computed
+ * options (a closure, WP2.0) are evaluated by the form-rule engine from WP2.4; until then none.
+ */
 export function resolveSelectOptions(
   resource: AnyResource,
   field: SelectField,
 ): readonly SelectOption[] {
+  if (typeof field.options === 'function') return [];
   if (field.options) return field.options;
   const { info } = resolveFieldMeta(resource, field);
   if (info.values) {

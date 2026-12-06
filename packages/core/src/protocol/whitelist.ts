@@ -61,4 +61,36 @@ export interface ResourceWhitelist {
   readonly relations: ReadonlyMap<string, WhitelistRelation>;
   /** Scalar fields returned by list/get/create/update/delete (the record schema's keys). */
   readonly select: readonly string[];
+  /** Soft deletes (docs/protocol.md §18); absent on hard-delete resources. */
+  readonly softDeletes?: WhitelistSoftDeletes;
+  /** Global search (docs/protocol.md §17); absent when the resource does not take part. */
+  readonly globalSearch?: WhitelistGlobalSearch;
+  /** `hasMany` relation managers (docs/protocol.md §16). Absent or empty: none. */
+  readonly relationManagers?: ReadonlyMap<string, WhitelistRelationManager>;
+}
+
+/** WP2.0. The soft-delete column: `null` = active, a date-time = trashed. */
+export interface WhitelistSoftDeletes {
+  readonly field: string;
+}
+
+/** WP2.0. What `GET /_search` matches and returns for this resource. */
+export interface WhitelistGlobalSearch {
+  /** String paths (record fields or `relation.field`), matched like `search.fields` (§6). */
+  readonly fields: readonly string[];
+  /** Paths shown under each result's title (their relations are embedded like a column). */
+  readonly details: readonly string[];
+  readonly limit: number;
+  /** The record title (`recordTitle`); always a string field. */
+  readonly titleAttribute: string;
+}
+
+/** WP2.0. A `hasMany` relation manager: the target's records whose `foreignKey` is the parent id. */
+export interface WhitelistRelationManager {
+  readonly name: string;
+  /** Target resource name (its own whitelist governs the query string). */
+  readonly resource: string;
+  /** The target's `belongsTo` back to this resource, and its foreign key. */
+  readonly inverse: string;
+  readonly foreignKey: string;
 }
