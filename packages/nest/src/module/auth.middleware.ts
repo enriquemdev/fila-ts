@@ -1,11 +1,11 @@
 import { filaError } from '@fila-ts/core';
-import { Inject, Injectable, Optional } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { ApplicationConfig, HttpAdapterHost } from '@nestjs/core';
 import { ExecutionContextHost } from '@nestjs/core/helpers/execution-context-host.js';
 import type { FilaModuleOptions } from '../contracts.ts';
 import { FILA_MODULE_OPTIONS } from '../fila.module-definition.ts';
 import { FILA_REGISTRY } from './constants.ts';
-import { adminPrefixPattern, decodePath } from './exception.filter.ts';
+import { adminPrefixPattern, decodePath, toFilaErrorBody } from './exception.filter.ts';
 import type { FilaRegistry } from './registry.ts';
 import {
   type FilaRequest,
@@ -34,6 +34,8 @@ type Next = (error?: unknown) => void;
  */
 @Injectable()
 export class FilaAuthMiddleware {
+  private readonly logger = new Logger('FilaAuthMiddleware');
+
   constructor(
     @Inject(FILA_MODULE_OPTIONS) private readonly options: FilaModuleOptions,
     @Inject(FILA_REGISTRY) private readonly registry: FilaRegistry,
@@ -59,9 +61,24 @@ export class FilaAuthMiddleware {
     const context = new ExecutionContextHost([request, response, next]);
     void this.authenticate(request, response, context).then(
       (proceed) => (proceed ? next() : undefined),
-      next,
+      (error: unknown) => this.fail(response, error),
     );
   };
+
+  /**
+   * An error from `getUser` is answered here with the protocol body (the same one `FilaExceptionFilter`
+   * gives it on the guard path), so it does not depend on the host registering that filter globally:
+   * an `HttpException` keeps its status, 5xx and anything else are generic and logged.
+   */
+  private fail(response: unknown, error: unknown): void {
+    const body = toFilaErrorBody(error, this.registry);
+    if (body.statusCode >= 500) {
+      if (error instanceof Error)
+        this.logger.error(`getUser failed: ${error.message}`, error.stack);
+      else this.logger.error(`getUser failed: ${String(error)}`);
+    }
+    this.adapterHost.httpAdapter.reply(response, body, body.statusCode);
+  }
 
   /** `true` when there is a user and the request may continue; otherwise the 401 is already sent. */
   private async authenticate(

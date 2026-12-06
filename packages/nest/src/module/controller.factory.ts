@@ -28,7 +28,7 @@ import { FilaExceptionFilter } from './exception.filter.ts';
 import { FilaGuard } from './fila.guard.ts';
 import type { ResourceRuntime } from './registry.ts';
 import type { FilaRequest } from './request.ts';
-import { FilaExecution, filaHttpError } from './request.ts';
+import { FilaExecution, filaHttpError, requestPath } from './request.ts';
 import { type FilaCall, FilaResourceService } from './resource.service.ts';
 import { FilaValidationPipe, type StandardSchema } from './validation.pipe.ts';
 
@@ -131,8 +131,11 @@ export function createResourceController(runtime: ResourceRuntime, path: string)
  */
 export function createFallbackController(prefix: string): Type<unknown> {
   class FallbackController {
-    handle(): never {
-      throw filaHttpError(notFoundError('Not found'));
+    handle(request: Request): never {
+      // Nest's own wording for an unknown route, now in the protocol body.
+      throw filaHttpError(
+        notFoundError(`Cannot ${request.method ?? 'GET'} ${requestPath(request)}`),
+      );
     }
   }
   Object.defineProperty(FallbackController, 'name', {
@@ -140,6 +143,7 @@ export function createFallbackController(prefix: string): Type<unknown> {
   });
   const descriptor = Object.getOwnPropertyDescriptor(FallbackController.prototype, 'handle');
   if (!descriptor) throw new Error('No method handle');
+  Req()(FallbackController.prototype, 'handle', 0);
   All(['', '{*path}'])(FallbackController.prototype, 'handle', descriptor);
   UseGuards(FilaGuard)(FallbackController);
   UseFilters(FilaExceptionFilter)(FallbackController);

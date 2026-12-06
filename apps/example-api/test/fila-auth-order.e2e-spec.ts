@@ -5,7 +5,12 @@
  */
 import { customers, products } from '@fila-ts/example-resources';
 import { FilaAuthMiddleware, FilaExceptionFilter, FilaModule } from '@fila-ts/nest';
-import { type INestApplication, Module } from '@nestjs/common';
+import {
+  type INestApplication,
+  Module,
+  ServiceUnavailableException,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { APP_FILTER } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
@@ -27,6 +32,9 @@ const getUser = (context: { switchToHttp(): { getRequest(): unknown } }) => {
   calls += 1;
   const headers = (context.switchToHttp().getRequest() as { headers: Record<string, unknown> })
     .headers;
+  if (headers['x-user'] === 'unavailable')
+    throw new ServiceUnavailableException('Auth provider down');
+  if (headers['x-user'] === 'denied') throw new UnauthorizedException('Token expired');
   return typeof headers['x-user'] === 'string' ? { id: headers['x-user'] } : null;
 };
 
@@ -118,6 +126,17 @@ describe.each([
       .send(hugeBody);
     expect([broken.status, huge.status]).toEqual(middleware ? [401, 401] : [400, 413]);
     if (middleware) expect([broken.body, huge.body]).toEqual([UNAUTHORIZED, UNAUTHORIZED]);
+  });
+
+  it('an error thrown by getUser keeps the guard-path answer (also through the middleware)', async () => {
+    const down = await http().get('/api/admin/customers').set('x-user', 'unavailable').expect(503);
+    expect(down.body).toEqual({
+      statusCode: 503,
+      message: 'Internal server error',
+      code: 'internal',
+    });
+    const denied = await http().get('/api/admin/customers').set('x-user', 'denied').expect(401);
+    expect(denied.body).toMatchObject({ statusCode: 401, message: 'Token expired' });
   });
 
   it('with a user, a malformed body is still a 400', async () => {
