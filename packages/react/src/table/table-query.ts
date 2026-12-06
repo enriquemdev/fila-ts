@@ -11,6 +11,8 @@
 import {
   type AnyResource,
   type Filter,
+  MAX_FILTERS,
+  MAX_FILTERS_PARAM_LENGTH,
   MAX_PAGE,
   MAX_PER_PAGE,
   MAX_SORTERS,
@@ -23,6 +25,7 @@ import {
 import type { CrudFilter, CrudSort } from '@refinedev/core';
 import { boundSearch } from '../data/list-query.ts';
 import {
+  boundTableFilters,
   type FilterCondition,
   fromFilterConditions,
   type TableFilterValues,
@@ -99,7 +102,7 @@ export function readTableQuery(
 
   const conditions: Filter[] = [];
   const rawFilters = readParam(params, 'filters');
-  if (rawFilters !== undefined) {
+  if (rawFilters !== undefined && rawFilters.length <= MAX_FILTERS_PARAM_LENGTH) {
     let list: unknown;
     try {
       list = JSON.parse(rawFilters);
@@ -108,6 +111,8 @@ export function readTableQuery(
     }
     if (Array.isArray(list)) {
       for (const item of list) {
+        if (conditions.length >= MAX_FILTERS) break;
+        if (typeof item !== 'object' || item === null || Array.isArray(item)) continue;
         const parsed = parseListQuery({ filters: JSON.stringify([item]) }, whitelist);
         if (parsed.ok) conditions.push(...(parsed.value.filters as Filter[]));
       }
@@ -119,7 +124,10 @@ export function readTableQuery(
     perPage,
     sort,
     search,
-    filters: fromFilterConditions(resource, whitelist, conditions),
+    filters: boundTableFilters(
+      resource.table.filters,
+      fromFilterConditions(resource, whitelist, conditions),
+    ),
   };
 }
 
@@ -129,7 +137,8 @@ export function readTableQuery(
  */
 export function writeTableQuery(state: TableQueryState, resource: AnyResource): URLSearchParams {
   const search = boundTableSearch(state.search, resource.table.splitSearchTerms);
-  const filters = toFilterConditions(resource.table.filters, state.filters) as Filter[];
+  const bounded = boundTableFilters(resource.table.filters, state.filters);
+  const filters = toFilterConditions(resource.table.filters, bounded) as Filter[];
   return serializeListQuery({
     ...(state.page !== 1 ? { page: state.page } : {}),
     ...(state.perPage !== resource.table.defaultPerPage ? { perPage: state.perPage } : {}),
@@ -150,7 +159,8 @@ export function tableQueryKey(state: TableQueryState, resource: AnyResource): st
  * without a value, and the protocol ignores the value of those operators (§5.2).
  */
 export function toCrudFilters(state: TableQueryState, resource: AnyResource): CrudFilter[] {
-  const filters: CrudFilter[] = toFilterConditions(resource.table.filters, state.filters).map(
+  const bounded = boundTableFilters(resource.table.filters, state.filters);
+  const filters: CrudFilter[] = toFilterConditions(resource.table.filters, bounded).map(
     (condition: FilterCondition) =>
       (condition.operator === 'null' || condition.operator === 'nnull'
         ? { ...condition, value: true }

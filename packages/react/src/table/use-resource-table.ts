@@ -12,7 +12,7 @@ import { type BaseRecord, type CrudFilter, useParsed, useTable } from '@refinede
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FilaHttpError } from '../data/errors.ts';
 import { useFilaUrls } from '../panel/context.ts';
-import { type FilterCondition, fromFilterConditions } from './filters.ts';
+import { boundTableFilters, type FilterCondition, fromFilterConditions } from './filters.ts';
 import {
   readTableQuery,
   TABLE_QUERY_PARAMS,
@@ -80,7 +80,10 @@ function currentState(
     perPage,
     sort,
     search,
-    filters: fromFilterConditions(resource, whitelist, conditions as never),
+    filters: boundTableFilters(
+      resource.table.filters,
+      fromFilterConditions(resource, whitelist, conditions as never),
+    ),
   };
 }
 

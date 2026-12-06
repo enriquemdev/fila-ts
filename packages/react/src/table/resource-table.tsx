@@ -31,7 +31,12 @@ import {
   DeleteRowButton,
   type DeleteTarget,
 } from './delete-actions.tsx';
-import { isEmptyFilterUiValue, setFilterValue, type TableFilterValue } from './filters.ts';
+import {
+  fitsFilterLimits,
+  isEmptyFilterUiValue,
+  setFilterValue,
+  type TableFilterValue,
+} from './filters.ts';
 import { columnAlignment, columnLabel, DEFAULT_TABLE_LOCALE } from './format.ts';
 import { TablePagination } from './table-pagination.tsx';
 import { defaultTableQuery, nextSort } from './table-query.ts';
@@ -133,12 +138,16 @@ export function ResourceTable({
   const [deleting, setDeleting] = useState<DeleteTarget | null>(null);
   const setFilter = useCallback(
     (key: string, value: TableFilterValue | undefined) => {
-      const filters = { ...state.filters };
-      if (value === undefined || isEmptyFilterUiValue(value)) delete filters[key];
-      else setFilterValue(filters, key, value);
+      const filters = { ...stateRef.current.filters };
+      if (value === undefined || isEmptyFilterUiValue(value)) {
+        delete filters[key];
+      } else {
+        setFilterValue(filters, key, value);
+        if (!fitsFilterLimits(resource.table.filters, filters)) return;
+      }
       update({ filters });
     },
-    [state.filters, update],
+    [resource.table.filters, update],
   );
   const filtering =
     state.search.trim() !== '' ||

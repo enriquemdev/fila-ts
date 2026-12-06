@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { defineResource, parseListQuery } from '@fila-ts/core';
+import { defineResource, MAX_FILTERS_PARAM_LENGTH, parseListQuery } from '@fila-ts/core';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import axe from 'axe-core';
@@ -199,6 +199,20 @@ describe('ResourceTable mounted in FilaPanel', () => {
     expect(url.searchParams.get('filters')).toBe(
       JSON.stringify([{ field: 'active', operator: 'eq', value: true }]),
     );
+  });
+
+  it('drops ?filters= longer than MAX_FILTERS_PARAM_LENGTH instead of emitting a 400 GET (Gate F1 Gemini I4)', async () => {
+    const oversized = JSON.stringify(
+      Array.from({ length: 400 }, () => ({ field: 'active', operator: 'eq', value: true })),
+    );
+    expect(oversized.length).toBeGreaterThan(MAX_FILTERS_PARAM_LENGTH);
+
+    renderTable(`?filters=${encodeURIComponent(oversized)}`);
+    const grid = await table();
+    await within(grid).findByRole('link', { name: 'Product 1' });
+    await waitFor(() => expect(listRequests).toHaveLength(1));
+    expect(listRequests[0]?.searchParams.has('filters')).toBe(false);
+    expect(window.location.search).toBe('');
   });
 
   it('writes changes to the URL with one request per change, and follows navigation', async () => {
