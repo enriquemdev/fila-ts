@@ -185,13 +185,13 @@ export type ActionHandlerContext<R extends AnyResource, D, TUser> = ResourceHook
 
 /**
  * The server code of one custom action. Runs inside one interactive transaction (as hooks): throw
- * an `HttpException` to abort with its status. Returns an optional notification, redirect (panel
- * pages only) or, for row actions, the record to send back (re-read through the scope).
+ * an `HttpException` to abort with its status. Returns an optional notification or panel redirect
+ * (row actions always re-read the record through the scope on the server).
  */
 export type ActionHandler<R extends AnyResource, D, TUser> = Bivariant<
   ActionHandlerContext<R, D, TUser>,
   // biome-ignore lint/suspicious/noConfusingVoidType: a handler may return nothing (`async () => {}`).
-  Awaitable<ActionHandlerResult<InferRecord<R>> | undefined | void>
+  Awaitable<ActionHandlerResult | undefined | void>
 >;
 
 /** A handler for every custom action of the resource (a missing one is a startup error, WP2.2). */

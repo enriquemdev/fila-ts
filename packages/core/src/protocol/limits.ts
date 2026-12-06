@@ -48,5 +48,7 @@ export const MAX_DATE = '9999-12-31';
 export const DEFAULT_GLOBAL_SEARCH_LIMIT = 5;
 /** Upper bound of a resource's `globalSearch.limit`. */
 export const MAX_GLOBAL_SEARCH_LIMIT = 20;
+/** Maximum character length of a global search result's `title` and each `details` value (server truncates). */
+export const MAX_GLOBAL_SEARCH_DETAIL_LENGTH = MAX_STRING_LENGTH * 4;
 /** Ids in one bulk action request (same as bulk delete). */
 export const MAX_ACTION_IDS = MAX_BULK_IDS;

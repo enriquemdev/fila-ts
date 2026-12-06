@@ -36,6 +36,7 @@ export {
 // Protocol: actions, _me, global search (WP2.0, docs/protocol.md §12–§18).
 export {
   ACTION_DATA_KEY,
+  type ActionEnvelopeOptions,
   type ActionHandlerResult,
   type ActionNotification,
   type ActionRequest,
@@ -111,6 +112,7 @@ export {
   MAX_FILTER_DEPTH,
   MAX_FILTERS,
   MAX_FILTERS_PARAM_LENGTH,
+  MAX_GLOBAL_SEARCH_DETAIL_LENGTH,
   MAX_GLOBAL_SEARCH_LIMIT,
   MAX_ID_LENGTH,
   MAX_IN_VALUES,
@@ -231,6 +233,8 @@ export {
   type ActionPlace,
   type ActionRedirect,
   type ActionTransport,
+  type ActionWithFormDefinition,
+  type ActionWithoutFormDefinition,
   type AnyActionDefinition,
   BUILTIN_ACTIONS,
   BUILTIN_BULK_ACTIONS,

@@ -30,6 +30,29 @@ export const ME_PATH = '_me';
 
 const SHORT = 255;
 
+const RASTER_DATA_URL = /^data:image\/(?:png|jpeg|webp|gif|avif);base64,[A-Za-z0-9+/]+={0,2}$/;
+
+function hasWhitespaceOrControl(value: string): boolean {
+  if (/\s/.test(value)) return true;
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
+
+function isSafeAvatarUrl(url: string): boolean {
+  if (hasWhitespaceOrControl(url)) return false;
+  if (RASTER_DATA_URL.test(url)) return true;
+  if (!url.startsWith('https://')) return false;
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === 'https:' && parsed.hostname.length > 0;
+  } catch {
+    return false;
+  }
+}
+
 export const meUserSchema: z.ZodType<MeUser> = z.strictObject({
   id: z.union([z.string().max(SHORT), z.number()]).optional(),
   name: z.string().max(SHORT).optional(),
@@ -37,8 +60,8 @@ export const meUserSchema: z.ZodType<MeUser> = z.strictObject({
   avatarUrl: z
     .string()
     .max(100_000)
-    .refine((url) => url.startsWith('https://') || url.startsWith('data:image/'), {
-      error: 'avatarUrl must be an https: or data:image/ URL',
+    .refine(isSafeAvatarUrl, {
+      error: 'avatarUrl must be a valid https: URL or raster base64 data:image/ URL',
     })
     .optional(),
 });

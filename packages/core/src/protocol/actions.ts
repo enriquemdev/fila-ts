@@ -13,7 +13,7 @@ import { z } from 'zod';
 import type { ActionKind, ActionRedirect } from '../resource/actions.ts';
 import { type FieldErrors, FORM_ERROR_KEY } from './errors.ts';
 import type { IdCodec, IdKind, RecordId } from './ids.ts';
-import { MAX_ACTION_IDS } from './limits.ts';
+import { MAX_ACTION_IDS, MAX_ID_LENGTH } from './limits.ts';
 
 /** The body of an action request. */
 export type ActionRequest<Id extends RecordId = RecordId> =
@@ -37,6 +37,20 @@ const dataSchema = z
   .optional()
   .transform((data) => data ?? {});
 
+/** For actions without a `form`: `data` must be omitted or `{}` (docs/protocol.md §13.2). */
+const emptyDataSchema = z
+  .strictObject({}, { error: 'Must be an empty object' })
+  .optional()
+  .transform((): Readonly<Record<string, unknown>> => ({}));
+
+export interface ActionEnvelopeOptions {
+  /**
+   * Whether the action declares a `form` schema (default `true`). When `false`, any non-empty
+   * `data` object is rejected with 422 under `data` (docs/protocol.md §13.2).
+   */
+  readonly hasForm?: boolean;
+}
+
 /**
  * The envelope schema of one action kind (strict: unknown keys → 422). Ids follow the codec without
  * coercion, as `bulkRequestSchema`; repeated ids are removed; at most `MAX_ACTION_IDS`.
@@ -44,20 +58,22 @@ const dataSchema = z
 export function actionEnvelopeSchema<T extends RecordId>(
   kind: ActionKind,
   codec: IdCodec<IdKind, T>,
+  options: ActionEnvelopeOptions = {},
 ): z.ZodType<ParsedActionEnvelope<T>> {
+  const data = options.hasForm === false ? emptyDataSchema : dataSchema;
   switch (kind) {
     case 'header':
       return z
-        .strictObject({ data: dataSchema })
-        .transform(({ data }) => ({ kind: 'header' as const, data })) as unknown as z.ZodType<
+        .strictObject({ data })
+        .transform(({ data: d }) => ({ kind: 'header' as const, data: d })) as unknown as z.ZodType<
         ParsedActionEnvelope<T>
       >;
     case 'row':
-      return z
-        .strictObject({ id: codec.itemSchema, data: dataSchema })
-        .transform(({ id, data }) => ({ kind: 'row' as const, id, data })) as unknown as z.ZodType<
-        ParsedActionEnvelope<T>
-      >;
+      return z.strictObject({ id: codec.itemSchema, data }).transform(({ id, data: d }) => ({
+        kind: 'row' as const,
+        id,
+        data: d,
+      })) as unknown as z.ZodType<ParsedActionEnvelope<T>>;
     case 'bulk':
       return z
         .strictObject({
@@ -66,12 +82,12 @@ export function actionEnvelopeSchema<T extends RecordId>(
             .min(1, { error: 'Select at least one record' })
             .max(MAX_ACTION_IDS, { error: `At most ${MAX_ACTION_IDS} records per action` })
             .transform((ids) => [...new Set(ids)]),
-          data: dataSchema,
+          data,
         })
-        .transform(({ ids, data }) => ({
+        .transform(({ ids, data: d }) => ({
           kind: 'bulk' as const,
           ids,
-          data,
+          data: d,
         })) as unknown as z.ZodType<ParsedActionEnvelope<T>>;
   }
 }
@@ -100,13 +116,13 @@ export interface ActionNotification {
 
 /**
  * What a server handler may return (WP2.2): all optional. Without a notification the client shows
- * the action's `successNotification` (or a default one).
+ * the action's `successNotification` (or a default one). Row actions always re-read the record
+ * through the scope on the server (or return `record: undefined` if deleted / out of scope), never
+ * from the handler return value (docs/protocol.md §13.4).
  */
-export interface ActionHandlerResult<Rec = Readonly<Record<string, unknown>>> {
+export interface ActionHandlerResult {
   readonly notification?: ActionNotification;
   readonly redirect?: ActionRedirect;
-  /** Row actions: the record after the action (re-read and serialized by the server). */
-  readonly record?: Rec;
 }
 
 /** `200` body of an action. */
@@ -120,7 +136,7 @@ export interface ActionResponse {
   readonly skipped: number;
   readonly notification?: ActionNotification;
   readonly redirect?: ActionRedirect;
-  /** Row actions: the record after the action, serialized like every record (§2). */
+  /** Row actions: the record after the action, serialized like every record (§2), with `$abilities` + `fields`. */
   readonly record?: Readonly<Record<string, unknown>>;
 }
 
@@ -132,12 +148,43 @@ export const actionNotificationSchema: z.ZodType<ActionNotification> = z.strictO
   body: z.string().max(MAX_NOTIFICATION_LENGTH).optional(),
 });
 
+function hasControlOrReservedSegmentChar(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (
+      code <= 0x1f ||
+      code === 0x7f ||
+      value[i] === '/' ||
+      value[i] === '?' ||
+      value[i] === '#' ||
+      value[i] === '\\'
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+const redirectIdSchema: z.ZodType<RecordId> = z.union([
+  z
+    .string()
+    .min(1)
+    .max(MAX_ID_LENGTH)
+    .refine((value) => !hasControlOrReservedSegmentChar(value), {
+      error: 'id must not contain path, query, fragment or control characters',
+    })
+    .refine((value) => value !== '.' && value !== '..', {
+      error: 'id must not be a dot segment',
+    }),
+  z.number().finite(),
+]);
+
 /** Panel page redirect (never a URL: no open redirects). */
 export const actionRedirectSchema: z.ZodType<ActionRedirect> = z
   .strictObject({
     resource: z.string().regex(/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/),
     view: z.enum(['list', 'create', 'view', 'edit']),
-    id: z.union([z.string(), z.number()]).optional(),
+    id: redirectIdSchema.optional(),
   })
   .refine(
     (redirect) =>

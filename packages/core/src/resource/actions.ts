@@ -152,11 +152,11 @@ export interface ActionDefinition<
   readonly form?: F;
   /** Layout of the form in the modal (same nodes and reactive rules as a resource form). */
   readonly fields?: readonly FormRootNode<
-    ActionField<KeysOf<ActionFormValues<F>>, ActionFormValues<F>, Rec>,
-    FormContext<ActionFormValues<F>, Rec>
+    ActionField<NoInfer<KeysOf<ActionFormValues<F>>>, NoInfer<ActionFormValues<F>>, Rec>,
+    FormContext<NoInfer<ActionFormValues<F>>, Rec>
   >[];
   /** Initial form values from the record (UI only; the server validates whatever is sent). */
-  readonly fillForm?: Bivariant<ActionContext<Rec>, Partial<ActionFormValues<F>>>;
+  readonly fillForm?: Bivariant<ActionContext<Rec>, Partial<NoInfer<ActionFormValues<F>>>>;
   /**
    * Whether the action applies (e.g. only to pending orders). **Enforced** (WP2.2): the server evaluates it
    * with the record before the handler; `false` → 403 for a row or header action, and the record is
@@ -167,6 +167,34 @@ export interface ActionDefinition<
   readonly successNotification?: ActionNotificationTemplate | false;
 }
 
+/** Input shape of `action()` when declaring an action **with** a form (`fields` required, non-empty). */
+export interface ActionWithFormDefinition<
+  K extends ActionKind,
+  F extends ObjectSchema,
+  Rec = AnyValues,
+> extends Omit<ActionDefinition<K, F, Rec>, 'form' | 'fields' | 'fillForm'> {
+  readonly form: F;
+  readonly fields: readonly [
+    FormRootNode<
+      ActionField<NoInfer<KeysOf<z.input<F>>>, NoInfer<z.input<F>>, Rec>,
+      FormContext<NoInfer<z.input<F>>, Rec>
+    >,
+    ...FormRootNode<
+      ActionField<NoInfer<KeysOf<z.input<F>>>, NoInfer<z.input<F>>, Rec>,
+      FormContext<NoInfer<z.input<F>>, Rec>
+    >[],
+  ];
+  readonly fillForm?: Bivariant<ActionContext<Rec>, Partial<NoInfer<z.input<F>>>>;
+}
+
+/** Input shape of `action()` when declaring an action **without** a form (`fields`/`fillForm` forbidden). */
+export interface ActionWithoutFormDefinition<K extends ActionKind, Rec = AnyValues>
+  extends Omit<ActionDefinition<K, undefined, Rec>, 'form' | 'fields' | 'fillForm'> {
+  readonly form?: undefined;
+  readonly fields?: never;
+  readonly fillForm?: never;
+}
+
 /** Any action definition (the element type of `ActionMap`). */
 export type AnyActionDefinition = ActionDefinition<ActionKind, ObjectSchema | undefined, AnyValues>;
 /** Custom actions of a resource, by name. */
@@ -175,10 +203,12 @@ export type EmptyActions = Readonly<Record<never, never>>;
 
 /** What `actions: (helpers) => …` receives: `action` types each definition with the record. */
 export interface ActionHelpers<Rec> {
-  // `NoInfer` on the return type: the builder's contextual type (any form) must not be inferred as
-  // `F`, so an action without `form` keeps `F = undefined`.
+  // Single signature (no overloads) so TypeScript's multi-pass intra-expression inference gives
+  // `fillForm` and `fields` the contextual type from `form` (WP2.0 review I4, N8).
   action<const K extends ActionKind, F extends ObjectSchema | undefined = undefined>(
-    definition: ActionDefinition<K, F, Rec>,
+    definition: [F] extends [ObjectSchema]
+      ? ActionWithFormDefinition<K, F, Rec>
+      : ActionWithoutFormDefinition<K, Rec>,
   ): ActionDefinition<NoInfer<K>, NoInfer<F>, Rec>;
 }
 
@@ -447,8 +477,14 @@ export function isActionVisible(
 }
 
 const IDENTIFIER = /^[A-Za-z][A-Za-z0-9_]*$/;
+const RESERVED_FORM_FIELDS = new Set(['_form']);
 const KINDS: ReadonlySet<string> = new Set(ACTION_KINDS);
 const BUILTINS: ReadonlySet<string> = new Set(BUILTIN_ACTIONS);
+
+function catchallType(schema: ObjectSchema): string | undefined {
+  return (schema._zod.def as unknown as { readonly catchall?: z.core.$ZodType }).catchall?._zod.def
+    .type;
+}
 
 /** Structural problems of the custom actions and of the built-in lists of the table. */
 export function checkActions(
@@ -485,6 +521,18 @@ export function checkActions(
       issues.push(`${where}: form must be a zod object schema`);
       continue;
     }
+    const catchall = catchallType(form);
+    if (catchall !== undefined && catchall !== 'never') {
+      issues.push(
+        `${where}.form: must not pass unknown keys through (use z.object or z.strictObject)`,
+      );
+    }
+    const keys = new Set(Object.keys(form.shape));
+    for (const key of keys) {
+      if (!IDENTIFIER.test(key) || RESERVED_FORM_FIELDS.has(key)) {
+        issues.push(`${where}.form: key ${JSON.stringify(key)} is not a valid field name`);
+      }
+    }
     if (fields.length === 0) issues.push(`${where}: a form needs fields (its modal layout)`);
     issues.push(
       ...checkSchemaLayout(
@@ -495,7 +543,6 @@ export function checkActions(
         },
       ),
     );
-    const keys = new Set(Object.keys(form.shape));
     const seen = new Set<string>();
     for (const field of flattenSchema(fields) as readonly { type: string; name: string }[]) {
       if (field.type === 'belongsTo') {

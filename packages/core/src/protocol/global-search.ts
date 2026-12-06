@@ -15,7 +15,7 @@ import {
   invalidQueryError,
 } from './errors.ts';
 import type { RecordId } from './ids.ts';
-import { MAX_SEARCH_TERMS } from './limits.ts';
+import { MAX_GLOBAL_SEARCH_DETAIL_LENGTH, MAX_SEARCH_TERMS } from './limits.ts';
 import type { QueryParams } from './query-string.ts';
 import { protocolString, splitSearchTerms } from './values.ts';
 
@@ -56,6 +56,7 @@ export interface GlobalSearchResponse {
 }
 
 const qSchema = protocolString();
+const MAX_ISSUES = 20;
 
 /** Builds `?q=` (trimmed). */
 export function serializeGlobalSearchQuery(q: string): URLSearchParams {
@@ -67,38 +68,51 @@ export function serializeGlobalSearchQuery(q: string): URLSearchParams {
 
 /**
  * Validates `GET /_search` (same rules as `search` in §6: ≤ `MAX_STRING_LENGTH`, no NUL, at most
- * `MAX_SEARCH_TERMS` terms). `q` is required; unknown or repeated parameters → 400.
+ * `MAX_SEARCH_TERMS` terms). `q` is required; unknown, array, or repeated parameters → 400.
  */
 export function parseGlobalSearchQuery(
   params: QueryParams,
 ): Result<ParsedGlobalSearchQuery, FilaErrorBody> {
   const errors: FieldErrors = {};
+  let count = 0;
   let first: string | undefined;
   const fail = (key: string, message: string) => {
+    count++;
+    if (count > MAX_ISSUES) return;
     first ??= message;
     addFieldError(errors, key, message);
   };
-  const entries: [string, unknown[]][] =
-    params instanceof URLSearchParams
-      ? [...new Set(params.keys())].map((key) => [key, params.getAll(key)])
-      : Object.entries(params)
-          .filter(([, value]) => value !== undefined)
-          .map(([key, value]) => [key, Array.isArray(value) ? value : [value]]);
   let raw: string | undefined;
-  for (const [key, values] of entries) {
-    if (key !== 'q') {
-      fail(key, `Unknown query parameter. Allowed: ${GLOBAL_SEARCH_PARAMS.join(', ')}`);
-      continue;
+  if (params instanceof URLSearchParams) {
+    for (const key of new Set(params.keys())) {
+      if (key !== 'q') {
+        fail(key, `Unknown query parameter. Allowed: ${GLOBAL_SEARCH_PARAMS.join(', ')}`);
+        continue;
+      }
+      const values = params.getAll(key);
+      if (values.length !== 1) {
+        fail('q', 'Must appear once, as a string');
+        continue;
+      }
+      raw = values[0];
     }
-    if (values.length !== 1 || typeof values[0] !== 'string') {
-      fail('q', 'Must appear once, as a string');
-      continue;
+  } else {
+    for (const [key, value] of Object.entries(params)) {
+      if (value === undefined) continue;
+      if (key !== 'q') {
+        fail(key, `Unknown query parameter. Allowed: ${GLOBAL_SEARCH_PARAMS.join(', ')}`);
+        continue;
+      }
+      if (typeof value !== 'string') {
+        fail('q', 'Must appear once, as a string');
+        continue;
+      }
+      raw = value;
     }
-    raw = values[0];
   }
   let q: string | undefined;
   let terms: string[] = [];
-  if (raw !== undefined && first === undefined) {
+  if (raw !== undefined && count === 0) {
     const checked = qSchema.safeParse(raw);
     if (!checked.success) fail('q', checked.error.issues[0]?.message ?? 'Invalid search');
     else {
@@ -109,14 +123,13 @@ export function parseGlobalSearchQuery(
       }
     }
   }
-  if (first === undefined && !q) fail('q', 'Required');
-  if (first !== undefined || q === undefined) {
-    return err(invalidQueryError(errors, `Invalid query: ${first ?? 'q is required'}`));
+  if (count === 0 && !q) fail('q', 'Required');
+  if (count > 0 || q === undefined) {
+    const more = count > MAX_ISSUES ? ` (and ${count - MAX_ISSUES} more problems)` : '';
+    return err(invalidQueryError(errors, `Invalid query: ${first ?? 'q is required'}${more}`));
   }
   return ok({ q, terms });
 }
-
-const SHORT = 255;
 
 export const globalSearchResponseSchema: z.ZodType<GlobalSearchResponse> = z.strictObject({
   data: z.array(
@@ -126,8 +139,8 @@ export const globalSearchResponseSchema: z.ZodType<GlobalSearchResponse> = z.str
       results: z.array(
         z.strictObject({
           id: z.union([z.string(), z.number()]),
-          title: z.string(),
-          details: z.record(z.string(), z.string().max(SHORT * 4)),
+          title: z.string().max(MAX_GLOBAL_SEARCH_DETAIL_LENGTH),
+          details: z.record(z.string(), z.string().max(MAX_GLOBAL_SEARCH_DETAIL_LENGTH)),
         }),
       ),
     }),

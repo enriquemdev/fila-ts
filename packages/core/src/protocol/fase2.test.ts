@@ -12,9 +12,13 @@ import {
   splitActionErrors,
 } from './actions.ts';
 import { issuesToFieldErrors } from './errors.ts';
-import { parseGlobalSearchQuery, serializeGlobalSearchQuery } from './global-search.ts';
+import {
+  globalSearchResponseSchema,
+  parseGlobalSearchQuery,
+  serializeGlobalSearchQuery,
+} from './global-search.ts';
 import { intId, uuidId } from './ids.ts';
-import { MAX_ACTION_IDS } from './limits.ts';
+import { MAX_ACTION_IDS, MAX_GLOBAL_SEARCH_DETAIL_LENGTH } from './limits.ts';
 import { meResponseSchema } from './me.ts';
 import { parseListQuery, serializeListQuery } from './query-string.ts';
 
@@ -49,6 +53,21 @@ describe('action envelopes', () => {
         errorsOf('bulk', { ids: Array.from({ length: MAX_ACTION_IDS + 1 }, (_, i) => i + 1) }),
       ),
     ).toEqual(['ids']);
+  });
+
+  it('rejects non-empty data when hasForm is false (I2)', () => {
+    const noFormHeader = actionEnvelopeSchema('header', intId(), { hasForm: false });
+    expect(noFormHeader.parse({})).toEqual({ kind: 'header', data: {} });
+    expect(noFormHeader.parse({ data: {} })).toEqual({ kind: 'header', data: {} });
+    const badHeader = noFormHeader.safeParse({ data: { unexpected: 'payload' } });
+    expect(badHeader.success).toBe(false);
+    if (!badHeader.success) {
+      expect(Object.keys(issuesToFieldErrors(badHeader.error.issues))).toEqual(['data']);
+    }
+
+    const noFormRow = actionEnvelopeSchema('row', intId(), { hasForm: false });
+    expect(noFormRow.parse({ id: 5 })).toEqual({ kind: 'row', id: 5, data: {} });
+    expect(noFormRow.safeParse({ id: 5, data: { extra: 1 } }).success).toBe(false);
   });
 
   it('tells the kind of a built-in request by its ids', () => {
@@ -93,6 +112,33 @@ describe('action envelopes', () => {
       actionResponseSchema.safeParse({ ...ok, notification: { status: 'html', title: 'x' } })
         .success,
     ).toBe(false);
+    // I5: reject unsafe redirect ids (path traversal, query/fragment injection, empty, control chars, NaN/Infinity).
+    for (const badId of [
+      '../evil?x=1#y',
+      '',
+      'a/b',
+      'a?b',
+      'a#b',
+      'a\\b',
+      '.',
+      '..',
+      'a\nb',
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+    ]) {
+      expect(
+        actionResponseSchema.safeParse({
+          ...ok,
+          redirect: { resource: 'issues', view: 'view', id: badId },
+        }).success,
+      ).toBe(false);
+    }
+    expect(
+      actionResponseSchema.safeParse({
+        ...ok,
+        redirect: { resource: 'issues', view: 'view', id: '0b3c1f9e-8a5d-4c3e-9f1a-2b4c6d8e0f12' },
+      }).success,
+    ).toBe(true);
   });
 
   it('builds the endpoint path', () => {
@@ -101,7 +147,7 @@ describe('action envelopes', () => {
 });
 
 describe('GET /_me', () => {
-  it('accepts the abilities of each resource and a described user', () => {
+  it('accepts the abilities of each resource and a described user, rejecting unsafe avatarUrls (I6)', () => {
     const body = {
       user: { id: 1, name: 'Ada', avatarUrl: 'https://example.com/a.png' },
       resources: {
@@ -110,8 +156,24 @@ describe('GET /_me', () => {
     };
     expect(meResponseSchema.safeParse(body).success).toBe(true);
     expect(
-      meResponseSchema.safeParse({ ...body, user: { avatarUrl: 'javascript:alert(1)' } }).success,
-    ).toBe(false);
+      meResponseSchema.safeParse({
+        ...body,
+        user: { avatarUrl: 'data:image/png;base64,iVBORw0KGgo=' },
+      }).success,
+    ).toBe(true);
+    for (const badAvatar of [
+      'javascript:alert(1)',
+      'http://example.com/a.png',
+      'https:// not a url',
+      'https://example.com/a b.png',
+      'data:image/svg+xml,<svg onload=alert(1)>',
+      'data:image/svg+xml;base64,PHN2Zy8+',
+      'data:image/png,not-base64',
+    ]) {
+      expect(meResponseSchema.safeParse({ ...body, user: { avatarUrl: badAvatar } }).success).toBe(
+        false,
+      );
+    }
     expect(meResponseSchema.safeParse({ ...body, user: { password: 'x' } }).success).toBe(false);
   });
 });
@@ -125,7 +187,7 @@ describe('GET /_search', () => {
     expect(serializeGlobalSearchQuery('  ada ').toString()).toBe('q=ada');
   });
 
-  it('rejects a missing, repeated, oversized or unknown parameter', () => {
+  it('rejects a missing, repeated, array, oversized or unknown parameter and caps errors (N1)', () => {
     const fails = (query: string | Record<string, unknown>) =>
       !parseGlobalSearchQuery(typeof query === 'string' ? new URLSearchParams(query) : query).ok;
     expect(fails('')).toBe(true);
@@ -135,7 +197,62 @@ describe('GET /_search', () => {
     expect(fails({ q: 'x'.repeat(256) })).toBe(true);
     expect(fails({ q: 'a b c d e f g h i' })).toBe(true);
     expect(fails({ q: 'a\u0000' })).toBe(true);
-    expect(fails({ q: ['a'] })).toBe(false);
+    expect(fails({ q: ['a'] })).toBe(true);
+
+    // N1: cap reported errors at 20 and include overflow count.
+    const many: Record<string, string> = { q: 'ok' };
+    for (let i = 0; i < 30; i++) many[`extra${i}`] = '1';
+    const capped = parseGlobalSearchQuery(many);
+    expect(capped.ok).toBe(false);
+    if (!capped.ok) {
+      expect(Object.keys(capped.error.errors ?? {})).toHaveLength(20);
+      expect(capped.error.message).toMatch(/and 10 more problems/);
+    }
+  });
+
+  it('bounds global search title and detail values by MAX_GLOBAL_SEARCH_DETAIL_LENGTH (I6)', () => {
+    const ok = globalSearchResponseSchema.safeParse({
+      data: [
+        {
+          resource: 'issues',
+          label: 'Issues',
+          results: [
+            {
+              id: 1,
+              title: 'x'.repeat(MAX_GLOBAL_SEARCH_DETAIL_LENGTH),
+              details: { notes: 'y'.repeat(MAX_GLOBAL_SEARCH_DETAIL_LENGTH) },
+            },
+          ],
+        },
+      ],
+    });
+    expect(ok.success).toBe(true);
+    const tooLongDetail = globalSearchResponseSchema.safeParse({
+      data: [
+        {
+          resource: 'issues',
+          label: 'Issues',
+          results: [
+            {
+              id: 1,
+              title: 'ok',
+              details: { notes: 'y'.repeat(MAX_GLOBAL_SEARCH_DETAIL_LENGTH + 1) },
+            },
+          ],
+        },
+      ],
+    });
+    expect(tooLongDetail.success).toBe(false);
+    const tooLongTitle = globalSearchResponseSchema.safeParse({
+      data: [
+        {
+          resource: 'issues',
+          label: 'Issues',
+          results: [{ id: 1, title: 'x'.repeat(MAX_GLOBAL_SEARCH_DETAIL_LENGTH + 1), details: {} }],
+        },
+      ],
+    });
+    expect(tooLongTitle.success).toBe(false);
   });
 });
 

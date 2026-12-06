@@ -176,6 +176,18 @@ describe('defineResource · Fase 2 checks', () => {
         },
       }),
     ).toMatch(/"y" is not a key of the action form[\s\S]*belongsTo fields are not supported/);
+    // I2: action.form must not allow passthrough/catchall or reserved `_form` / non-identifier keys.
+    expect(
+      issuesOf({
+        go: {
+          kind: 'row',
+          form: z.looseObject({ _form: z.string(), 'bad-key': z.string() }),
+          fields: [{ type: 'text', name: '_form' }],
+        },
+      }),
+    ).toMatch(
+      /must not pass unknown keys through[\s\S]*"_form" is not a valid field name[\s\S]*"bad-key" is not a valid field name/,
+    );
     expect(issuesOf({}, { table: { columns: [], actions: ['restore'] } })).toMatch(
       /"restore" needs softDeletes/,
     );
@@ -343,10 +355,62 @@ describe('Fase 2 types', () => {
     >();
     const policy: Policy = {
       update: (user, issue) => user.role === 'admin' || issue.status !== 'closed',
-      actions: { close: (_user, issue) => issue?.assignee?.name !== undefined },
+      actions: { close: (_user, issue) => issue.assignee?.name !== undefined },
       fields: { priority: (user) => user.role === 'admin' },
     };
     expect(policy.update).toBeTypeOf('function');
+  });
+
+  it('preserves literal inference in action fillForm and default (I4) and rejects mismatched form/fields (N8)', () => {
+    const withEnumAction = defineResource('payments', {
+      ...minimal,
+      actions: ({ action }) => ({
+        pay: action({
+          kind: 'row',
+          form: z.object({ method: z.enum(['card', 'wire']), reference: z.string().nullish() }),
+          fields: [{ type: 'select', name: 'method', default: 'card' }],
+          fillForm: ({ record }) => ({ method: 'card', reference: record?.name ?? null }),
+        }),
+        payDynamic: action({
+          kind: 'header',
+          form: z.object({ method: z.enum(['card', 'wire']) }),
+          fields: [
+            {
+              type: 'select',
+              name: 'method',
+              default: ({ operation }) => (operation === 'action' ? 'wire' : 'card'),
+            },
+          ],
+          fillForm: (_ctx) => ({ method: 'wire' }),
+        }),
+        ping: action({ kind: 'header' }),
+      }),
+    });
+    expectTypeOf<ActionData<typeof withEnumAction.actions.pay>>().toEqualTypeOf<{
+      method: 'card' | 'wire';
+      reference?: string | null | undefined;
+    }>();
+    expectTypeOf<ActionData<typeof withEnumAction.actions.ping>>().toEqualTypeOf<undefined>();
+
+    // N8 + I4 negative checks (never called at runtime).
+    const _typeChecks = () =>
+      defineResource('payments-bad', {
+        ...minimal,
+        actions: ({ action }) => ({
+          // @ts-expect-error form requires non-empty fields
+          emptyFields: action({ kind: 'row', form: z.object({ x: z.string() }), fields: [] }),
+          // @ts-expect-error fillForm is not allowed without form
+          noFormFill: action({ kind: 'row', fillForm: () => ({}) }),
+          badEnum: action({
+            kind: 'row',
+            form: z.object({ method: z.enum(['card', 'wire']) }),
+            fields: [{ type: 'select', name: 'method' }],
+            // @ts-expect-error 'cash' is not in the enum
+            fillForm: () => ({ method: 'cash' }),
+          }),
+        }),
+      });
+    expect(_typeChecks).toBeTypeOf('function');
   });
 
   it('types closures with the form values and the record', () => {
