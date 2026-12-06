@@ -5,14 +5,19 @@
 import {
   addFieldError,
   type BulkResponse,
+  bulkRequestSchema,
   type FieldErrors,
   filaError,
   type ListResponse,
+  type MeResponse,
+  type MeUser,
+  meUserSchema,
   notFoundError,
   type OptionsResponse,
   parseListQuery,
   parseOptionsQuery,
   type RecordId,
+  type ResourceAbilities,
   ResourceDefinitionError,
   validationError,
 } from '@fila-ts/core';
@@ -20,6 +25,7 @@ import { type ExecutionContext, Inject, Injectable, type OnModuleInit } from '@n
 import type {
   FilaModuleOptions,
   FilaTransaction,
+  FilaUser,
   PrismaDelegateLike,
   ResourceContext,
   ResourceHookContext,
@@ -27,6 +33,16 @@ import type {
   WhereInput,
 } from '../contracts.ts';
 import { FILA_MODULE_OPTIONS } from '../fila.module-definition.ts';
+import {
+  authorize,
+  can,
+  dropDeniedFields,
+  forbidden,
+  type PolicySubject,
+  recordAbilities,
+  resourceAbilities,
+  withAbilities,
+} from '../policy/policy.ts';
 import type { JsonRecord } from '../prisma/serialize.ts';
 import {
   andWhere,
@@ -38,6 +54,7 @@ import {
 import { FILA_REGISTRY } from './constants.ts';
 import type { FilaRegistry, ResourceRuntime } from './registry.ts';
 import { type FilaRequest, filaHttpError, rawQuery, requestUser } from './request.ts';
+import { FilaValidationPipe, type StandardSchema } from './validation.pipe.ts';
 
 /** What a handler passes for each request. */
 export interface FilaCall {
@@ -73,11 +90,12 @@ export class FilaResourceService implements OnModuleInit {
       }
     }
     if (typeof this.moduleOptions.getUser !== 'function') issues.push('getUser is required');
-    // WP2.0 review I5: fail loudly until WP2.1 implements policy enforcement.
-    if (this.moduleOptions.strictPolicies === true) {
-      issues.push(
-        'strictPolicies: true is not implemented yet (WP2.1); policies would not be enforced',
-      );
+    const { strictPolicies, describeUser } = this.moduleOptions;
+    if (strictPolicies !== undefined && typeof strictPolicies !== 'boolean') {
+      issues.push('strictPolicies must be a boolean');
+    }
+    if (describeUser !== undefined && typeof describeUser !== 'function') {
+      issues.push('describeUser must be a function');
     }
     if (issues.length > 0) throw new ResourceDefinitionError('FilaModule', issues);
   }
@@ -86,6 +104,8 @@ export class FilaResourceService implements OnModuleInit {
 
   async list(name: string, call: FilaCall): Promise<ListResponse<JsonRecord>> {
     const runtime = this.runtime(name);
+    const subject = this.subject(call);
+    await authorize(runtime, subject, 'viewAny');
     const parsed = parseListQuery(rawQuery(call.request), runtime.whitelist);
     if (!parsed.ok) throw filaHttpError(parsed.error);
     const scope = await this.scope(runtime, call, 'list');
@@ -99,7 +119,24 @@ export class FilaResourceService implements OnModuleInit {
       },
       { ...this.moduleOptions.transaction, isolationLevel: 'RepeatableRead' },
     );
-    return { data: rows.map((row) => runtime.serialize(row)), total };
+    const data = rows.map((row) => runtime.serialize(row));
+    // docs/protocol.md §12.4: `$abilities` on every row unless the resource opts out.
+    if (runtime.server.listRecordAbilities === false) return { data, total };
+    const abilities = await resourceAbilities(runtime, subject);
+    return {
+      data: await Promise.all(
+        data.map(async (record) =>
+          withAbilities(
+            record,
+            await recordAbilities(runtime, subject, record, {
+              resourceAbilities: abilities,
+              fields: false,
+            }),
+          ),
+        ),
+      ),
+      total,
+    };
   }
 
   async get(name: string, rawId: string, call: FilaCall): Promise<JsonRecord> {
@@ -111,7 +148,11 @@ export class FilaResourceService implements OnModuleInit {
       select: runtime.compiler.select,
     });
     if (!row) throw notFound(runtime);
-    return runtime.serialize(row);
+    const record = runtime.serialize(row);
+    // The scope first (404), then the policy (403): the policy never reveals a row (§12.5).
+    const subject = this.subject(call);
+    await authorize(runtime, subject, 'view', record);
+    return this.withRecordAbilities(runtime, subject, record);
   }
 
   async options(name: string, relationName: string, call: FilaCall): Promise<OptionsResponse> {
@@ -121,6 +162,13 @@ export class FilaResourceService implements OnModuleInit {
       throw filaHttpError(notFoundError(`"${relationName}" is not a relation of ${name}`));
     }
     const target = this.runtime(relation.resource);
+    // docs/protocol.md §12.2: the parent (`viewAny || create`; not `update`, a record ability) and
+    // the target (`viewAny`): options list target records, so they need the right to list them.
+    const subject = this.subject(call);
+    const parent =
+      (await can(runtime, subject, 'viewAny')) || (await can(runtime, subject, 'create'));
+    if (!parent) throw forbidden(runtime, 'viewAny');
+    await authorize(target, subject, 'viewAny');
     const parsed = parseOptionsQuery(rawQuery(call.request), relation.idCodec, {
       splitTerms: target.whitelist.search.splitTerms,
     });
@@ -134,8 +182,18 @@ export class FilaResourceService implements OnModuleInit {
 
   // ── writes: one interactive transaction each, hooks inside it ──
 
-  async create(name: string, data: Row, call: FilaCall): Promise<JsonRecord> {
+  /**
+   * `POST /:resource`: 401 (guard) → policy `create` (403) → field policy → validation (422,
+   * docs/protocol.md §12.2): a user without permission gets 403 even with an invalid body.
+   */
+  async create(name: string, body: unknown, call: FilaCall): Promise<JsonRecord> {
     const runtime = this.runtime(name);
+    const subject = this.subject(call);
+    await authorize(runtime, subject, 'create');
+    const data = await this.validateBody(
+      runtime.resource.input,
+      await dropDeniedFields(runtime, subject, body),
+    );
     const scope = await this.scope(runtime, call, 'create');
     return this.transaction(async (tx) => {
       const context = this.hookContext(runtime, call, 'create', tx);
@@ -147,13 +205,19 @@ export class FilaResourceService implements OnModuleInit {
       })) as Row;
       const record = await this.readWritten(runtime, tx, idOf(created), scope);
       await this.after(runtime, 'afterSave', record, context);
-      return record;
+      // Inside the transaction: a rule that throws aborts the write too.
+      return this.withRecordAbilities(runtime, subject, record);
     });
   }
 
-  async update(name: string, rawId: string, data: Row, call: FilaCall): Promise<JsonRecord> {
+  /**
+   * `PATCH /:resource/:id`: 401 → id/scope (404) → policy `update` on the stored record (403) →
+   * field policy → validation (422), all on the transaction's snapshot of the record.
+   */
+  async update(name: string, rawId: string, body: unknown, call: FilaCall): Promise<JsonRecord> {
     const runtime = this.runtime(name);
     const id = parseId(runtime, rawId);
+    const subject = this.subject(call);
     const scope = await this.scope(runtime, call, 'update');
     return this.transaction(async (tx) => {
       const delegate = delegateOf(tx, runtime);
@@ -162,17 +226,23 @@ export class FilaResourceService implements OnModuleInit {
         select: runtime.compiler.select,
       });
       if (!current) throw notFound(runtime);
+      const stored = runtime.serialize(current);
+      await authorize(runtime, subject, 'update', stored);
+      const data = await this.validateBody(
+        runtime.resource.update,
+        await dropDeniedFields(runtime, subject, body, stored),
+      );
       const context = this.hookContext(runtime, call, 'update', tx);
       await this.checkForeignKeys(runtime, data, call, tx);
       const toWrite = await this.before(runtime, 'beforeUpdate', data, {
         ...context,
-        record: runtime.serialize(current),
+        record: stored,
       });
       // `{ id, AND: [scope] }`: a record that left the scope meanwhile is P2025 → 404 (I1).
       await delegate.update({ where: uniqueWhere(scope, id), data: toWrite, select: ID_SELECT });
       const record = await this.readWritten(runtime, tx, id, scope);
       await this.after(runtime, 'afterSave', record, context);
-      return record;
+      return this.withRecordAbilities(runtime, subject, record);
     });
   }
 
@@ -188,6 +258,7 @@ export class FilaResourceService implements OnModuleInit {
       });
       if (!current) throw notFound(runtime);
       const record = runtime.serialize(current);
+      await authorize(runtime, this.subject(call), 'delete', record);
       const context = this.hookContext(runtime, call, 'delete', tx);
       await this.after(runtime, 'beforeDelete', record, context);
       await delegate.delete({ where: uniqueWhere(scope, id), select: ID_SELECT });
@@ -201,34 +272,48 @@ export class FilaResourceService implements OnModuleInit {
    * (a P2003 or a vetoing hook → 409 for the whole batch). Ids that do not exist or are out of the
    * scope are not counted. With delete hooks, the records are loaded and the hooks run per record.
    */
-  async bulkDelete(
-    name: string,
-    body: { readonly ids: readonly RecordId[] },
-    call: FilaCall,
-  ): Promise<BulkResponse> {
+  async bulkDelete(name: string, rawBody: unknown, call: FilaCall): Promise<BulkResponse> {
     const runtime = this.runtime(name);
+    const subject = this.subject(call);
+    // 401 → policy `deleteAny` (403) → body (422) → per record: scope (not counted), then `delete`
+    // (denied records are neither deleted nor counted; docs/protocol.md §12.2).
+    await authorize(runtime, subject, 'deleteAny');
+    const body = (await this.validateBody(bulkRequestSchema(runtime.resource.id), rawBody)) as {
+      readonly ids: readonly RecordId[];
+    };
     const scope = await this.scope(runtime, call, 'bulkDelete');
     const hooks = runtime.server.hooks;
     const withHooks = Boolean(hooks?.beforeDelete || hooks?.afterDelete);
-    // With hooks the records are read, shown to the hooks and then deleted: one snapshot for all of
-    // it, so a concurrent change to a record the hooks saw is P2034 → 409, not a silent mismatch
-    // between what the hooks were told and what was deleted (WP1.2 review I6).
+    const withPolicy = runtime.server.policy !== undefined;
+    // With hooks or a policy the records are read, checked or shown to the hooks, and then deleted:
+    // one snapshot for all of it, so a concurrent change to a record the hooks (or the policy) saw
+    // is P2034 → 409, not a silent mismatch between what was decided and what was deleted (WP1.2
+    // review I6).
     return this.transaction(
       async (tx) => {
         const delegate = delegateOf(tx, runtime);
         let ids: readonly unknown[] = body.ids;
         let records: JsonRecord[] = [];
         const context = this.hookContext(runtime, call, 'bulkDelete', tx);
-        if (withHooks) {
+        if (withHooks || withPolicy) {
           const rows = (await delegate.findMany({
             where: andWhere(scope, { id: { in: [...body.ids] } }),
             orderBy: [{ id: 'asc' }],
             select: runtime.compiler.select,
           })) as Row[];
-          ids = rows.map(idOf);
-          records = rows.map((row) => runtime.serialize(row));
-          for (const record of records) {
-            await this.after(runtime, 'beforeDelete', record, context);
+          const allowed: { id: unknown; record: JsonRecord }[] = [];
+          for (const row of rows) {
+            const record = runtime.serialize(row);
+            if (!withPolicy || (await can(runtime, subject, 'delete', record))) {
+              allowed.push({ id: idOf(row), record });
+            }
+          }
+          ids = allowed.map((entry) => entry.id);
+          if (withHooks) {
+            records = allowed.map((entry) => entry.record);
+            for (const record of records) {
+              await this.after(runtime, 'beforeDelete', record, context);
+            }
           }
           if (ids.length === 0) return { count: 0 };
         }
@@ -248,11 +333,73 @@ export class FilaResourceService implements OnModuleInit {
         for (const record of records) await this.after(runtime, 'afterDelete', record, context);
         return { count };
       },
-      withHooks ? 'RepeatableRead' : undefined,
+      withHooks || withPolicy ? 'RepeatableRead' : undefined,
     );
   }
 
+  // ── abilities ──
+
+  /**
+   * `GET /_me` (docs/protocol.md §12.3): the user as `describeUser` shows it (only its known keys,
+   * never the user object) and the resource abilities of every resource with a controller.
+   */
+  async me(call: FilaCall): Promise<MeResponse> {
+    const subject = this.subject(call);
+    const describeUser = this.moduleOptions.describeUser;
+    const user = describeUser ? toMeUser(await describeUser(subject.user as FilaUser)) : {};
+    const resources: Record<string, ResourceAbilities> = {};
+    for (const runtime of this.registry.runtimes.values()) {
+      if (!runtime.controller) continue;
+      Object.defineProperty(resources, runtime.name, {
+        value: await resourceAbilities(runtime, subject),
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
+    return { user, resources };
+  }
+
   // ── helpers ──
+
+  private subject(call: FilaCall): PolicySubject {
+    return {
+      user: requestUser(call.request),
+      strict: this.moduleOptions.strictPolicies === true,
+    };
+  }
+
+  /** The record with `$abilities`, including `fields` (single-record responses, §12.4). */
+  private async withRecordAbilities(
+    runtime: ResourceRuntime,
+    subject: PolicySubject,
+    record: JsonRecord,
+  ): Promise<JsonRecord> {
+    const abilities = await resourceAbilities(runtime, subject);
+    return withAbilities(
+      record,
+      await recordAbilities(runtime, subject, record, {
+        resourceAbilities: abilities,
+        fields: true,
+      }),
+    );
+  }
+
+  /**
+   * The body against its schema, as `FilaValidationPipe` does for a `@Body()` (NUL check, then the
+   * schema; 422 with `errors` by path). Runs here, after the policy, so a user without permission
+   * gets 403 whatever the body is (docs/protocol.md §12.2). WP2.4 inserts `applyFormRules` before it.
+   */
+  private async validateBody(schema: unknown, body: unknown): Promise<Row> {
+    let pipe = this.pipes.get(schema as object);
+    if (!pipe) {
+      pipe = new FilaValidationPipe(schema as StandardSchema);
+      this.pipes.set(schema as object, pipe);
+    }
+    return (await pipe.transform(body, { type: 'body' })) as Row;
+  }
+
+  private readonly pipes = new WeakMap<object, FilaValidationPipe>();
 
   private runtime(name: string): ResourceRuntime {
     const runtime = this.registry.runtimes.get(name);
@@ -444,4 +591,28 @@ function notFound(runtime: ResourceRuntime) {
 
 function idOf(row: Row): unknown {
   return row.id;
+}
+
+const ME_USER_KEYS = ['id', 'name', 'email', 'avatarUrl'] as const;
+
+/**
+ * Only the known keys of what `describeUser` returned (a host returning the whole user leaks
+ * nothing else), validated: an invalid value is a host bug → 500, never sent.
+ */
+function toMeUser(value: unknown): MeUser {
+  if (typeof value !== 'object' || value === null) {
+    throw new Error('describeUser must return an object ({ id?, name?, email?, avatarUrl? })');
+  }
+  const picked: Record<string, unknown> = {};
+  for (const key of ME_USER_KEYS) {
+    const field = (value as Record<string, unknown>)[key];
+    if (field !== undefined) picked[key] = field;
+  }
+  const parsed = meUserSchema.safeParse(picked);
+  if (!parsed.success) {
+    throw new Error(
+      `describeUser returned an invalid user: ${parsed.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`).join('; ')}`,
+    );
+  }
+  return parsed.data;
 }

@@ -7,6 +7,7 @@ import { FILA_REGISTRY } from './module/constants.ts';
 import { createFallbackController, createResourceController } from './module/controller.factory.ts';
 import { FilaExceptionFilter } from './module/exception.filter.ts';
 import { FilaGuard } from './module/fila.guard.ts';
+import { createMeController } from './module/me.controller.ts';
 import { buildRegistry } from './module/registry.ts';
 import { FilaResourceService } from './module/resource.service.ts';
 
@@ -72,6 +73,8 @@ function withResources(
       ...[...registry.runtimes.values()]
         .filter((runtime) => runtime.controller)
         .map((runtime) => createResourceController(runtime, registry.path)),
+      // `GET _me` (WP2.1), also before the fallback.
+      createMeController(registry.path),
       // After the resource controllers, so their routes win: unknown routes get 401, then 404.
       ...fallbackPrefixes(registry).map(createFallbackController),
     ],
