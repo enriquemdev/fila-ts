@@ -3,6 +3,8 @@
 import {
   type AnyResource,
   deriveWhitelist,
+  type Filter,
+  normalizeFilters,
   type RecordId,
   type ResourceWhitelist,
   SEARCH_FILTER_FIELD,
@@ -12,7 +14,7 @@ import { type BaseRecord, type CrudFilter, useParsed, useTable } from '@refinede
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FilaHttpError } from '../data/errors.ts';
 import { useFilaUrls } from '../panel/context.ts';
-import { boundTableFilters, type FilterCondition, fromFilterConditions } from './filters.ts';
+import { splitTableAndQueryBuilderFilters } from './query-builder-model.ts';
 import {
   readTableQuery,
   TABLE_QUERY_PARAMS,
@@ -63,15 +65,16 @@ function currentState(
   filters: readonly CrudFilter[],
 ): TableQueryState {
   let search = '';
-  const conditions: FilterCondition[] = [];
+  const nodes: Filter[] = [];
   for (const filter of filters) {
-    if (!('field' in filter)) continue;
-    if (filter.field === SEARCH_FILTER_FIELD) {
+    if ('field' in filter && filter.field === SEARCH_FILTER_FIELD) {
       search = typeof filter.value === 'string' ? filter.value : '';
     } else {
-      conditions.push(filter as FilterCondition);
+      nodes.push(filter as Filter);
     }
   }
+  // Drops Refine's dummy `value` of `null`/`nnull` and the query builder's UI `key`.
+  const split = splitTableAndQueryBuilderFilters(resource, whitelist, normalizeFilters(nodes));
   const sort: Sort[] = sorters
     .filter((s) => s.order === 'asc' || s.order === 'desc')
     .map((s) => ({ field: s.field, order: s.order as Sort['order'] }));
@@ -80,10 +83,8 @@ function currentState(
     perPage,
     sort,
     search,
-    filters: boundTableFilters(
-      resource.table.filters,
-      fromFilterConditions(resource, whitelist, conditions as never),
-    ),
+    filters: split.filters,
+    ...(split.queryBuilder ? { queryBuilder: split.queryBuilder } : {}),
   };
 }
 

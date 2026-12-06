@@ -2,6 +2,7 @@
 
 import {
   type AnyResource,
+  type ConditionalFilter,
   MAX_IN_VALUES,
   type RelationOption,
   type ResourceWhitelist,
@@ -35,7 +36,6 @@ import { boundSearchInput } from './bound-input.ts';
 import {
   filterKey,
   filterLabel,
-  fitsFilterLimits,
   isEmptyFilterUiValue,
   selectFilterOptions,
   setFilterValue,
@@ -43,6 +43,8 @@ import {
   type TableFilterValues,
 } from './filters.ts';
 import { DEFAULT_TABLE_LOCALE } from './format.ts';
+import { QueryBuilder } from './query-builder.tsx';
+import { fitsCombinedFilterLimits } from './query-builder-model.ts';
 import { fetchFilterOptions } from './relation-options.ts';
 import { boundTableSearch } from './table-query.ts';
 import { useDebouncedInput } from './use-debounced-input.ts';
@@ -56,6 +58,9 @@ export interface TableToolbarProps {
   onSearchChange: (search: string) => void;
   filters: TableFilterValues;
   onFilterChange: (key: string, value: TableFilterValue | undefined) => void;
+  /** The query builder's tree (`table.queryBuilder`, WP2.8); shown only when the resource has one. */
+  queryBuilder?: ConditionalFilter | undefined;
+  onQueryBuilderChange?: (next: ConditionalFilter | undefined) => void;
   onReset: () => void;
   /** Locale of the date range filters (default `en-US`). */
   locale?: string;
@@ -69,6 +74,8 @@ export function TableToolbar({
   onSearchChange,
   filters,
   onFilterChange,
+  queryBuilder,
+  onQueryBuilderChange,
   onReset,
   locale = DEFAULT_TABLE_LOCALE,
 }: TableToolbarProps) {
@@ -87,7 +94,7 @@ export function TableToolbar({
     if (!removing) {
       const candidate: Record<string, TableFilterValue> = { ...filters };
       setFilterValue(candidate, key, value);
-      if (!fitsFilterLimits(resource.table.filters, candidate)) {
+      if (!fitsCombinedFilterLimits(resource.table.filters, candidate, queryBuilder)) {
         setLimitNotice('Filter limit reached. Clear or shorten an existing filter to add more.');
         setRevertTokens((previous) => ({
           ...previous,
@@ -99,9 +106,12 @@ export function TableToolbar({
     setLimitNotice(null);
     onFilterChange(key, value);
   };
-  const active = Object.values(filters).some((value) => !isEmptyFilterUiValue(value));
+  const hasQueryBuilder = resource.table.queryBuilder.length > 0 && onQueryBuilderChange;
+  const active =
+    (hasQueryBuilder && queryBuilder !== undefined) ||
+    Object.values(filters).some((value) => !isEmptyFilterUiValue(value));
   const searchable = resource.table.search.length > 0;
-  if (!searchable && resource.table.filters.length === 0) return null;
+  if (!searchable && resource.table.filters.length === 0 && !hasQueryBuilder) return null;
   return (
     <search
       aria-label={`Search and filter ${resource.pluralLabel.toLowerCase()}`}
@@ -133,6 +143,20 @@ export function TableToolbar({
           />
         );
       })}
+      {hasQueryBuilder && (
+        <QueryBuilder
+          resource={resource}
+          whitelist={whitelist}
+          value={queryBuilder}
+          onChange={(next) => {
+            setLimitNotice(null);
+            onQueryBuilderChange(next);
+          }}
+          tableFilters={filters}
+          locale={locale}
+          resetToken={resetToken}
+        />
+      )}
       {(active || search.trim() !== '') && (
         <Button variant="ghost" onClick={resetAll}>
           <FilterXIcon data-icon="inline-start" aria-hidden />

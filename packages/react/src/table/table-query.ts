@@ -10,6 +10,7 @@
  */
 import {
   type AnyResource,
+  type ConditionalFilter,
   type Filter,
   MAX_FILTERS,
   MAX_FILTERS_PARAM_LENGTH,
@@ -24,13 +25,12 @@ import {
 } from '@fila-ts/core';
 import type { CrudFilter, CrudSort } from '@refinedev/core';
 import { boundSearch } from '../data/list-query.ts';
+import { type FilterCondition, type TableFilterValues, toFilterConditions } from './filters.ts';
 import {
-  boundTableFilters,
-  type FilterCondition,
-  fromFilterConditions,
-  type TableFilterValues,
-  toFilterConditions,
-} from './filters.ts';
+  boundCombinedFilters,
+  splitTableAndQueryBuilderFilters,
+  toRefineQueryBuilderFilter,
+} from './query-builder-model.ts';
 
 export { boundSearchInput } from './bound-input.ts';
 
@@ -44,6 +44,11 @@ export interface TableQueryState {
   readonly search: string;
   /** Values of the active filters, by filter key. */
   readonly filters: TableFilterValues;
+  /**
+   * The query builder's tree (`table.queryBuilder`, WP2.8): one root `and`/`or` group sent as a
+   * top-level filter next to the declared filters' conditions. Absent = not filtering.
+   */
+  readonly queryBuilder?: ConditionalFilter | undefined;
 }
 
 /** The URL parameters a table owns; any other query parameter is left alone. */
@@ -119,15 +124,29 @@ export function readTableQuery(
     }
   }
 
+  const split = splitTableAndQueryBuilderFilters(resource, whitelist, conditions);
   return {
     page,
     perPage,
     sort,
     search,
-    filters: boundTableFilters(
-      resource.table.filters,
-      fromFilterConditions(resource, whitelist, conditions),
-    ),
+    filters: split.filters,
+    ...(split.queryBuilder ? { queryBuilder: split.queryBuilder } : {}),
+  };
+}
+
+/**
+ * The declared filters' conditions plus the query builder's group, bounded together so the
+ * request never passes the protocol's limits (docs/protocol.md §7, Gate F1 Gemini I4).
+ */
+function boundedFilterState(
+  state: TableQueryState,
+  resource: AnyResource,
+): { conditions: FilterCondition[]; queryBuilder: ConditionalFilter | undefined } {
+  const bounded = boundCombinedFilters(resource.table.filters, state.filters, state.queryBuilder);
+  return {
+    conditions: toFilterConditions(resource.table.filters, bounded.filters),
+    queryBuilder: resource.table.queryBuilder.length > 0 ? bounded.queryBuilder : undefined,
   };
 }
 
@@ -137,8 +156,8 @@ export function readTableQuery(
  */
 export function writeTableQuery(state: TableQueryState, resource: AnyResource): URLSearchParams {
   const search = boundTableSearch(state.search, resource.table.splitSearchTerms);
-  const bounded = boundTableFilters(resource.table.filters, state.filters);
-  const filters = toFilterConditions(resource.table.filters, bounded) as Filter[];
+  const { conditions, queryBuilder } = boundedFilterState(state, resource);
+  const filters: Filter[] = [...(conditions as Filter[]), ...(queryBuilder ? [queryBuilder] : [])];
   return serializeListQuery({
     ...(state.page !== 1 ? { page: state.page } : {}),
     ...(state.perPage !== resource.table.defaultPerPage ? { perPage: state.perPage } : {}),
@@ -159,13 +178,14 @@ export function tableQueryKey(state: TableQueryState, resource: AnyResource): st
  * without a value, and the protocol ignores the value of those operators (§5.2).
  */
 export function toCrudFilters(state: TableQueryState, resource: AnyResource): CrudFilter[] {
-  const bounded = boundTableFilters(resource.table.filters, state.filters);
-  const filters: CrudFilter[] = toFilterConditions(resource.table.filters, bounded).map(
+  const { conditions, queryBuilder } = boundedFilterState(state, resource);
+  const filters: CrudFilter[] = conditions.map(
     (condition: FilterCondition) =>
       (condition.operator === 'null' || condition.operator === 'nnull'
         ? { ...condition, value: true }
         : condition) as CrudFilter,
   );
+  if (queryBuilder) filters.push(toRefineQueryBuilderFilter(queryBuilder) as CrudFilter);
   const search = boundTableSearch(state.search, resource.table.splitSearchTerms);
   if (search) filters.push({ field: SEARCH_FILTER_FIELD, operator: 'contains', value: search });
   return filters;

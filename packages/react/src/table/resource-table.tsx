@@ -1,6 +1,6 @@
 'use client';
 
-import type { Column, RecordId } from '@fila-ts/core';
+import type { Column, ConditionalFilter, RecordId } from '@fila-ts/core';
 import type { BaseRecord } from '@refinedev/core';
 import {
   type ColumnDef,
@@ -31,13 +31,9 @@ import {
   DeleteRowButton,
   type DeleteTarget,
 } from './delete-actions.tsx';
-import {
-  fitsFilterLimits,
-  isEmptyFilterUiValue,
-  setFilterValue,
-  type TableFilterValue,
-} from './filters.ts';
+import { isEmptyFilterUiValue, setFilterValue, type TableFilterValue } from './filters.ts';
 import { columnAlignment, columnLabel, DEFAULT_TABLE_LOCALE } from './format.ts';
+import { fitsCombinedFilterLimits } from './query-builder-model.ts';
 import { TablePagination } from './table-pagination.tsx';
 import { defaultTableQuery, nextSort } from './table-query.ts';
 import { TableToolbar } from './table-toolbar.tsx';
@@ -143,14 +139,20 @@ export function ResourceTable({
         delete filters[key];
       } else {
         setFilterValue(filters, key, value);
-        if (!fitsFilterLimits(resource.table.filters, filters)) return;
+        const { queryBuilder } = stateRef.current;
+        if (!fitsCombinedFilterLimits(resource.table.filters, filters, queryBuilder)) return;
       }
       update({ filters });
     },
     [resource.table.filters, update],
   );
+  const setQueryBuilder = useCallback(
+    (queryBuilder: ConditionalFilter | undefined) => update({ queryBuilder }),
+    [update],
+  );
   const filtering =
     state.search.trim() !== '' ||
+    state.queryBuilder !== undefined ||
     Object.values(state.filters).some((value) => !isEmptyFilterUiValue(value));
   const reset = useCallback(
     () => setState({ ...defaultTableQuery(resource), perPage: state.perPage, sort: state.sort }),
@@ -323,6 +325,8 @@ export function ResourceTable({
         onSearchChange={(search) => update({ search })}
         filters={state.filters}
         onFilterChange={setFilter}
+        queryBuilder={state.queryBuilder}
+        onQueryBuilderChange={setQueryBuilder}
         onReset={reset}
         locale={locale}
       />

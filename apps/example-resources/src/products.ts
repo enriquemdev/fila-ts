@@ -57,6 +57,9 @@ export const products = defineResource('products', {
       },
       { type: 'text', field: 'sku', label: 'SKU', operator: 'startswith' },
     ],
+    // Advanced filters (WP2.8): nested `and`/`or` conditions over these fields, every operator of
+    // their type (docs/protocol.md §5.5).
+    queryBuilder: ['price', 'stock', 'active', 'createdAt'],
     search: ['name', 'sku'],
     defaultSort: [{ field: 'name', order: 'asc' }],
   },
