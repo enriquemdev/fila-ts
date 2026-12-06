@@ -276,4 +276,28 @@ describe('ResourceForm with form.schema layouts', () => {
     await user.click(screen.getByRole('button', { name: 'Create' }));
     await waitFor(() => expect(posted).toEqual({ name: 'Grace', email: 'grace@example.org' }));
   });
+
+  it('in edit, every wizard step is reachable and Save is available on each step', async () => {
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    let patched: unknown;
+    const record = { id: 5, name: 'Grace', email: 'grace@example.org' };
+    server.use(
+      http.get(`${API}/signups/5`, () => HttpResponse.json(record)),
+      http.patch(`${API}/signups/5`, async ({ request }) => {
+        patched = await request.json();
+        return HttpResponse.json({ ...record, ...(patched as object) });
+      }),
+    );
+    renderRoute(['signups', '5', 'edit']);
+
+    const steps = await screen.findByRole('navigation', { name: 'Steps' });
+    await screen.findByDisplayValue('Grace');
+    expect(screen.getByRole('button', { name: 'Save' })).toBeTruthy();
+    await user.click(within(steps).getByRole('button', { name: /Contact/ }));
+    const email = await screen.findByRole('textbox', { name: 'Email' });
+    await user.clear(email);
+    await user.type(email, 'grace@navy.mil');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(patched).toEqual({ email: 'grace@navy.mil' }));
+  });
 });

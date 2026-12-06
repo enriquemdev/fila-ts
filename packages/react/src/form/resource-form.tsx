@@ -499,9 +499,18 @@ export function ResourceForm({
   );
 
   const handleFormSubmit = (event: FormEvent<HTMLFormElement>) => {
-    if (wizardSchema && wizardControllerRef.current && !wizardControllerRef.current.isLastStep()) {
+    // Before the last step, "Next" (or Enter, whose default button is "Next") advances; only the
+    // submit button (on every step in edit) saves.
+    const controller = wizardControllerRef.current;
+    const submitter = (event.nativeEvent as SubmitEvent).submitter ?? null;
+    if (
+      wizardSchema &&
+      controller &&
+      !controller.isLastStep() &&
+      (submitter === null || submitter.hasAttribute('data-wizard-next'))
+    ) {
       event.preventDefault();
-      void wizardControllerRef.current.next();
+      void controller.next();
       return;
     }
     void onSubmit(event);
@@ -627,6 +636,10 @@ export function ResourceForm({
               cancelAction: cancelButton,
               controllerRef: wizardControllerRef,
               nextSubmits: true,
+              // Edit: the record is already complete, so every step is reachable and Save is
+              // always available (Filament's skippable wizard on edit pages). Create validates
+              // each step before the next one.
+              ...(action === 'edit' ? { skippable: true, submitOnEveryStep: true } : {}),
               labels: {
                 previous: labels?.previousStep,
                 next: labels?.nextStep,

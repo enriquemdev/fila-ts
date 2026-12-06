@@ -54,6 +54,10 @@ export interface SchemaWizardConfig<L> {
    * submitting while `isLastStep()` is false.
    */
   readonly nextSubmits?: boolean;
+  /** Override the node's `skippable` (an edit form: the record is already complete). */
+  readonly skippable?: boolean;
+  /** Render `submitAction` on every step, after "Next" (an edit form). Default: last step only. */
+  readonly submitOnEveryStep?: boolean;
 }
 
 export interface SchemaWizardProps<L extends { readonly type: string }, C> {
@@ -107,6 +111,7 @@ export function SchemaWizard<L extends { readonly type: string }, C>({
   }, [getLeafId, isNodeVisible, node.steps, nodeKey]);
 
   const [selectedKey, setSelectedKey] = useState<string>(() => visibleSteps[0]?.key ?? '');
+  const skippable = config?.skippable ?? node.skippable === true;
   const [validating, setValidating] = useState(false);
   const lastRevealSeqRef = useRef<number | null>(null);
 
@@ -151,7 +156,7 @@ export function SchemaWizard<L extends { readonly type: string }, C>({
       }
 
       // Moving backwards or with `skippable: true` never requires validation.
-      if (targetIndex < fromIndex || node.skippable) {
+      if (targetIndex < fromIndex || skippable) {
         const target = steps[targetIndex];
         if (target) setSelectedKey(target.key);
         return true;
@@ -182,7 +187,7 @@ export function SchemaWizard<L extends { readonly type: string }, C>({
         setValidating(false);
       }
     },
-    [node.skippable],
+    [skippable],
   );
 
   const goNext = useCallback(() => goToStep(currentIndexRef.current + 1), [goToStep]);
@@ -217,7 +222,7 @@ export function SchemaWizard<L extends { readonly type: string }, C>({
             {visibleSteps.map((item, index) => {
               const isCurrent = index === currentIndex;
               const isCompleted = index < currentIndex;
-              const isFutureBlocked = !node.skippable && index > currentIndex + 1;
+              const isFutureBlocked = !skippable && index > currentIndex + 1;
               let errorCount = 0;
               if (errorLeafIds && errorLeafIds.size > 0 && item.leafIds) {
                 for (const id of item.leafIds) {
@@ -311,11 +316,11 @@ export function SchemaWizard<L extends { readonly type: string }, C>({
           {config?.cancelAction}
         </div>
         <div className="flex items-center gap-2">
-          {isLastStep ? (
-            config?.submitAction
-          ) : (
+          {!isLastStep && (
             <Button
               type={config?.nextSubmits ? 'submit' : 'button'}
+              variant={config?.submitOnEveryStep ? 'outline' : 'default'}
+              data-wizard-next=""
               disabled={validating}
               onClick={config?.nextSubmits ? undefined : () => void goNext()}
             >
@@ -323,6 +328,7 @@ export function SchemaWizard<L extends { readonly type: string }, C>({
               <ChevronRightIcon aria-hidden data-icon="inline-end" />
             </Button>
           )}
+          {(isLastStep || config?.submitOnEveryStep) && config?.submitAction}
         </div>
       </CardFooter>
     </Card>
