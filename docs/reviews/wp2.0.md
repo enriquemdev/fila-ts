@@ -212,3 +212,62 @@ Todas las condiciones del checklist (§5), las 4 decisiones del orquestador y to
 - `pnpm i` + `pnpm turbo build typecheck lint test --force`: ✅ **27/27 tareas** (0 en caché, 17,2 s). Unit tests: `@fila-ts/core` **560**, `@fila-ts/nest` **315**, `@fila-ts/react` **377**, `@fila-ts/example-resources` **29**, `@fila-ts/contract-tests` **3**, `@fila-ts/example-api` **1** (total **1 285**).
 - Bundle `packages/core/dist/index.js`: ✅ único import externo `zod`.
 - `E2E_API_PORT=4770 E2E_WEB_PORT=3770 E2E_NEXT_DIST_DIR=.next-e2e-wp20fix pnpm e2e` sobre Postgres nativo DBngin `:5432` (BD temporal `fila_test_wp20fix`, borrada al terminar): ✅ `@fila-ts/nest` **68**, `@fila-ts/example-api` **161**, `@fila-ts/example-web` Playwright **36** (total **265** e2e).
+
+---
+
+## 7. Re-check (Claude)
+
+- **Alcance**: `origin/review/wp2.0` (`c01837d`) ... `origin/wp/2.0-review-fixes` (`f6a1db7`), 7 commits, 32 archivos (+1 730 / -304). Revisión cruzada de otra familia de modelos, 2026-12-06. Solo se escribió esta sección; los probes temporales se borraron.
+- **Veredicto**: **MERGE tras R-I1–R-I4** (un cambio de una línea con su test en `form-rules.ts` y precisiones en `docs/protocol.md` / `docs/WORKPLAN.md §7`; ninguno obliga a rehacer los contratos). Los nits R-N1–R-N4 pueden ir en el mismo commit o en las lanes.
+
+### Verificación ejecutada
+
+| Comprobación | Resultado |
+|---|---|
+| `pnpm i && pnpm turbo build typecheck lint test --force` | ✅ 27/27 tareas, 0 en caché (18,3 s). `core` 560, `nest` 315, `react` 377, `example-resources` 29, `contract-tests` 3, `example-api` 1 (1 285, igual que §6). |
+| B1: `form-rules.ts` revertido a `c01837d`, `vitest run form-rules.test.ts` | ✅ Los 5 tests nuevos (4 B1 + N5) **fallan** sin el arreglo y pasan con él. |
+| B2/I1/N2/I7: `abilities.ts` revertido a `c01837d`, `vitest run abilities.test.ts` | ✅ Los 6 tests nuevos **fallan** sin el arreglo y pasan con él. |
+| Probes de runtime sobre `applyFormRules` (borrados) | Detectaron **R-I1** (cadena > 16) y **R-I2** (divergencia cliente/servidor). |
+| e2e | No ejecutado (los cambios de servidor son guardas de arranque cubiertas por unit tests; §6 ya registra 265 e2e en verde). |
+
+### Estado de los hallazgos originales
+
+| Hallazgo | Estado | Nota |
+|---|---|---|
+| **B1** | ✅ Arreglado (con R-I1) | Los 3 vectores se cierran. Terminación: cada campo cambia `data`/`effectiveValues` como mucho una vez (el destino de reversión es fijo: `record[name]`, default o ausente, y nunca se reinyecta el valor del body), así que `leaves + 1` pasadas bastan siempre; el tope `16` es lo único que puede impedir la convergencia, y esa rama no falla cerrado (R-I1). Defaults: solo para claves ausentes/`undefined` en `create`/`action`, y se usan también como destino de reversión; coherente con el `input.parse` posterior. |
+| **B2** | ✅ Arreglado | Firmas por `kind` comprobadas con `@ts-expect-error` (`abilities.test.ts:153,161`); `{ any, record }` exige las dos ramas; `ownActionRule` elige `any` sin registro y `record` con registro; una bulk como función simple sirve de puerta y de filtro. Built-ins antes de `isActionVisible` en ambos evaluadores. |
+| **B3** | ⚠️ Casi | Olas y dependencias correctas (2.1 y 2.2 comparten `controller.factory.ts`/`registry.ts` en olas distintas; 2.2 ∥ 2.4 reparten `resource.service.ts` vs `controller.factory.ts`); ejemplos de `orders` existen en `schema.prisma` (`delivered`, `shipped`, `cancelled`, `notes`). Quedan dos solapes reales y un ejemplo sin soporte (R-I4, R-N2). |
+| **I1** | ✅ | Fail closed con policy; `field.*` opt-in en todos los modos (incluido `policy === undefined` + `strict`). |
+| **I2** | ✅ (R-N4) | `hasForm`, `catchall`/`_form`/claves no-identificador, `findNulPath` documentado. |
+| **I3** | ⚠️ (R-I3, R-N1) | Padre + destino documentados, pero `update` sin registro no es evaluable. |
+| **I4, N8** | ✅ | `NoInfer` + tests de tipos (`fase2.test.ts:416-424`). |
+| **I5** | ✅ | `updateMany`, `record` retirado, `redirect.id` endurecido, `bulkDelete`, 5 precisiones, guardas `strictPolicies`/`softDeletes` con tests (`fila.module.test.ts:295,330`). |
+| **I6, I7, I8** | ✅ | Avatar, `MAX_GLOBAL_SEARCH_DETAIL_LENGTH`, `listRecordAbilities` + `fallbackRecordAbilities`, identidad de destinos de `relationManagers`. |
+| **N1–N7** | ✅ | — |
+
+### Hallazgos nuevos
+
+#### R-I1 · El tope `MAX_FIXED_POINT_PASSES = 16` hace que `applyFormRules` falle **abierto** en cadenas de dependencia de más de 15 campos
+- **Dónde**: [`packages/core/src/resource/form-rules.ts:71`](../../packages/core/src/resource/form-rules.ts:71), [`:258`](../../packages/core/src/resource/form-rules.ts:258), [`:322-332`](../../packages/core/src/resource/form-rules.ts:322).
+- **Probe**: 20 campos, `f0` `disabled`, `f{i}` visible si `get('f{i-1}') === 'x'`; `PATCH` con todos a `'x'` sobre un registro con todos a `null`. Resultado: `data = { f16, f17, f18, f19 }`, marcados `writable`. La rama `!converged` solo marca como inestables los campos que cambiaron entre las dos últimas pasadas; `f16+` vieron el valor falsificado del anterior en ambas y se quedan. Contradice §14.2 ("los campos inestables fallan cerrado") y el JSDoc.
+- **Arreglo**: quitar el tope (`maxPasses = leaves.length + 1`, convergencia garantizada por la monotonía de arriba; coste O(n²) closures puras, acotado por el tamaño del form) o, si se mantiene, en la rama `!converged` marcar no escribibles **todos** los campos cuyo estado se evaluó contra valores que luego se revirtieron (lo simple: todos los del body). Añadir el test de cadena larga.
+
+#### R-I2 · El cliente (briefs de 2.3 y 2.4) renderiza con `evaluateFormState` en una pasada, que diverge del punto fijo del servidor
+- **Dónde**: [`packages/core/src/resource/form-rules.ts:153`](../../packages/core/src/resource/form-rules.ts:153), [`docs/WORKPLAN.md:607`](../WORKPLAN.md:607) (2.3) y [`:610`](../WORKPLAN.md:610) (2.4, "Cliente: `evaluateFormState` en vivo").
+- **Probe**: `type` (select), `companyName` visible si `type === 'company'`, `vatId` visible si `companyName` no vacío. El usuario rellena ambos y cambia `type` a `'person'`: el estado del form conserva `companyName` (oculto). `evaluateFormState` muestra `vatId` **visible**; `applyFormRules` descarta `companyName` y luego `vatId` (`data = { type }`). El usuario ve y rellena un campo que el servidor tira sin error. Mismo efecto con un campo deshabilitado en create cuyo `default` de campo (UI, `types.ts:330-334`) difiere del `.default()` del schema: el cliente evalúa dependientes con uno y el servidor revierte y persiste el otro.
+- **Arreglo** (sin cambiar contratos): que §14 y los briefs de 2.3/2.4 indiquen que el cliente obtiene el estado de los campos de `applyFormRules(nodes, values, { … }).fields` (el mismo punto fijo; los valores no escribibles no cuentan para sus dependientes), o que `evaluateFormState` ejecute el mismo punto fijo. Documentar que el `default` de un campo no escribible en create es solo visual (o avisar en dev).
+
+#### R-I3 · `options/:relation` exige "padre `viewAny || create || update`", pero `update` es una ability de registro y el endpoint no tiene registro
+- **Dónde**: [`docs/protocol.md:576`](../protocol.md:576), brief de 2.1 ([`docs/WORKPLAN.md:606`](../WORKPLAN.md:606)).
+- **Escenario**: `GET /orders/options/customer` no lleva `id`. Evaluar `update` exige llamar `policy.update(user, undefined)`, cuyo tipo es `(user, record: InferRecord<R>)`: una regla natural `(u, o) => o.status !== 'delivered'` lanza `TypeError` → 500, o devuelve un valor sin sentido. Es la misma trampa que B2 cerró para `actions`.
+- **Arreglo**: fijar la regla como padre `viewAny || create` (un rol que solo edita sin listar no llega al form de edición desde la lista), o admitir un `?id=` opcional que pase por scope y evalúe `update(user, record)`. Elegir una y escribirla en §12.2 y en el brief de 2.1.
+
+#### R-I4 · B3 residual: dos solapes reales de archivos dentro de una ola
+- **Ola A, 2.1 ↔ 2.3**: 2.1 debe "bloquear rutas create/edit en `FilaPage`", pero `FilaPage` es [`packages/react/src/routing/fila-page.tsx`](../../packages/react/src/routing/fila-page.tsx) y la vista se elige en `routing/fila-view.tsx:35-41`; `routing/**` es propiedad de **2.3** ([`docs/WORKPLAN.md:607`](../WORKPLAN.md:607)). 2.3 no necesita `routing/` (la ruta `show` ya existe y la fila título ya enlaza a `urls.show`, `table/resource-table.tsx:187`): pasar `routing/**` a 2.1, o fijar que 2.1 aplica la guarda solo en `panel/**`.
+- **Ola B, 2.2 ↔ 2.4**: 2.2 debe montar `resolveActions` en la cabecera de **edit**, pero `ResourceEditView` vive en `packages/react/src/form/resource-form.tsx` (propiedad de **2.4**) y `default-views.ts` queda sin dueño en Ola B. Fijar que 2.2 lo monta mediante un wrapper registrado en `panel/default-views.ts` (asignárselo en Ola B) usando `topBarActions`, sin editar `form/**`; y que el refresco del registro tras una row action en edit pasa por la caché de Refine, no por `resource-form.tsx`.
+
+#### Nits
+- **R-N1 · El patrón solo-lookup expone la lista completa** ([`docs/protocol.md:587-591`](../protocol.md:587)): `viewAny: () => true` en el destino también abre `GET /customers` (todas las columnas de la whitelist, p. ej. `email`, `phone`), no solo `options`. La frase "sin exponer un oráculo" es engañosa: decir que el rol obtiene la lista vía API (acotada por `scope`) y que una ability `lookup` separada queda para Fase 3.
+- **R-N2 · Brief de 2.1 sin soporte en el ejemplo**: `enum Role` solo tiene `admin | editor` (`apps/example-api/prisma/schema.prisma:23-26`) y `DemoUser` es `{ id }` sin auth (`apps/example-api/src/fila/fila.config.ts:13-17`). Precisar que `viewer` es un rol sintético del usuario demo (cabecera/cookie, sin migración) y asignar a 2.1 los archivos no-test de `apps/example-web` que necesite para cambiar de rol en Playwright. Asignar también los barrels `packages/react/src/index.ts` / `packages/nest/src/index.ts` (o aceptar conflictos triviales de exports al integrar).
+- **R-N3 · `ResourceAbilityOptions.actions` "legacy"** ([`packages/core/src/policy/abilities.ts:325`](../../packages/core/src/policy/abilities.ts:325)): no tiene consumidores (WP2.0 no está publicado) y permite pasar una row action a `GET /_me`, que llamaría `rule(user, undefined)` (→ 500) y evaluaría `visible` de bulk sin registro. Quitarla y dejar solo `headerActions`/`bulkActions`.
+- **R-N4 · `hasForm` por defecto `true`** ([`packages/core/src/protocol/actions.ts:51,63`](../../packages/core/src/protocol/actions.ts:51)): olvidar la opción en 2.2 acepta `data` arbitrario en actions sin form. Hacerla obligatoria (o por defecto `false`).
