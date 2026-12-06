@@ -54,6 +54,36 @@ test('the shell shows the resources navigation, grouped, sorted and with icons',
   await expect(page.getByRole('banner').getByRole('button', { name: /theme/i })).toBeVisible();
 });
 
+test('the theme menu switches the page to dark and back (WP1.7 review I1)', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.goto('/admin');
+  const html = page.locator('html');
+  const menu = page.getByRole('banner').getByRole('button', { name: 'Change theme' });
+  await expect(html).not.toHaveClass(/\bdark\b/);
+  await menu.click();
+  await page.getByRole('menuitemradio', { name: 'Dark' }).click();
+  await expect(html).toHaveClass(/\bdark\b/);
+  // A radio item keeps the menu open: pick Light from the same menu.
+  await page.getByRole('menuitemradio', { name: 'Light' }).click();
+  await expect(html).not.toHaveClass(/\bdark\b/);
+});
+
+test('a record that does not exist shows not-found with no Edit action (WP1.7 review I1)', async ({
+  page,
+}) => {
+  await page.goto('/admin/customers/999999');
+  await expect(page.getByRole('main').getByRole('alert')).toContainText('Customer not found');
+  await expect(page.getByRole('link', { name: 'Edit', exact: true })).toHaveCount(0);
+
+  // The same view shows Edit once the record exists.
+  await page.goto('/admin/customers');
+  await page
+    .getByRole('table', { name: 'Customers' })
+    .getByRole('link', { name: 'Ada Lovelace', exact: true })
+    .click();
+  await expect(page.getByRole('link', { name: 'Edit', exact: true })).toHaveCount(1);
+});
+
 test('the active item follows client-side navigation', async ({ page }) => {
   await page.goto('/admin');
   await expect(current(page)).toHaveText('Dashboard');

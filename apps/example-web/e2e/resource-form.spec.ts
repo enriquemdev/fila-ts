@@ -317,3 +317,60 @@ test('non-decimal number input preserves typed decimals and intermediate values 
   await expect(page.getByText('Stock must be a number')).toBeVisible();
   await expect(stock).toHaveValue('1.');
 });
+
+test('customers: client validation, 422 unique email under the field, and clearing phone sends null (WP1.7 review I1)', async ({
+  page,
+  request,
+}) => {
+  const suffix = uniqueSuffix.toLowerCase();
+  const form = page.getByRole('form');
+  let createdId: number | undefined;
+  try {
+    await page.goto('/admin/customers/create');
+    await expect(heading(page)).toHaveText('Create customer');
+
+    // Client-side (zod, same schema as the API).
+    await page.getByRole('button', { name: 'Create' }).click();
+    await expect(page.getByText('Name must have at least 2 characters')).toBeVisible();
+    await expect(page.getByText('Invalid email address')).toBeVisible();
+
+    // Server-side: the seed's "Taken Email" row owns taken@example.com (P2002 → 422 errors.email).
+    await form.getByLabel('Name').fill(`WP17 Dup ${suffix}`);
+    await form.getByLabel('Email').fill('TAKEN@example.com');
+    await page.getByRole('button', { name: 'Create' }).click();
+    await expect(page.getByText('Has already been taken')).toBeVisible();
+    await expect(form.getByLabel('Email')).toHaveAttribute('aria-invalid', 'true');
+    await expect(page).toHaveURL(/\/admin\/customers\/create$/);
+
+    // A free email with a phone creates the record.
+    await form.getByLabel('Email').fill(`wp17.${suffix}@example.test`);
+    await form.getByLabel('Phone').fill('+34 600 000 000');
+    const createdRes = page.waitForResponse(
+      (r) => r.request().method() === 'POST' && r.url().endsWith('/api/admin/customers'),
+    );
+    await page.getByRole('button', { name: 'Create' }).click();
+    createdId = ((await (await createdRes).json()) as { id: number }).id;
+    await expect(toast(page, 'Customer created')).toBeVisible();
+
+    // Edit: emptying the optional phone is sent as `phone: null` (and nothing else changed).
+    await page.goto(`/admin/customers/${createdId}/edit`);
+    await expect(form.getByLabel('Phone')).toHaveValue('+34 600 000 000');
+    await form.getByLabel('Phone').fill('');
+    const patch = page.waitForRequest(
+      (r) => r.method() === 'PATCH' && r.url().endsWith(`/api/admin/customers/${createdId}`),
+    );
+    await page.getByRole('button', { name: 'Save' }).click();
+    expect((await patch).postDataJSON()).toEqual({ phone: null });
+    await expect(toast(page, 'Customer saved')).toBeVisible();
+    const saved = await request.get(
+      `http://localhost:${process.env.E2E_API_PORT}/api/admin/customers/${createdId}`,
+    );
+    expect((await saved.json()).phone).toBeNull();
+  } finally {
+    if (createdId !== undefined) {
+      await request.delete(
+        `http://localhost:${process.env.E2E_API_PORT}/api/admin/customers/${createdId}`,
+      );
+    }
+  }
+});
