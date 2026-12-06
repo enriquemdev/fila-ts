@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
 import { issues } from '../test/fixtures-f2.ts';
 import {
   applyFormRules,
@@ -165,6 +166,157 @@ describe('applyFormRules', () => {
     });
     expect(Object.hasOwn(result.data, '__proto__')).toBe(false);
     expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+  });
+
+  // ── WP2.0 review B1 & N5 ──
+
+  it('re-evaluates dependent fields after dropping forged non-writable fields (B1)', () => {
+    const schemaNodes: FormRuleNodes = [
+      {
+        type: 'select',
+        name: 'role',
+        options: [
+          { value: 'user', label: 'User' },
+          { value: 'admin', label: 'Admin' },
+        ],
+      },
+      {
+        type: 'textarea',
+        name: 'adminNotes',
+        visible: ({ get }) => get('role') === 'admin',
+      },
+      {
+        type: 'text',
+        name: 'auditReason',
+        required: ({ get }) => get('role') === 'user',
+      },
+    ];
+    const record = { role: 'user', adminNotes: null, auditReason: null };
+    const body = { role: 'admin', adminNotes: 'escalated' };
+    const result = applyFormRules(schemaNodes, body, {
+      operation: 'edit',
+      values: { ...record, ...body },
+      record,
+      canWriteField: (name) => name !== 'role',
+    });
+    expect(result.data).toEqual({});
+    expect(result.dropped).toEqual(['role', 'adminNotes']);
+    expect(result.errors).toEqual({ auditReason: ['Required'] });
+  });
+
+  it('reverts forged non-writable fields on create (back to schema default or absent) (B1)', () => {
+    const input = z.object({
+      role: z.enum(['user', 'admin']).default('user'),
+      adminNotes: z.string().nullish(),
+      reason: z.string().nullish(),
+    });
+    const schemaNodes: FormRuleNodes = [
+      { type: 'text', name: 'role', disabled: true },
+      { type: 'text', name: 'adminNotes', visible: ({ get }) => get('role') === 'admin' },
+      { type: 'text', name: 'reason', required: ({ get }) => get('role') === 'user' },
+    ];
+    const body = { role: 'admin', adminNotes: 'escalated' };
+    const result = applyFormRules(schemaNodes, body, {
+      operation: 'create',
+      values: body,
+      schema: input,
+    });
+    expect(result.data).toEqual({});
+    expect(result.dropped).toEqual(['role', 'adminNotes']);
+    expect(result.errors).toEqual({ reason: ['Required'] });
+  });
+
+  it('validates dynamic options against resulting values on PATCH even when the key is omitted (B1)', () => {
+    const record = { id: 1, title: 'Old', status: 'open', priority: 2, reason: null };
+    const body = { status: 'closed', reason: 'done' };
+    const result = applyFormRules(nodes, body, {
+      operation: 'edit',
+      values: { ...record, ...body },
+      record,
+    });
+    expect(result.errors).toEqual({ priority: ['Invalid option'] });
+
+    // Providing a valid priority for the new status passes.
+    const fixedBody = { status: 'closed', reason: 'done', priority: 1 };
+    const ok = applyFormRules(nodes, fixedBody, {
+      operation: 'edit',
+      values: { ...record, ...fixedBody },
+      record,
+    });
+    expect(ok.errors).toEqual({});
+  });
+
+  it('applies schema .default() values on POST and actions so required/options are not skipped (B1)', () => {
+    const input = z.object({
+      status: z.enum(['open', 'closed']).default('open'),
+      reason: z.string().nullish(),
+      priority: z.number().int().default(2),
+    });
+    const schemaNodes: FormRuleNodes = [
+      { type: 'select', name: 'status' },
+      { type: 'textarea', name: 'reason', required: ({ get }) => get('status') === 'open' },
+      {
+        type: 'select',
+        name: 'priority',
+        options: ({ get }) =>
+          get('status') === 'open' ? [{ value: 1, label: 'Only 1' }] : [{ value: 2, label: 'Two' }],
+      },
+    ];
+    const postResult = applyFormRules(
+      schemaNodes,
+      {},
+      {
+        operation: 'create',
+        values: {},
+        schema: input,
+      },
+    );
+    expect(postResult.errors).toEqual({
+      reason: ['Required'],
+      priority: ['Invalid option'],
+    });
+    // Same for an action form with .default().
+    const actionForm = z.object({
+      notify: z.boolean().default(true),
+      message: z.string().nullish(),
+    });
+    const actionNodes: FormRuleNodes = [
+      { type: 'toggle', name: 'notify' },
+      { type: 'text', name: 'message', required: ({ get }) => get('notify') === true },
+    ];
+    const actionResult = applyFormRules(
+      actionNodes,
+      {},
+      {
+        operation: 'action',
+        values: {},
+        schema: actionForm,
+      },
+    );
+    expect(actionResult.errors).toEqual({ message: ['Required'] });
+  });
+
+  it('handles non-object bodies and malformed option items safely (N5)', () => {
+    const arrayBody = applyFormRules([{ type: 'text', name: 'a' }], ['x', 'y'] as never, {
+      operation: 'create',
+      values: ['x', 'y'] as never,
+    });
+    expect(arrayBody.data).toEqual({});
+    expect(arrayBody.errors).toEqual({});
+
+    const malformedOptions = applyFormRules(
+      [
+        {
+          type: 'select',
+          name: 'choice',
+          options: (() => [null, undefined, 'bad', { value: 1, label: 'One' }]) as never,
+        },
+      ],
+      { choice: 2 },
+      { operation: 'create', values: { choice: 2 } },
+    );
+    expect(malformedOptions.errors).toEqual({ choice: ['Invalid option'] });
+    expect(malformedOptions.fields[0]?.options).toEqual([{ value: 1, label: 'One' }]);
   });
 });
 
