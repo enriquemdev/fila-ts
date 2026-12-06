@@ -127,12 +127,16 @@ GET    /admin/:resource/:id
 POST   /admin/:resource
 PATCH  /admin/:resource/:id
 DELETE /admin/:resource/:id
-POST   /admin/:resource/bulk/:action            { ids, data }
-POST   /admin/:resource/:id/actions/:action     { data }
+POST   /admin/:resource/bulk/delete             { ids }
+POST   /admin/:resource/actions/:action         { data? } | { id, data? } | { ids, data? }   (WP2.0)
 GET    /admin/:resource/options/:relation?search=|ids=  (belongsTo y filtros de relación)
+GET    /admin/:resource/:id/relations/:relation (relation managers, WP2.0)
 GET    /admin/_search?q=                         (global search)
 GET    /admin/_me                                (usuario + abilities para la UI)
 ```
+
+WP2.0 unió `bulk/:action` y `:id/actions/:action` en una sola ruta de actions; el cuerpo dice si es de
+cabecera, de fila o bulk (protocol.md §13, WORKPLAN §7).
 
 Errores: `{ statusCode, message, errors?: { [field]: string[] }, code? }`, con `_form` reservado para lo
 que no es de un campo. El servidor rechaza cualquier campo, operador o relación que no esté declarado en
