@@ -29,7 +29,7 @@ declare module '@fila-ts/nest' {
 
 export const filaOptions: FilaModuleForRootAsyncOptions = {
   resources: [
-    defineResourceServer(customers, { controller: false }), // see "Resources" below
+    customers,
     products,
     defineResourceServer<typeof orders, AppUser, Prisma.OrderWhereInput>(orders, {
       scope: ({ user }) => (user.isAdmin ? undefined : { customer: { ownerId: user.id } }),
@@ -95,8 +95,7 @@ reaches runtime as a 500.
   lives in the API, never in the shared package.
 - `controller: false` registers the resource **without** generating its routes. It still counts as
   a `belongsTo` target, so its `scope` filters `options/:relation` and the foreign keys other
-  resources write. Use it for a resource that keeps a hand-written controller (the example app's
-  `customers`, until WP1.7). Every `belongsTo` target must be registered, with or without a
+  resources write. Use it for a resource that keeps a hand-written controller. Every `belongsTo` target must be registered, with or without a
   controller.
 - `FilaService` (injectable) exposes `version`, `path`, `metadata` and `resources`
   (`{ name, controller }[]`). Each generated controller is named `<Pascal>FilaController` and
