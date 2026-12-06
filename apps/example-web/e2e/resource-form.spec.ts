@@ -278,6 +278,39 @@ test('edit of a non-existent id renders a not-found state after one request (F0 
   await expect(page).toHaveURL(/\/admin\/orders$/);
 });
 
+test('form-only 422 shows _form alert banner without "highlighted fields" toast (Gate F1 Gemini I6)', async ({
+  page,
+}) => {
+  await page.route('**/api/admin/products', (route) => {
+    if (route.request().method() !== 'POST') return route.continue();
+    return route.fulfill({
+      status: 422,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        statusCode: 422,
+        code: 'validation',
+        message: 'Validation failed',
+        errors: { _form: ['Cannot create right now'] },
+      }),
+    });
+  });
+
+  await page.goto('/admin/products/create');
+  await page.getByLabel('Name').fill('Form Only 422');
+  await page.getByLabel('SKU').fill(`SKU-I6-${uniqueSuffix}`);
+  await page.getByLabel('Price').fill('19.99');
+  await page.getByLabel('Stock').fill('1');
+  await page.getByRole('button', { name: 'Create' }).click();
+
+  const banner = page.locator('[data-slot="form-errors"]');
+  await expect(banner).toBeVisible();
+  await expect(banner).toContainText('Cannot create right now');
+  await expect(banner).toBeFocused();
+  await expect(toast(page, 'Could not save')).toBeVisible();
+  await expect(toast(page, 'Cannot create right now')).toBeVisible();
+  await expect(toast(page, /highlighted/i)).toHaveCount(0);
+});
+
 test('non-decimal number input preserves typed decimals and intermediate values in real Chrome (B1)', async ({
   page,
 }) => {
