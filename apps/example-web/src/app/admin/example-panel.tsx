@@ -23,7 +23,7 @@ const shell = { themeToggle: { mode: 'menu' } } as const;
 export function ExamplePanel({ children }: { children: ReactNode }) {
   return (
     <FilaPanel
-      basePath="/panel"
+      basePath="/admin"
       apiUrl={API_URL}
       resources={exampleResources}
       brand={brand}
