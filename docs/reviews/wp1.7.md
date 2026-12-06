@@ -260,3 +260,31 @@ No hay hallazgos bloqueantes (**B**).
    `@refinedev/react-table`), **N2** (`TRUNCATE` de `Product`/`User` en `playwright-seed.ts`), **N3**
    (actualizar `CLAUDE.md` y comentarios obsoletos) y **N6** (no silenciar `Failed to load resource` en
    `admin-smoke.spec.ts`).
+
+## 5. Correcciones
+
+Rama `wp/1.7-review-fixes` (sobre `review/wp1.7` @3d771e1). Cada arreglo de código lleva un test que
+falla sin él.
+
+| Hallazgo | Commit | Qué se hizo | Test |
+|---|---|---|---|
+| **I1** | `e44e67a` | `PlaceholderShow` solo muestra `Edit` con registro cargado y sin error. Recuperada la cobertura de WP0.2: tema oscuro (menú → `html.dark` → Light), validación cliente + 422 `unique` en `email` bajo su campo, vaciar `phone` → `PATCH { phone: null }` (con limpieza del registro). | `panel-shell.spec.ts` (404 sin `Edit`, verificado en rojo sin el arreglo; tema), `resource-form.spec.ts` (customers) |
+| **I2** | `885583f` | `users`: mensajes `Name is required` / `Email is required` (y `max` con mensaje). `users.e2e-spec.ts` pasa de 2 a 22 tests: `PATCH {}`/parcial conserva `role`, mass-assignment en POST/PATCH, email duplicado en PATCH, ids mal formados 404 en GET/PATCH/DELETE, `sort`/`filters` fuera de la whitelist 400, `options/:relation` 404, `bulk/delete` y payloads inválidos. | `apps/example-api/test/users.e2e-spec.ts` |
+| **I3** | `5a523d1` | Regla única: `Required` solo para `undefined`/`null` en `schema` (cuerpo de escritura); `filterSchema` y los elementos de `bulk.ids` (nuevo `IdCodec.itemSchema`) dan el mensaje de formato en los tres codecs. `ID_REQUIRED_MESSAGE` reexportado desde `@fila-ts/core`; `protocol.md §8` y `core/README.md` actualizados. | `ids.test.ts` («only `schema` says "Required"», `{ ids: [null] }`) |
+| **I4** | `57e89e5` | `docs/usage.md`: CORS con `credentials`, peers, tokens CSS, `suppressHydrationWarning`, providers, `defineResourceServer` reemplaza la entrada en `resources`, y advertencias de seguridad de `users` (credenciales, escalada de `role`, scope/hooks, `getUser`, policies hasta WP2.1). | — (docs) |
+| **I5** | `c238817` | `docs/PLAN.md §6`: frontera servidor/cliente (metadata solo en el servidor, vías para evitar el ciclo y la fuga al bundle), `select` estrictamente opt-in, tensión del punto 1 con los layouts de Fase 2. Líneas de `users` corregidas a 51 (PLAN, WORKPLAN, usage). | — (docs) |
+| **N2, N3, N4, N6** | `364e2f5` | `TRUNCATE` de `Product`/`User` en `playwright-seed.ts`; comentarios obsoletos (`customers.ts`, `default-views.ts`, `example-panel.tsx`); `code: 'unique'` en el PATCH duplicado de `customers`; `admin-smoke.spec.ts` ya no ignora `Failed to load resource`. | `admin-smoke.spec.ts`, `customers.e2e-spec.ts` |
+
+**Verificación** (BD `fila_test_wp17fix` en el Postgres nativo de DBngin :5432, API `4700` / web `3700`,
+`E2E_NEXT_DIST_DIR=.next-e2e-wp17fix`): `pnpm i --frozen-lockfile` ✅; `pnpm turbo build typecheck lint
+test --force` ✅ 27/27; `pnpm e2e` ✅ 7/7: `@fila-ts/nest` 68/68, `@fila-ts/example-api` 127/127, Playwright
+34/34. Limpiados el `.env` temporal, el dir de build, los reportes, la BD y el cambio de Next en
+`apps/example-web/tsconfig.json`.
+
+**Pendiente (no se ha tocado)**
+- **N1**: retirar `@refinedev/react-hook-form` y `@refinedev/react-table` (peers y apps; cambia el
+  lockfile). `docs/usage.md` los lista aún como peers de `@fila-ts/react` hasta entonces.
+- **N3**: `CLAUDE.md:33` («demo at /panel», «In flight: WP1.7») y `packages/nest/README.md`
+  («until WP1.7»): se actualizan al mergear WP1.7.
+- **N5**: `next build` con `E2E_NEXT_DIST_DIR` sigue reescribiendo `apps/example-web/tsconfig.json`.
+- N4, resto: ids mal formados en `PATCH`/`DELETE` de `customers` (ya cubiertos para `users`).
