@@ -2,11 +2,13 @@ import { filaError } from '@fila-ts/core';
 import { type CanActivate, type ExecutionContext, Inject, Injectable } from '@nestjs/common';
 import type { FilaModuleOptions } from '../contracts.ts';
 import { FILA_MODULE_OPTIONS } from '../fila.module-definition.ts';
+import { FILA_RESOURCE } from './constants.ts';
 import {
   type FilaRequest,
   filaHttpError,
   header,
   markFilaRequest,
+  setRequestResource,
   setRequestUser,
   takePreauthenticatedUser,
 } from './request.ts';
@@ -27,6 +29,8 @@ export class FilaGuard implements CanActivate {
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest<FilaRequest & object>();
     markFilaRequest(request);
+    const resource: unknown = Reflect.getMetadata(FILA_RESOURCE, context.getClass());
+    if (typeof resource === 'string') setRequestResource(request, resource);
     // `FilaAuthMiddleware` (if installed) already resolved it: `getUser` runs once per request.
     const user = takePreauthenticatedUser(request) ?? (await this.options.getUser(context));
     // Any falsy value fails closed, not only null/undefined: `req.isAuthenticated() && req.user`

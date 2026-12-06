@@ -52,6 +52,7 @@ export {
   isPrismaError,
   prismaErrorToFilaError,
   UNIQUE_MESSAGE,
+  type UniqueScope,
   uniqueFields,
 } from './prisma/errors.ts';
 export { type RenderMetadataOptions, renderMetadataModule } from './prisma/render-metadata.ts';

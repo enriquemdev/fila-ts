@@ -319,7 +319,7 @@ Es un superconjunto de `HttpError` de Refine: el data provider lo reenvía tal c
 | `bad_request` | 400 | Petición mal formada que no es del query |
 | `invalid_query` | 400 | Query string fuera del protocolo o de la whitelist (`errors` por parámetro/path) |
 | `validation` | 422 | Cuerpo inválido (`errors` por path, `_form` para lo que no es de un campo) |
-| `unique` | 422 | P2002: `errors` en el campo del constraint (mapa constraint → campos de la metadata) |
+| `unique` | 422 | P2002: `errors` en los campos del constraint (mapa constraint → campos de la metadata), **solo si** el constraint es del modelo del resource y todos sus campos están en su `input`/`update`; si es de otro modelo (un hook que escribe en otra tabla) o toca columnas no expuestas, `errors._form` genérico sin nombrar ninguna columna (Gate F1, Gemini I2; WP1.2 N2) |
 | `unauthorized` | 401 | `getUser` no devolvió usuario |
 | `forbidden` | 403 | Policy o scope (§11.2) lo impide |
 | `not_found` | 404 | No existe, está fuera del scope, o el id de ruta está mal formado |

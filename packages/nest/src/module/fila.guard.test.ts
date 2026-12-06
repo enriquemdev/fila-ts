@@ -4,7 +4,10 @@ import type { FilaModuleOptions } from '../contracts.ts';
 import { FilaGuard } from './fila.guard.ts';
 
 function contextOf(request: object): ExecutionContext {
-  return { switchToHttp: () => ({ getRequest: () => request }) } as unknown as ExecutionContext;
+  return {
+    switchToHttp: () => ({ getRequest: () => request }),
+    getClass: () => class {},
+  } as unknown as ExecutionContext;
 }
 
 function guardFor(getUser: unknown): FilaGuard {

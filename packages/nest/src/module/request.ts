@@ -27,6 +27,17 @@ export function requestUser(request: object): unknown {
   return users.get(request);
 }
 
+/** The resource a generated controller serves, for the error mapping (set by `FilaGuard`). */
+const resources = new WeakMap<object, string>();
+
+export function setRequestResource(request: object, name: string): void {
+  resources.set(request, name);
+}
+
+export function requestResource(request: unknown): string | undefined {
+  return typeof request === 'object' && request !== null ? resources.get(request) : undefined;
+}
+
 /** Users resolved earlier by `FilaAuthMiddleware`, so `FilaGuard` does not call `getUser` twice. */
 const preauthenticated = new WeakMap<object, unknown>();
 

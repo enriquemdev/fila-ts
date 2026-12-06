@@ -5,6 +5,7 @@ import {
   isPrismaError,
   prismaErrorToFilaError,
   UNIQUE_MESSAGE,
+  type UniqueScope,
 } from './errors.ts';
 
 /** Shape of Prisma 7 errors with the pg driver adapter (spike S1 §5, re-verified in the e2e suite). */
@@ -23,6 +24,58 @@ const adapterMeta = (index: string, modelName = 'Ticket') => ({
     name: 'DriverAdapterError',
     cause: { originalCode: '23505', kind: 'UniqueConstraintViolation', constraint: { index } },
   },
+});
+
+describe('P2002 scoped to the resource being written (Gate F1, Gemini I2; WP1.2 N2)', () => {
+  const ticketScope = (...fields: string[]): UniqueScope => ({
+    model: 'Ticket',
+    fields: new Set(fields),
+  });
+  const FORM = { _form: [UNIQUE_MESSAGE] };
+
+  it('names the fields of the constraint when they belong to the resource', () => {
+    const error = known('P2002', adapterMeta('Ticket_title_assigneeId_key'));
+    expect(
+      prismaErrorToFilaError(error, fixtureMetadata, ticketScope('title', 'assigneeId'))?.errors,
+    ).toEqual({ title: [UNIQUE_MESSAGE], assigneeId: [UNIQUE_MESSAGE] });
+  });
+
+  it('answers under _form, naming no column, for another model (a hook writing elsewhere)', () => {
+    const error = known('P2002', adapterMeta('Person_pkey', 'Person'));
+    const body = prismaErrorToFilaError(error, fixtureMetadata, ticketScope('id', 'title'));
+    expect(body).toMatchObject({ statusCode: 422, code: 'unique', errors: FORM });
+    expect(JSON.stringify(body)).not.toContain('Person');
+  });
+
+  it('answers under _form when any column of the constraint is not writable in the resource', () => {
+    const error = known('P2002', adapterMeta('Ticket_title_assigneeId_key'));
+    // `assigneeId` is not in input/update: it must not be named.
+    const body = prismaErrorToFilaError(error, fixtureMetadata, ticketScope('title'));
+    expect(body?.errors).toEqual(FORM);
+    expect(JSON.stringify(body)).not.toContain('assigneeId');
+  });
+
+  it('also scopes the columns the driver reports and meta.target', () => {
+    const columns = {
+      modelName: 'Ticket',
+      driverAdapterError: { cause: { constraint: { fields: ['"title"', 'assigneeId'] } } },
+    };
+    expect(
+      prismaErrorToFilaError(known('P2002', columns), fixtureMetadata, ticketScope('title'))
+        ?.errors,
+    ).toEqual(FORM);
+    const target = { modelName: 'Person', target: ['id'] };
+    expect(
+      prismaErrorToFilaError(known('P2002', target), fixtureMetadata, ticketScope('id'))?.errors,
+    ).toEqual(FORM);
+  });
+
+  it('without a scope it keeps naming the constraint fields (hosts mapping errors themselves)', () => {
+    const error = known('P2002', adapterMeta('Person_pkey', 'Person'));
+    expect(prismaErrorToFilaError(error, fixtureMetadata)?.errors).toEqual({
+      id: [UNIQUE_MESSAGE],
+    });
+  });
 });
 
 describe('prismaErrorToFilaError', () => {
