@@ -5,7 +5,7 @@ import { cn } from 'cn';
 import { ChevronDownIcon } from 'lucide-react';
 import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { FilaIconRegistry } from '../layout/icon-registry.tsx';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../ui/card.tsx';
+import { Card, CardContent, CardDescription, CardHeader } from '../ui/card.tsx';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../ui/collapsible.tsx';
 import { gridColumnsClass } from './grid.ts';
 import { SchemaIcon } from './schema-icon.tsx';
@@ -22,6 +22,7 @@ export interface SchemaSectionProps<L extends { readonly type: string }, C> {
 /**
  * Renders a `@fila-ts/core` `SectionNode`: titled card, plain card (without heading), `aside`
  * split layout, or `collapsible`/`collapsed` disclosure with `keepMounted` support for forms.
+ * Headings are `h2`: the page title is the only `h1` (axe `heading-order`).
  */
 export function SchemaSection<L extends { readonly type: string }, C>({
   node,
@@ -63,7 +64,7 @@ export function SchemaSection<L extends { readonly type: string }, C>({
     const headingContent = (
       <div className="flex flex-col gap-1">
         {(node.heading || node.icon || isCollapsible) && (
-          <h3 id={headingId} className="font-heading font-medium text-base leading-snug">
+          <h2 id={headingId} className="font-heading font-medium text-base leading-snug">
             {isCollapsible ? (
               <CollapsibleTrigger
                 render={
@@ -91,7 +92,7 @@ export function SchemaSection<L extends { readonly type: string }, C>({
                 {node.heading}
               </span>
             )}
-          </h3>
+          </h2>
         )}
         {node.description && <p className="text-muted-foreground text-sm">{node.description}</p>}
       </div>
@@ -140,7 +141,7 @@ export function SchemaSection<L extends { readonly type: string }, C>({
       <Collapsible open={open} onOpenChange={setOpen} data-slot="schema-section">
         <Card>
           <CardHeader>
-            <h3 id={headingId} className="font-heading font-medium text-base leading-snug">
+            <h2 id={headingId} className="font-heading font-medium text-base leading-snug">
               <CollapsibleTrigger
                 render={
                   <button
@@ -161,7 +162,7 @@ export function SchemaSection<L extends { readonly type: string }, C>({
                   )}
                 />
               </CollapsibleTrigger>
-            </h3>
+            </h2>
             {node.description && <CardDescription>{node.description}</CardDescription>}
           </CardHeader>
           <CollapsibleContent keepMounted={keepMounted} className="[&[hidden]]:hidden">
@@ -181,10 +182,14 @@ export function SchemaSection<L extends { readonly type: string }, C>({
       {hasHeader && (
         <CardHeader>
           {(node.heading || node.icon) && (
-            <CardTitle id={headingId} className="flex items-center gap-2">
+            <h2
+              id={headingId}
+              data-slot="card-title"
+              className="flex items-center gap-2 font-heading font-medium text-base leading-snug"
+            >
               <SchemaIcon name={node.icon} icons={icons} className="text-muted-foreground" />
               {node.heading}
-            </CardTitle>
+            </h2>
           )}
           {node.description && <CardDescription>{node.description}</CardDescription>}
         </CardHeader>
