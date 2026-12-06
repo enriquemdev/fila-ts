@@ -287,6 +287,33 @@ What each part buys:
   (`belongsTo(() => customers, { foreignKey, titleAttribute, searchable })`, see `orders.ts`) get a
   searchable combobox backed by `GET /:resource/options/:relation`.
 
+#### Advanced filters (query builder)
+
+List fields in `table.queryBuilder` to get a **Filters** button in the toolbar (tablecn-style):
+conditions of *field · operator · value* combined in `and`/`or` groups, one level of nesting
+(`MAX_FILTER_DEPTH`). See `products.ts`:
+
+```ts
+table: {
+  // …columns, filters, search
+  queryBuilder: ['price', 'stock', 'active', 'createdAt'],
+},
+```
+
+- Each listed field becomes filterable on the server with **every** operator of its type
+  ([protocol §5.5](protocol.md#55-operadores-por-tipo)), plus `null`/`nnull` when nullable; no API
+  code. Paths can be own scalar fields, `belongsTo` foreign keys (searchable picker) or
+  `relation.field`.
+- The value editor follows the type: text, number, `True`/`False`, enum options, a date picker for
+  `date`/`datetime` (a day means the whole UTC day), ranges for `between` and lists for `in`/`nin`.
+- The tree lives in the URL next to the quick filters (`filters=[…, {"operator":"and","value":[…]}]`),
+  so links and reload keep it; a hand-edited tree that the whitelist rejects is dropped, never a 400.
+- The builder refuses changes past the protocol limits (`MAX_FILTERS` nodes counting the quick
+  filters, `MAX_IN_VALUES`, `MAX_STRING_LENGTH`, `MAX_FILTERS_PARAM_LENGTH`) with a notice instead of
+  sending a request the server would reject. The toolbar's **Reset** clears it with the rest.
+- Only the fields you list are offered; quick filters (`table.filters`) and the query builder can
+  target the same field and are ANDed.
+
 ### 3. Register it — one line
 
 ```ts

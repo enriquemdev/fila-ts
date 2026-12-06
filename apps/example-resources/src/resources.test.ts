@@ -143,11 +143,23 @@ describe('example resources against the real schema', () => {
       id: 'id filter',
       name: 'string sort search',
       sku: 'string filter sort search',
-      price: 'number sort',
+      // `table.queryBuilder` (WP2.8) makes price and createdAt filterable.
+      price: 'number filter sort',
       stock: 'number filter sort',
       active: 'boolean filter',
-      createdAt: 'datetime sort',
+      createdAt: 'datetime filter sort',
     });
+    expect(whitelist.fields.get('price')?.operators).toEqual([
+      'eq',
+      'ne',
+      'lt',
+      'lte',
+      'gt',
+      'gte',
+      'between',
+      'in',
+      'nin',
+    ]);
     expect(whitelist.fields.get('price')?.numberKind).toBe('decimal');
     expect(whitelist.fields.get('stock')?.numberKind).toBe('int');
   });
