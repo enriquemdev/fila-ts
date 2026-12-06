@@ -57,6 +57,14 @@ export {
   DEFAULT_UNSAVED_CHANGES_MESSAGE,
   useUnsavedChangesGuard,
 } from './form/use-unsaved-changes.ts';
+// ── Infolist / View (WP2.3): ResourceInfolist and default `show` view ───────────────────────────
+export {
+  copyableTextOf,
+  InfolistEntryView,
+  type InfolistEntryViewProps,
+} from './infolist/infolist-entry.tsx';
+export { ResourceInfolist, type ResourceInfolistProps } from './infolist/resource-infolist.tsx';
+export { ResourceView, type ResourceViewProps } from './infolist/resource-view.tsx';
 // ── Layout (WP1.4): presentational admin shell, driven by props ─────────────────────────────────
 export * from './layout/admin-breadcrumbs.tsx';
 export * from './layout/admin-header.tsx';
