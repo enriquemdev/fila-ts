@@ -1,14 +1,20 @@
 /**
- * Server contracts of fila-ts (WP1.0, completed in WP1.2): the options of `FilaModule`, the
- * server half of a resource (`scope`, hooks) and the types the host registers once
- * (`FilaRegister`). Normative behaviour: docs/protocol.md §11.
+ * Server contracts of fila-ts (WP1.0, completed in WP1.2; Fase 2 additions in WP2.0): the options
+ * of `FilaModule`, the server half of a resource (`scope`, hooks, policy, action handlers) and the
+ * types the host registers once (`FilaRegister`). Normative behaviour: docs/protocol.md §11–§18.
  */
 import type {
+  ActionData,
+  ActionHandlerResult,
   AnyResource,
+  Bivariant,
   InferCreateData,
   InferRecord,
   InferUpdateData,
+  KeysOf,
+  MeUser,
   ModelMetadata,
+  ResourcePolicy,
 } from '@fila-ts/core';
 import type { ExecutionContext } from '@nestjs/common';
 
@@ -76,7 +82,11 @@ export type ExtraData = Readonly<Record<string, unknown>>;
  */
 export type GetUser<TUser> = (context: ExecutionContext) => Awaitable<TUser | null | undefined>;
 
-/** What the server is doing when it calls `scope` or a hook. */
+/**
+ * What the server is doing when it calls `scope` or a hook. WP2.0 adds `action` (custom actions),
+ * `restore` and `forceDelete` (soft deletes, single or bulk), `search` (global search) and
+ * `relation` (a relation manager list: the target's scope, docs/protocol.md §16).
+ */
 export type ResourceOperation =
   | 'list'
   | 'get'
@@ -84,7 +94,12 @@ export type ResourceOperation =
   | 'update'
   | 'delete'
   | 'bulkDelete'
-  | 'options';
+  | 'options'
+  | 'action'
+  | 'restore'
+  | 'forceDelete'
+  | 'search'
+  | 'relation';
 
 export interface ResourceContext<TUser> {
   readonly user: TUser;
@@ -141,14 +156,64 @@ export interface ResourceHooks<R extends AnyResource, TUser> {
   ): Awaitable<InferUpdateData<R> & ExtraData>;
   /** After create or update, with the record as the API returns it. */
   afterSave?(record: InferRecord<R>, context: ResourceHookContext<TUser>): Awaitable<void>;
-  /** Before each delete, single or bulk; throw (e.g. 409 `conflict`) to veto it. */
+  /**
+   * Before each delete, single or bulk; throw (e.g. 409 `conflict`) to veto it. With soft deletes
+   * it runs for the soft delete (`operation: 'delete'`) and for the force delete
+   * (`operation: 'forceDelete'`).
+   */
   beforeDelete?(record: InferRecord<R>, context: ResourceHookContext<TUser>): Awaitable<void>;
   afterDelete?(record: InferRecord<R>, context: ResourceHookContext<TUser>): Awaitable<void>;
+  /** WP2.0 (soft deletes): before and after each restore, single or bulk. */
+  beforeRestore?(record: InferRecord<R>, context: ResourceHookContext<TUser>): Awaitable<void>;
+  afterRestore?(record: InferRecord<R>, context: ResourceHookContext<TUser>): Awaitable<void>;
 }
+
+/**
+ * Context of an action handler (WP2.0, docs/protocol.md §13.4): the hook context (inside the
+ * action's transaction) plus the validated form `data` and, by kind, the `record` (row) or the
+ * `records` (bulk) — loaded inside the scope, already checked against the policy and `visible`.
+ */
+export type ActionHandlerContext<
+  R extends AnyResource,
+  D,
+  TUser,
+> = ResourceHookContext<TUser> & {
+  readonly action: string;
+  readonly data: ActionData<D>;
+} & (D extends { readonly kind: 'row' }
+    ? { readonly record: InferRecord<R> }
+    : D extends { readonly kind: 'bulk' }
+      ? { readonly records: readonly InferRecord<R>[] }
+      : Record<never, never>);
+
+/**
+ * The server code of one custom action. Runs inside one interactive transaction (as hooks): throw
+ * an `HttpException` to abort with its status. Returns an optional notification, redirect (panel
+ * pages only) or, for row actions, the record to send back (re-read through the scope).
+ */
+export type ActionHandler<R extends AnyResource, D, TUser> = Bivariant<
+  ActionHandlerContext<R, D, TUser>,
+  Awaitable<ActionHandlerResult<InferRecord<R>> | undefined | void>
+>;
+
+/** A handler for every custom action of the resource (a missing one is a startup error, WP2.2). */
+export type ActionHandlers<R extends AnyResource, TUser> = {
+  readonly [N in KeysOf<R['actions']>]: ActionHandler<R, R['actions'][N], TUser>;
+};
 
 export interface ResourceServerOptions<R extends AnyResource, TUser, TWhere extends object> {
   scope?: ResourceScope<TUser, TWhere>;
   hooks?: ResourceHooks<R, TUser>;
+  /**
+   * WP2.0 contract, enforced from WP2.1 (`defineResourceServer` rejects it until then): who may do
+   * what (docs/protocol.md §12). Evaluated on every request; the client only sees the abilities.
+   */
+  policy?: ResourcePolicy<R, TUser>;
+  /**
+   * WP2.0 contract, run from WP2.2 (`defineResourceServer` rejects it until then): the handler of
+   * each custom action (docs/protocol.md §13).
+   */
+  actions?: ActionHandlers<R, TUser>;
   /**
    * `false`: register the resource without generating its controller. It still serves as a
    * `belongsTo` target (its `scope` filters `options/:relation` and the foreign keys written by
@@ -207,6 +272,16 @@ export interface FilaModuleOptions<TUser = FilaUser> {
   getUser: GetUser<TUser>;
   /** Defaults: Prisma's (`maxWait` 2 s, `timeout` 5 s). */
   transaction?: FilaTransactionOptions;
+  /**
+   * WP2.0 contract (read from WP2.1): a missing policy rule — or a resource without a policy —
+   * denies instead of allowing (docs/protocol.md §12.2). Default `false`.
+   */
+  strictPolicies?: boolean;
+  /**
+   * WP2.0 contract (read from WP2.1): the `user` of `GET /_me`. Only what it returns is sent, never
+   * the user object itself. Default: `{}`.
+   */
+  describeUser?: (user: TUser) => Awaitable<MeUser>;
 }
 
 /**

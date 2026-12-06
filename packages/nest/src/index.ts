@@ -1,5 +1,8 @@
 // Server contracts (WP1.0) and FilaModule (WP1.2).
 export type {
+  ActionHandler,
+  ActionHandlerContext,
+  ActionHandlers,
   AnyResourceServer,
   Awaitable,
   DefineResourceServer,

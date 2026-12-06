@@ -209,6 +209,7 @@ export {
   type ActionColor,
   type ActionConfirmation,
   type ActionContext,
+  type ActionData,
   type ActionDefinition,
   type ActionDescriptor,
   type ActionField,

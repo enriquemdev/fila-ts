@@ -23,6 +23,18 @@ export function defineResourceServer<
   resource: R,
   options: ResourceServerOptions<R, NoInfer<TUser>, NoInfer<TWhere>> = {},
 ): ResourceServer<R, TUser, TWhere> {
+  // Fase 2 contracts (WP2.0) without an implementation yet: fail loudly instead of ignoring a
+  // policy the host believes is enforced.
+  for (const [key, lane] of [
+    ['policy', 'WP2.1'],
+    ['actions', 'WP2.2'],
+  ] as const) {
+    if (options[key] !== undefined) {
+      throw new Error(
+        `defineResourceServer(${resource.name}): \`${key}\` is not implemented yet (${lane}); it would be ignored`,
+      );
+    }
+  }
   return Object.freeze({
     kind: 'resourceServer',
     resource,
