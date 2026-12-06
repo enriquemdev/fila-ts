@@ -4,10 +4,8 @@ import { PrismaService } from '../prisma/prisma.service.js';
 
 export interface HealthResponse {
   status: 'ok';
-  database: {
-    connected: boolean;
-    counts: { users: number; customers: number; products: number; orders: number };
-  };
+  // Public endpoint: connectivity only, never row counts (Gate F1 N2).
+  database: { connected: boolean };
   fila: { version: string; path: string };
 }
 
@@ -22,15 +20,9 @@ export class HealthController {
   @Get()
   async check(): Promise<HealthResponse> {
     const [ping] = await this.prisma.$queryRaw<{ ok: number }[]>`SELECT 1 AS ok`;
-    const [users, customers, products, orders] = await this.prisma.$transaction([
-      this.prisma.user.count(),
-      this.prisma.customer.count(),
-      this.prisma.product.count(),
-      this.prisma.order.count(),
-    ]);
     return {
       status: 'ok',
-      database: { connected: ping?.ok === 1, counts: { users, customers, products, orders } },
+      database: { connected: ping?.ok === 1 },
       fila: { version: this.fila.version, path: this.fila.path },
     };
   }

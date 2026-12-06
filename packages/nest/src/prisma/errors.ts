@@ -72,6 +72,7 @@ export function isPrismaError(error: unknown): error is PrismaErrorLike {
 export function prismaErrorToFilaError(
   error: unknown,
   metadata: ModelMetadata,
+  scope?: UniqueScope,
 ): FilaErrorBody | undefined {
   if (!isPrismaError(error)) return undefined;
   if (error.name !== 'PrismaClientKnownRequestError') {
@@ -79,7 +80,7 @@ export function prismaErrorToFilaError(
   }
   switch (error.code) {
     case 'P2002': {
-      const fields = uniqueFields(error.meta, metadata);
+      const fields = scopedUniqueFields(error.meta, metadata, scope);
       const errors: FieldErrors = {};
       for (const field of fields.length > 0 ? fields : [FORM_ERROR_KEY]) {
         addFieldError(errors, field, UNIQUE_MESSAGE);
@@ -107,33 +108,70 @@ export function prismaErrorToFilaError(
   }
 }
 
+/**
+ * What the resource being written may name in a unique violation: its model and the keys of its
+ * `input`/`update`. A P2002 of another model (a hook writing elsewhere) or on columns the resource
+ * does not expose (`resetToken`) is answered under `_form` without naming any field (Gate F1, Gemini
+ * I2; WP1.2 N2).
+ */
+export interface UniqueScope {
+  readonly model: string;
+  readonly fields: ReadonlySet<string>;
+}
+
+function scopedUniqueFields(
+  meta: unknown,
+  metadata: ModelMetadata,
+  scope: UniqueScope | undefined,
+): readonly string[] {
+  const { model, fields } = uniqueConstraint(meta, metadata);
+  if (!scope) return fields;
+  if (model !== scope.model || !fields.every((field) => scope.fields.has(field))) return [];
+  return fields;
+}
+
 /** Prisma field names of the unique constraint a P2002 reports (empty when unknown). */
 export function uniqueFields(meta: unknown, metadata: ModelMetadata): readonly string[] {
+  return uniqueConstraint(meta, metadata).fields;
+}
+
+/** The model and fields of the unique constraint a P2002 reports (`fields` empty when unknown). */
+function uniqueConstraint(
+  meta: unknown,
+  metadata: ModelMetadata,
+): { readonly model: string | undefined; readonly fields: readonly string[] } {
   const cause = read(read(meta, 'driverAdapterError'), 'cause');
   const constraint = read(cause, 'constraint');
   const index = read(constraint, 'index');
-  if (typeof index === 'string') {
-    const known = Object.hasOwn(metadata.constraints, index)
-      ? metadata.constraints[index]
+  const byName = (name: string) => {
+    const known = Object.hasOwn(metadata.constraints, name)
+      ? metadata.constraints[name]
       : undefined;
-    if (known && known.kind !== 'foreignKey') return known.fields;
+    return known && known.kind !== 'foreignKey'
+      ? { model: known.model, fields: known.fields }
+      : undefined;
+  };
+  if (typeof index === 'string') {
+    const found = byName(index);
+    if (found) return found;
   }
   const modelName = read(meta, 'modelName');
+  const model = typeof modelName === 'string' ? modelName : undefined;
   // Some drivers report the columns instead of the index name.
   const columns = read(constraint, 'fields');
-  if (isStringArray(columns) && typeof modelName === 'string') {
-    return columnsToFields(columns, modelName, metadata);
+  if (isStringArray(columns) && model) {
+    return { model, fields: columnsToFields(columns, model, metadata) };
   }
   // Without driver adapters, `meta.target` holds the fields (or the constraint name).
   const target = read(meta, 'target');
-  if (isStringArray(target) && typeof modelName === 'string') {
-    return columnsToFields(target, modelName, metadata);
+  if (isStringArray(target) && model) {
+    return { model, fields: columnsToFields(target, model, metadata) };
   }
-  if (typeof target === 'string' && Object.hasOwn(metadata.constraints, target)) {
-    const known = metadata.constraints[target];
-    if (known && known.kind !== 'foreignKey') return known.fields;
+  if (typeof target === 'string') {
+    const found = byName(target);
+    if (found) return found;
   }
-  return [];
+  return { model, fields: [] };
 }
 
 function columnsToFields(

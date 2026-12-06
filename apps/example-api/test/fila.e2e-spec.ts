@@ -293,9 +293,10 @@ describe('FilaModule: products and orders (fila_test)', () => {
         .set('content-type', 'application/json')
         .send('{"name":')
         .expect(400);
+      // A fixed message: not the text of `JSON.parse` (Gate F1 N5).
       expect(malformed.body).toEqual({
         statusCode: 400,
-        message: expect.any(String),
+        message: 'Malformed JSON body',
         code: 'bad_request',
       });
     });

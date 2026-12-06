@@ -256,6 +256,13 @@ interface FieldBase<N extends string> {
   readonly placeholder?: string;
   /** Hint under the field. */
   readonly helperText?: string;
+  /**
+   * **Visual only**: the control is disabled in the browser, nothing more. The server still accepts
+   * the key in `POST`/`PATCH` while `input`/`update` contain it, so a disabled field is not
+   * read-only or immutable. To block writes, leave the key out of `input` (and `update`), or reject
+   * it in `beforeCreate`/`beforeUpdate`. `defineResource` warns in development when a `disabled`
+   * field is still writable.
+   */
   readonly disabled?: boolean;
 }
 
