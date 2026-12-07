@@ -88,6 +88,7 @@ describe('FilaModule.forRoot', () => {
     expect(routes).toEqual([
       [0, '/'],
       [0, 'options/:relation'],
+      [0, ':id/relations/:relation'],
       [0, ':id'],
       [1, '/'],
       [4, ':id'],

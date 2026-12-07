@@ -24,6 +24,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { FilaActionsService } from '../actions/actions.service.ts';
+import { FilaRelationsService } from '../relations/relations.service.ts';
 import { FILA_RESOURCE } from './constants.ts';
 import { FilaExceptionFilter } from './exception.filter.ts';
 import { FilaGuard } from './fila.guard.ts';
@@ -54,6 +55,7 @@ export function createResourceController(runtime: ResourceRuntime, path: string)
     constructor(
       readonly service: FilaResourceService,
       readonly actions: FilaActionsService,
+      readonly relations: FilaRelationsService,
     ) {}
 
     list(request: Request, execution: ExecutionContext) {
@@ -62,6 +64,10 @@ export function createResourceController(runtime: ResourceRuntime, path: string)
 
     options(request: Request, execution: ExecutionContext, relation: string) {
       return this.service.options(name, relation, call(request, execution));
+    }
+
+    relation(request: Request, execution: ExecutionContext, id: string, relation: string) {
+      return this.relations.list(name, id, relation, call(request, execution));
     }
 
     get(request: Request, execution: ExecutionContext, id: string) {
@@ -91,9 +97,10 @@ export function createResourceController(runtime: ResourceRuntime, path: string)
   Object.defineProperty(ResourceController, 'name', { value: `${pascal(name)}FilaController` });
   Inject(FilaResourceService)(ResourceController, undefined, 0);
   Inject(FilaActionsService)(ResourceController, undefined, 1);
+  Inject(FilaRelationsService)(ResourceController, undefined, 2);
 
   const proto = ResourceController.prototype;
-  type Method = Exclude<keyof ResourceController, 'service' | 'actions'>;
+  type Method = Exclude<keyof ResourceController, 'service' | 'actions' | 'relations'>;
   const route = (
     method: Method,
     decorator: MethodDecorator,
@@ -112,6 +119,7 @@ export function createResourceController(runtime: ResourceRuntime, path: string)
   // without permission gets 403 even with an invalid body (401 → 404 → 403 → 422, WP2.1).
   route('list', Get(), []);
   route('options', Get('options/:relation'), [Param('relation')]);
+  route('relation', Get(':id/relations/:relation'), [Param('id'), Param('relation')]);
   route('get', Get(':id'), [Param('id')]);
   route('create', Post(), [Body()]);
   route('bulkDelete', Post('bulk/delete'), [Body()]);

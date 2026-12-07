@@ -11,6 +11,7 @@ import { FilaGuard } from './module/fila.guard.ts';
 import { createMeController } from './module/me.controller.ts';
 import { buildRegistry } from './module/registry.ts';
 import { FilaResourceService } from './module/resource.service.ts';
+import { FilaRelationsService } from './relations/relations.service.ts';
 
 export type FilaModuleForRootOptions = FilaModuleOptions & FilaModuleExtras;
 export type FilaModuleForRootAsyncOptions = ConfigurableModuleAsyncOptions<FilaModuleOptions> &
@@ -42,6 +43,7 @@ export type FilaModuleForRootAsyncOptions = ConfigurableModuleAsyncOptions<FilaM
     FilaService,
     FilaResourceService,
     FilaActionsService,
+    FilaRelationsService,
     FilaGuard,
     FilaExceptionFilter,
     FilaAuthMiddleware,
@@ -50,6 +52,7 @@ export type FilaModuleForRootAsyncOptions = ConfigurableModuleAsyncOptions<FilaM
     FilaService,
     FilaResourceService,
     FilaActionsService,
+    FilaRelationsService,
     FilaExceptionFilter,
     FilaAuthMiddleware,
     FILA_REGISTRY,
