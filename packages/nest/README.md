@@ -74,6 +74,8 @@ With `app.setGlobalPrefix('api')`, the resources live at `/api/admin/<resource>`
 | `metadata` | static | — (required) | `filaMetadata` from the generator; cross-checked with every resource |
 | `path` | static | `'admin'` | Prefix under the global prefix; `''` mounts at its root |
 | `isGlobal` | static | `false` | Nest global module |
+| `maxPerPage` | static | `MAX_PER_PAGE` (100) | Page cap of every resource without `table.maxPerPage`, 1…`HARD_MAX_PER_PAGE` (1000); bulk ids follow it. Pass the same value to `FilaPanel maxPerPage` (protocol §20.10) |
+| `export` | runtime | — | CSV export defaults and audit: `{ maxRows?, bom?, batchSize?, onExport?(event) }` (protocol §20, `docs/usage.md#csv-export`) |
 
 Runtime options may come from `useFactory`. The static ones are always given directly (also in
 `forRootAsync`), because the controllers and whitelists are built from them when the module is
@@ -207,8 +209,9 @@ Under `/{globalPrefix}/{path}/{resource}` (e.g. `/api/admin/orders`):
 | `POST` | `/` | `resource.input` | 201 record |
 | `PATCH` | `/:id` | `resource.update` (partial) | 200 record |
 | `DELETE` | `/:id` | — | 200 the deleted record |
-| `POST` | `/bulk/delete` | `{ ids }` (1 … `MAX_BULK_IDS`, strict) | 200 `{ count }` |
+| `POST` | `/bulk/delete` | `{ ids }` (1 … the page cap, `MAX_BULK_IDS` by default, strict) | 200 `{ count }` |
 | `GET` | `/options/:relation` | — (see below) | 200 `{ data: { value, label }[] }` |
+| `GET`, `HEAD` | `/export/csv` | — (`?sort&search&filters&trashed`, protocol §20) | 200 `text/csv`, streamed (only with `defineResourceServer(resource, { export })`; 404 otherwise) |
 
 Records contain exactly the keys of the resource's schema plus each `belongsTo` with its `select`
 (or `null`), serialized as in [Record serializer](#record-serializer). A malformed route id (per the

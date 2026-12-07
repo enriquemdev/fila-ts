@@ -1120,28 +1120,38 @@ outcome, error?, execution }`: `query` es el `ParsedListQuery` validado (`sort`,
     en cookies): `HEAD` con las credenciales del data provider; si responde 200, el panel navega a
     la URL del `GET` con un `<a>` (misma pestaña; `Content-Disposition: attachment` hace que el
     navegador descargue sin salir de la página). El fichero va del socket al disco sin pasar por la
-    memoria de la página. Solo lleva cookies: una navegación no puede añadir cabeceras.
+    memoria de la página. Solo lleva cookies: una navegación no puede añadir cabeceras. Si el `HEAD`
+    falla, el cliente repite la petición como `GET` JSON para leer el cuerpo del error (las
+    comprobaciones de §20.2 fallan antes de leer filas, así que nunca descarga el fichero).
   - `fetch` (por defecto con `headers` o `fetch` propios, p. ej. un bearer token): `GET` con las
     cabeceras y credenciales del data provider, el cuerpo completo en un `Blob` (acotado por
     `maxRows`) y un `<a download>` sobre una URL `blob:` que se revoca un minuto después (Safari
     cancela la descarga si se revoca antes).
   Ninguno de los dos usa `window.open` (Safari en iPad bloquea los popups abiertos tras un `await`).
-- El botón **Export** de la cabecera de la lista (`ResourceTable`) usa los filtros, la búsqueda, el
-  orden y la papelera **actuales** de la tabla, solo aparece con `_me` `export: true`, se deshabilita
-  mientras dura la petición y notifica el error (p. ej. el 422 del tope, con su mensaje).
+  `exportCsv` rechaza fuera de un navegador (`invalid_request`); `exportCsvUrl(params)` da la URL
+  del export para otros usos, y `canExportCsv(provider)` dice si un data provider lo implementa.
+- El botón **Export CSV** de la cabecera de la lista (`ResourceTable`, `ExportCsvButton`) usa los
+  filtros, la búsqueda, el query builder, el orden y la papelera **actuales** de la tabla (todas las
+  páginas), solo aparece con `_me` `export: true` (no es optimista: un resource sin export daría
+  404) y con un data provider que implementa `exportCsv`, se deshabilita mientras dura la petición y
+  notifica el resultado o el error (p. ej. el 422 del tope, con su mensaje). Aparece también en una
+  tabla de solo lectura (exportar no escribe), pero no en las tablas embebidas de un relation
+  manager (listan otro endpoint).
 
 ### 20.10 Tope de página configurable
 
 - `MAX_PER_PAGE` (100) pasa a ser el tope **por defecto**. Se configura por módulo/panel
-  (`FilaModuleExtras.maxPerPage`, `FilaPanel maxPerPage`, `dataProviderOptions.maxPerPage`) y por
+  (`FilaModuleExtras.maxPerPage`; en el cliente `FilaPanel maxPerPage`, o `maxPerPage` de
+  `createFilaDataProvider` si se usa sin `FilaPanel`) y por
   resource (`table.maxPerPage`, que gana), siempre entre 1 y **`HARD_MAX_PER_PAGE` (1 000)**: una
   página se serializa entera en memoria (con `$abilities` por fila, §12.4) y la UI la pinta entera;
   1 000 filas son unos cientos de KB de JSON y una consulta con `OFFSET` acotado
   (`MAX_PAGE × 1 000`). Para más filas está el export (§20).
 - El servidor rechaza `perPage` por encima del tope efectivo del resource con el 400 de siempre
   (`whitelist.perPage.max`, que `parseListQuery` aplica). `perPageOptions` y `defaultPerPage` DEBEN
-  caber en el tope efectivo (`ResourceDefinitionError` al arrancar el módulo); el cliente filtra las
-  opciones y acota el `perPage` de la URL al mismo tope.
+  caber en el tope efectivo (`ResourceDefinitionError` al arrancar el módulo, y el mismo error en el
+  cliente al derivar la whitelist del panel); el cliente acota el `perPage` de la URL, el de las
+  listas sin paginar y el de `getMany` (cuyos trozos de ids nunca superan una página) al mismo tope.
 - **Los bulk siguen a la página**: `MAX_BULK_IDS`/`MAX_ACTION_IDS` (100) son el tope por defecto, y el
   tope efectivo de ids de `POST /bulk/delete` y de una action bulk es el tope de página efectivo del
   resource (una selección es como mucho una página, §10.3). Quien sube el tope de página debe

@@ -119,11 +119,12 @@ A Refine `DataProvider` for the admin protocol ([docs/protocol.md](../../docs/pr
 
 | Method | Request |
 |---|---|
-| `getList` | `GET {api}/{resource}?page&perPage&sort&search&filters` (`serializeListQuery`). The `$search` pseudo-filter becomes `search=`: NUL characters (`\u0000`) are stripped, length is bounded to `MAX_STRING_LENGTH` Unicode code points (never splitting surrogate pairs) and `MAX_SEARCH_TERMS` terms (when `splitSearchTerms` is true), and `search` is omitted when the resource has no searchable fields. `page`/`perPage` are clamped to `MAX_PAGE`/`MAX_PER_PAGE` (views must still clamp their own state, review I2). Sorters are deduplicated, filtered to sortable fields when `resources` is passed, and capped at `MAX_SORTERS` (first ones win). Filter conditions without a string `field` (and `$search` nested inside `and`/`or`) are dropped. |
-| | `pagination.mode` `off`/`client`: `page=1&perPage=MAX_PER_PAGE`, and the call **fails** (`too_many_records`) if `total` is larger (no silent truncation, N7). |
-| `getMany` | `getList` with `filters=[{"field":"id","operator":"in",…}]`, chunked by `MAX_IN_VALUES` ids and 4 KB of encoded URL, at most `GET_MANY_MAX_CONCURRENCY` (4) requests in flight; reordered as requested (canonicalized via `resource.id.filterSchema` when `resources` is passed, e.g. uppercase UUIDs), missing ids omitted. |
+| `getList` | `GET {api}/{resource}?page&perPage&sort&search&filters` (`serializeListQuery`). The `$search` pseudo-filter becomes `search=`: NUL characters (`\u0000`) are stripped, length is bounded to `MAX_STRING_LENGTH` Unicode code points (never splitting surrogate pairs) and `MAX_SEARCH_TERMS` terms (when `splitSearchTerms` is true), and `search` is omitted when the resource has no searchable fields. `page`/`perPage` are clamped to `MAX_PAGE` and the page cap (`table.maxPerPage`, else the `maxPerPage` option, else `MAX_PER_PAGE`; views must still clamp their own state, review I2). Sorters are deduplicated, filtered to sortable fields when `resources` is passed, and capped at `MAX_SORTERS` (first ones win). Filter conditions without a string `field` (and `$search` nested inside `and`/`or`) are dropped. |
+| | `pagination.mode` `off`/`client`: `page=1&perPage=<page cap>`, and the call **fails** (`too_many_records`) if `total` is larger (no silent truncation, N7). |
+| `getMany` | `getList` with `filters=[{"field":"id","operator":"in",…}]`, chunked by `MAX_IN_VALUES` ids (or the page cap, if lower) and 4 KB of encoded URL, at most `GET_MANY_MAX_CONCURRENCY` (4) requests in flight; reordered as requested (canonicalized via `resource.id.filterSchema` when `resources` is passed, e.g. uppercase UUIDs), missing ids omitted. |
 | `getOne`, `create`, `update`, `deleteOne` | `GET`/`POST`/`PATCH`/`DELETE` `{api}/{resource}[/{id}]` (ids URL-encoded; empty, `.` and `..` segments are rejected as `invalid_request`). |
 | `deleteMany` | `POST {api}/{resource}/bulk/delete { ids }` (one request, all or nothing). Returns `{ data, count }` where `count` is the server's actual deleted count (may be less than `ids.length`). |
+| `exportCsv` | The CSV export of the table's state (`{ resource, sorters, filters }`, protocol §20.9): `navigate` mode (default without own `headers`/`fetch`) sends a `HEAD` preflight and lets the browser download the `GET` (same-tab link, streams to disk, iPad-safe); `fetch` mode (default with `headers`/`fetch`) downloads a `Blob` with the provider's headers and saves it with `<a download>`. Never `window.open`. Errors (403, 400, 422 `export_too_large`) reject before any download. `exportCsvUrl(params)` returns the URL; `canExportCsv(provider)` tells whether a provider has it. |
 | `custom` | Any method on a URL **relative to `apiUrl`** (or absolute inside it; anything else is refused, as the headers may carry credentials). `GET`/`HEAD` requests with a `payload` are rejected as `invalid_request` before `fetch`. `query` accepts a plain object or `URLSearchParams`: values are stringified and arrays emit repeated parameters (`?ids=1&ids=2`, matching `serializeOptionsQuery`); `sorters`/`filters` use the protocol format (with the same client bounds). |
 
 Options: `apiUrl`, `resources` (recommended: lets the provider drop non-sortable sorters and
@@ -133,7 +134,8 @@ and capped at `MAX_SEARCH_TERMS`, the protocol default — canonicalize `getMany
 a fresh token; rejections are wrapped as `FilaHttpError` unless already one or an `AbortError`;
 `meta.headers` is ignored on purpose, because Refine fills `meta` from the page's query string and
 a crafted link could otherwise set `Authorization`), `credentials` (`'include'` for cookie auth on
-another origin), and `validateQueries` (dev aid, defaults to `true` when `NODE_ENV === 'development'`:
+another origin), `maxPerPage` (the page cap of the server's `FilaModule`, protocol §20.10; `FilaPanel`
+passes its `maxPerPage` prop), `exportMode` (`'navigate' | 'fetch'`, see `exportCsv`), and `validateQueries` (dev aid, defaults to `true` when `NODE_ENV === 'development'`:
 `console.warn` **once** per issue about anything dropped/bounded on the client or anything
 `parseListQuery` would reject). React Query's abort signal is passed to `fetch`.
 
@@ -435,7 +437,7 @@ const OrdersList = (props: FilaResourceViewProps) => <ResourceTable {...props} l
 |---|---|---|
 | `resource` | — | Given by the panel. |
 | `locale` | `'en-US'` | `Intl` locale of numbers, money and dates. Fixed (not the runtime's) so every viewer sees the same format; dates and times are shown in the viewer's time zone. |
-| `header` | title + "New …" | Replaces the page header (`null` for none). |
+| `header` | title + "Export CSV" + "New …" | Replaces the page header (`null` for none). |
 
 **What it renders**
 
@@ -463,6 +465,10 @@ const OrdersList = (props: FilaResourceViewProps) => <ResourceTable {...props} l
   selection (records already gone or out of scope); a 409 means one is in use and **none** was
   deleted. The selection belongs to one query: any change of page, size, sort, search or filters
   discards it (docs/protocol.md §10.3).
+- **Export CSV** in the header (`ExportCsvButton`): downloads every page of what the table shows
+  (sort, search, filters, query builder, trash) through `exportCsv`; only when `GET /_me` says
+  `export: true` for the resource, also on read-only tables, never on relation-manager tables.
+  Pending while it starts; a refusal (e.g. 422 `export_too_large`) is a toast with the server's message.
 - States: loading (skeleton rows, `role="status"`), error (`ErrorState` with the API's message and
   "Try again"; never shown as "no results", docs/protocol.md §9.2), empty ("No orders yet" + create)
   and no matches ("No orders found" + "Reset filters"). While a new page loads, the previous rows
@@ -475,7 +481,8 @@ The table keeps its state in the URL in the protocol's own list query format
 
 - Read on mount and on navigation (e.g. the sidebar link resets the table), validated part by part
   with core's `parseListQuery` against the client whitelist: an invalid part falls back to its
-  default instead of a 400, `perPage` is clamped to `MAX_PER_PAGE`, and filters that no declared
+  default instead of a 400, `perPage` is clamped to the page cap (`table.maxPerPage`, else
+  `FilaPanel maxPerPage`, else `MAX_PER_PAGE`), and filters that no declared
   table filter produces are dropped. The URL is then rewritten to the canonical form.
 - Written with `history.replaceState` (Next integrates it with its router: no server round trip,
   no remount, no history entry per keystroke), only while the list is the current page. Other
