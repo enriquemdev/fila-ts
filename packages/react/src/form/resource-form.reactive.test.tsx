@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { defineResource } from '@fila-ts/core';
-import { render, screen, waitFor } from '@testing-library/react';
+import { decimalString, defineResource } from '@fila-ts/core';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { HttpResponse, http } from 'msw';
 import { setupServer } from 'msw/node';
@@ -8,7 +8,7 @@ import { ThemeProvider } from 'next-themes';
 import type { ComponentProps, Ref } from 'react';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import { createFilaQueryClient, FilaPanel, FilaView } from '../index.ts';
+import { createFilaQueryClient, FilaPanel, FilaView, ResourceForm } from '../index.ts';
 
 /** Reactive forms in the browser (WP2.4, docs/protocol.md §14): the same rules as the server. */
 const API = 'http://form-reactive.fila.test/api/admin';
@@ -86,8 +86,10 @@ const gadgets = defineResource('gadgets', {
   },
 });
 
-const server = setupServer();
-beforeAll(() => server.listen({ onUnhandledRequest: 'bypass' }));
+const server = setupServer(
+  http.get(`${API}/_me`, () => HttpResponse.json({ message: 'Not found' }, { status: 404 })),
+);
+beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
 afterEach(() => {
   server.resetHandlers();
   router.go.mockReset();
@@ -248,5 +250,193 @@ describe('ResourceForm reactive rules (WP2.4)', () => {
     renderRoute(['gadgets', 'create']);
     const secret = await screen.findByRole('textbox', { name: 'Secret' });
     await waitFor(() => expect(secret).toHaveProperty('disabled', true));
+  });
+
+  it('edit: a field dirtied then hidden is omitted from the PATCH payload and its options update', async () => {
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    const isFree = (price: unknown) =>
+      typeof price === 'string' && /^0+(?:\.0{1,2})?$/.test(price.trim());
+    const items = defineResource('items', {
+      model: 'Item',
+      recordTitle: 'name',
+      schema: z.object({
+        id: z.number().int(),
+        name: z.string(),
+        price: decimalString(),
+        active: z.boolean(),
+        stock: z.number().int(),
+      }),
+      input: z.object({
+        name: z.string().min(2),
+        price: decimalString(),
+        active: z.boolean().default(true),
+        stock: z.number().int().min(0).default(0),
+      }),
+      table: { columns: [{ type: 'text', field: 'name' }] },
+      form: {
+        fields: [
+          { type: 'text', name: 'name' },
+          {
+            type: 'number',
+            name: 'price',
+            afterStateUpdated: ({ state, set }) => {
+              if (isFree(state)) set('active', false);
+            },
+          },
+          {
+            type: 'select',
+            name: 'active',
+            label: 'Status',
+            options: ({ get }) =>
+              isFree(get('price'))
+                ? [{ value: false, label: 'Hidden' }]
+                : [
+                    { value: true, label: 'On sale' },
+                    { value: false, label: 'Hidden' },
+                  ],
+          },
+          { type: 'number', name: 'stock', visible: ({ get }) => !isFree(get('price')) },
+        ],
+      },
+    });
+    const stored = { id: 3, name: 'Mug', price: '9.50', active: true, stock: 5 };
+    let patched: unknown;
+    server.use(
+      http.get(`${API}/items/3`, () => HttpResponse.json(stored)),
+      http.patch(`${API}/items/3`, async ({ request }) => {
+        patched = await request.json();
+        return HttpResponse.json({ ...stored, ...(patched as object) });
+      }),
+    );
+
+    router.pathname = '/admin/items/3/edit';
+    render(
+      <ThemeProvider attribute="class">
+        <FilaPanel apiUrl={API} resources={[items]} queryClient={createFilaQueryClient()}>
+          <FilaView slug={['items', '3', 'edit']} />
+        </FilaPanel>
+      </ThemeProvider>,
+    );
+
+    const stock = await screen.findByLabelText('Stock');
+    await user.clear(stock);
+    await user.type(stock, '99');
+
+    // Open and close Status before narrowing its options (exercises Base UI's `onMapChange` race).
+    const statusBox = screen.getByRole('combobox', { name: 'Status' });
+    await user.click(statusBox);
+    expect((await screen.findAllByRole('option')).map((option) => option.textContent)).toEqual([
+      'On sale',
+      'Hidden',
+    ]);
+    await user.keyboard('{Escape}');
+
+    const price = screen.getByLabelText('Price');
+    await user.clear(price);
+    await user.type(price, '0');
+
+    expect(screen.queryByLabelText('Stock')).toBeNull();
+    expect(statusBox.textContent).toContain('Hidden');
+
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(patched).toEqual({ price: '0', active: false }));
+  });
+
+  it('hiding a field with a client error clears its tab error badge and lets Create submit', async () => {
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    const reports = defineResource('reports', {
+      model: 'Report',
+      recordTitle: 'title',
+      schema: z.object({
+        id: z.number().int(),
+        title: z.string(),
+        needsNote: z.boolean(),
+        note: z.string().nullable(),
+      }),
+      input: z.object({
+        title: z.string().min(2),
+        needsNote: z.boolean().default(false),
+        note: z.string().min(5, 'Note is too short').nullish(),
+      }),
+      table: { columns: [{ type: 'text', field: 'title' }] },
+      form: {
+        schema: [
+          {
+            type: 'tabs',
+            tabs: [
+              {
+                label: 'Main',
+                schema: [
+                  { type: 'text', name: 'title' },
+                  { type: 'toggle', name: 'needsNote', label: 'Needs note' },
+                  { type: 'text', name: 'note', visible: ({ get }) => get('needsNote') === true },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    });
+    let posted: unknown;
+    server.use(
+      http.post(`${API}/reports`, async ({ request }) => {
+        posted = await request.json();
+        return HttpResponse.json({ id: 1, ...(posted as object) }, { status: 201 });
+      }),
+    );
+
+    router.pathname = '/admin/reports/create';
+    render(
+      <ThemeProvider attribute="class">
+        <FilaPanel apiUrl={API} resources={[reports]} queryClient={createFilaQueryClient()}>
+          <FilaView slug={['reports', 'create']} />
+        </FilaPanel>
+      </ThemeProvider>,
+    );
+
+    await user.type(await screen.findByLabelText('Title'), 'Q1');
+    await user.click(screen.getByRole('switch', { name: 'Needs note' }));
+    await user.type(await screen.findByLabelText('Note'), 'ab');
+    await user.click(screen.getByRole('button', { name: 'Create' }));
+    const mainTab = screen.getByRole('tab', { name: /Main/ });
+    expect(await screen.findByText('Note is too short')).toBeTruthy();
+    expect(within(mainTab).getByLabelText('1 error')).toBeTruthy();
+
+    // Hiding the errored field clears its error count immediately and unblocks Create.
+    await user.click(screen.getByRole('switch', { name: 'Needs note' }));
+    expect(within(mainTab).queryByLabelText(/error/)).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Create' }));
+    await waitFor(() => expect(posted).toEqual({ title: 'Q1', needsNote: false }));
+  });
+
+  it('passes the caller `can` prop to `default` closures on the initial render', async () => {
+    const gated = defineResource('gated', {
+      model: 'Gated',
+      recordTitle: 'label',
+      schema: z.object({ id: z.number().int(), label: z.string() }),
+      input: z.object({ label: z.string() }),
+      table: { columns: [{ type: 'text', field: 'label' }] },
+      form: {
+        fields: [
+          {
+            type: 'text',
+            name: 'label',
+            default: ({ can }) => (can('delete') ? 'Privileged' : 'Standard'),
+          },
+        ],
+      },
+    });
+    router.pathname = '/admin/gated/create';
+    render(
+      <ThemeProvider attribute="class">
+        <FilaPanel apiUrl={API} resources={[gated]} queryClient={createFilaQueryClient()}>
+          <ResourceForm resource={gated} action="create" can={() => false} />
+        </FilaPanel>
+      </ThemeProvider>,
+    );
+    expect(await screen.findByRole('textbox', { name: 'Label' })).toHaveProperty(
+      'value',
+      'Standard',
+    );
   });
 });

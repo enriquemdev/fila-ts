@@ -8,7 +8,7 @@ import type {
   RelationOption,
   SelectOption,
 } from '@fila-ts/core';
-import { useId, useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { type Control, Controller } from 'react-hook-form';
 import { isDateOnly } from '../ui/date-only.ts';
 import { DatePicker } from '../ui/date-picker.tsx';
@@ -305,38 +305,20 @@ function renderControl({
           : rhf.value;
 
       return (
-        <Select
+        <SelectFieldControl
           items={items}
-          value={currentValue}
+          currentValue={currentValue}
+          nullable={meta.info.nullable}
+          placeholder={field.placeholder ?? `Select ${meta.label.toLowerCase()}`}
+          inputId={inputId}
+          triggerRef={rhf.ref}
           disabled={disabled}
-          onValueChange={(next) => {
-            if (next === EMPTY_SELECT_SENTINEL || next === null) {
-              rhf.onChange(meta.info.nullable ? null : '');
-            } else {
-              rhf.onChange(next);
-            }
-          }}
-        >
-          <SelectTrigger
-            id={inputId}
-            ref={rhf.ref}
-            className="w-full"
-            disabled={disabled}
-            aria-invalid={invalid || undefined}
-            aria-required={ariaRequired}
-            aria-describedby={describedBy}
-            onBlur={rhf.onBlur}
-          >
-            <SelectValue placeholder={field.placeholder ?? `Select ${meta.label.toLowerCase()}`} />
-          </SelectTrigger>
-          <SelectContent>
-            {items.map((option) => (
-              <SelectItem key={String(option.value)} value={option.value}>
-                {option.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+          invalid={invalid}
+          ariaRequired={ariaRequired}
+          describedBy={describedBy}
+          onChange={rhf.onChange}
+          onBlur={rhf.onBlur}
+        />
       );
     }
 
@@ -394,6 +376,7 @@ function renderControl({
           onBlur={rhf.onBlur}
           disabled={disabled}
           invalid={invalid}
+          required={required}
           describedBy={describedBy}
           initialOption={initialRelationOption}
         />
@@ -402,6 +385,100 @@ function renderControl({
     default:
       return null;
   }
+}
+
+interface SelectFieldControlProps {
+  items: readonly SelectOption[];
+  currentValue: unknown;
+  nullable: boolean;
+  placeholder: string;
+  inputId: string;
+  triggerRef: React.Ref<HTMLButtonElement>;
+  disabled: boolean;
+  invalid: boolean;
+  ariaRequired: true | undefined;
+  describedBy: string | undefined;
+  onChange: (value: unknown) => void;
+  onBlur: () => void;
+}
+
+/**
+ * Controlled `<Select>` that keeps an out-of-range value intact when dynamic `options` change.
+ * Base UI's `SelectPositioner` resets an unmatched value on `onMapChange` (`reason: 'none'`,
+ * synthetic `base-ui` event), which only fires if the popup has been mounted once and would
+ * silently mutate the form value (and trigger `afterStateUpdated`) without user input. Cancelling
+ * that synthetic reset keeps client validation (`Invalid option`) aligned with the server (§14.2).
+ */
+function SelectFieldControl({
+  items,
+  currentValue,
+  nullable,
+  placeholder,
+  inputId,
+  triggerRef,
+  disabled,
+  invalid,
+  ariaRequired,
+  describedBy,
+  onChange,
+  onBlur,
+}: SelectFieldControlProps) {
+  const [open, setOpen] = useState(false);
+  const committingRef = useRef(true);
+  committingRef.current = true;
+  useLayoutEffect(() => {
+    committingRef.current = false;
+  });
+
+  return (
+    <Select
+      items={items}
+      value={currentValue}
+      open={open}
+      onOpenChange={setOpen}
+      disabled={disabled}
+      onValueChange={(next, details) => {
+        // Base UI's `SelectPositioner.onMapChange` runs in a child layout effect (before
+        // `SelectRoot` syncs the new `value`) and fires a synthetic `reason: 'none'` reset whenever
+        // the mounted items no longer contain the previous value. Always cancel that synthetic
+        // reset; real clicks use `item-press`, autofill carries a `change` event, and closed
+        // typeahead runs outside render/commit while `!open`.
+        if (
+          details.reason === 'none' &&
+          details.event.type === 'base-ui' &&
+          (open || committingRef.current)
+        ) {
+          details.cancel();
+          return;
+        }
+        if (next === EMPTY_SELECT_SENTINEL || next === null) {
+          onChange(nullable ? null : '');
+        } else {
+          onChange(next);
+        }
+      }}
+    >
+      <SelectTrigger
+        id={inputId}
+        ref={triggerRef}
+        className="w-full"
+        disabled={disabled}
+        aria-invalid={invalid || undefined}
+        aria-required={ariaRequired}
+        aria-describedby={describedBy}
+        onBlur={onBlur}
+      >
+        <SelectValue placeholder={placeholder} />
+      </SelectTrigger>
+      <SelectContent>
+        {items.map((option) => (
+          <SelectItem key={String(option.value)} value={option.value}>
+            {option.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
 }
 
 const NUMERIC_INPUT = /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?$/;

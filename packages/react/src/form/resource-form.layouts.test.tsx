@@ -313,12 +313,14 @@ describe('ResourceForm with form.schema layouts', () => {
         return HttpResponse.json({ id: 3, ...(posted as object) }, { status: 201 });
       }),
     );
-    renderRoute(['signups', 'create']);
+    const { container } = renderRoute(['signups', 'create']);
 
     const steps = await screen.findByRole('navigation', { name: 'Steps' });
     const profileStep = within(steps).getByRole('button', { name: /Profile/ });
     expect(profileStep.getAttribute('aria-current')).toBe('step');
     expect(screen.queryByRole('button', { name: 'Create' })).toBeNull();
+    // Inactive wizard steps stay mounted (`keepMounted`) so RHF retains every step's value (N4).
+    expect(container.querySelector('input[name="email"]')).not.toBeNull();
 
     await user.click(screen.getByRole('button', { name: 'Next' }));
     expect(await screen.findByText('Name is too short')).toBeTruthy();

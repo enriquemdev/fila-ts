@@ -178,83 +178,6 @@ export function ResourceForm({
     [resource.form.fields],
   );
   const fieldNameSet = useMemo(() => new Set(fieldNames), [fieldNames]);
-  // Latest record and abilities for the resolver, `default` and `afterStateUpdated` closures (they
-  // run outside render); optimistic until the first render sets them, like `useSchemaAbilities`.
-  const rulesRef = useRef<FormRulesSnapshot>(OPTIMISTIC_RULES);
-  const defaultValuesFor = useCallback(
-    () => createDefaultValues(resource, { can: (ability) => rulesRef.current.can(ability) }),
-    [resource],
-  );
-  const initialCreateValues = useMemo(() => defaultValuesFor(), [defaultValuesFor]);
-
-  /**
-   * zod (`input` on create, `update` on edit) plus the form rules, on the values the server will
-   * see (docs/protocol.md §14.2): a field that is not writable (hidden, disabled, denied) is left
-   * out of the submitted values and its errors are dropped (it cannot block the form without a
-   * visible error, WP2.3 review I3); a writable field gets `Required` and `Invalid option` like on
-   * the server. Wizard steps (`trigger`) and re-validation on change go through it too.
-   */
-  const resolver = useMemo<Resolver<FormValues>>(() => {
-    const schema = action === 'create' ? resource.input : resource.update;
-    // Zod 4 `ObjectSchema` satisfies `@hookform/resolvers/zod` at runtime; cast bridges generic variance.
-    // `raw: true` validates without double-applying non-idempotent zod transforms on client + server (N1).
-    const validate = zodResolver(schema as never, undefined, {
-      raw: true,
-    }) as unknown as Resolver<FormValues>;
-    return async (values, context, options) => {
-      const rules = rulesRef.current;
-      const state = resolveClientFormState(resource.form.schema, {
-        operation: action,
-        values,
-        record: rules.record,
-        schema: action === 'create' ? resource.input : undefined,
-        can: rules.can,
-        canWriteField: rules.canWriteField,
-      });
-      const blocked = new Set(
-        state.fields.filter((field) => !field.writable).map((field) => field.name),
-      );
-      const submitted: FormValues = {};
-      for (const key of Object.keys(values)) {
-        if (!blocked.has(key)) submitted[key] = values[key];
-      }
-      const result = await validate(submitted, context, options);
-      const errors: Record<string, unknown> = {};
-      for (const [path, error] of Object.entries(result.errors)) {
-        if (!blocked.has(rootField(path))) errors[path] = error;
-      }
-      for (const field of state.fields) {
-        if (!field.writable || errors[field.name] !== undefined) continue;
-        const value = values[field.name];
-        if (field.required && isEmptyFormValue(value)) {
-          errors[field.name] = { type: 'required', message: REQUIRED_MESSAGE } satisfies FieldError;
-          continue;
-        }
-        // Like the server: computed options always; static ones on create, or once changed.
-        const leaf = resource.form.fields.find((candidate) => candidate.name === field.name);
-        const checkOptions =
-          action === 'create' ||
-          (leaf?.type === 'select' && typeof leaf.options === 'function') ||
-          !Object.is(value, rules.serverValues?.[field.name]);
-        if (
-          field.options !== undefined &&
-          checkOptions &&
-          !isEmptyFormValue(value) &&
-          !field.options.some((option) => option.value === value)
-        ) {
-          errors[field.name] = {
-            type: 'validate',
-            message: INVALID_OPTION_MESSAGE,
-          } satisfies FieldError;
-        }
-      }
-      if (Object.keys(errors).length > 0) {
-        return { values: {}, errors: errors as FieldErrors<FormValues> };
-      }
-      return { values: submitted, errors: {} };
-    };
-  }, [action, resource]);
-
   const { setWarnWhen } = useWarnAboutChange();
   const [serverFormErrors, setServerFormErrors] = useState<readonly string[]>([]);
   const [savedRedirecting, setSavedRedirecting] = useState(false);
@@ -320,6 +243,94 @@ export function ResourceForm({
     [action, record, resource],
   );
 
+  // Latest record and abilities for the resolver, `default` and `afterStateUpdated` closures (they
+  // run outside render); populated before `initialCreateValues` so `default` closures see real `can`.
+  const panelAbilities = useSchemaAbilities(resource.name, action === 'edit' ? record : undefined);
+  const effectiveCan = can ?? panelAbilities.can;
+  const effectiveCanWriteField = canWriteField ?? panelAbilities.canWriteField;
+  const rulesRef = useRef<FormRulesSnapshot>(OPTIMISTIC_RULES);
+  rulesRef.current = {
+    record: action === 'edit' ? record : undefined,
+    can: effectiveCan,
+    canWriteField: effectiveCanWriteField,
+    serverValues,
+  };
+  const defaultValuesFor = useCallback(
+    () => createDefaultValues(resource, { can: (ability) => rulesRef.current.can(ability) }),
+    [resource],
+  );
+  const initialCreateValues = useMemo(() => defaultValuesFor(), [defaultValuesFor]);
+
+  /**
+   * zod (`input` on create, `update` on edit) plus the form rules, on the values the server will
+   * see (docs/protocol.md §14.2): a field that is not writable (hidden, disabled, denied) is left
+   * out of the submitted values and its errors are dropped (it cannot block the form without a
+   * visible error, WP2.3 review I3); a writable field gets `Required` and `Invalid option` like on
+   * the server. Wizard steps (`trigger`) and re-validation on change go through it too.
+   */
+  const resolver = useMemo<Resolver<FormValues>>(() => {
+    const schema = action === 'create' ? resource.input : resource.update;
+    // Zod 4 `ObjectSchema` satisfies `@hookform/resolvers/zod` at runtime; cast bridges generic variance.
+    // `raw: true` validates without double-applying non-idempotent zod transforms on client + server (N1).
+    const validate = zodResolver(schema as never, undefined, {
+      raw: true,
+    }) as unknown as Resolver<FormValues>;
+    return async (values, context, options) => {
+      const rules = rulesRef.current;
+      const ruleValues =
+        action === 'edit' && rules.record ? { ...rules.record, ...values } : values;
+      const state = resolveClientFormState(resource.form.schema, {
+        operation: action,
+        values: ruleValues,
+        record: rules.record,
+        schema: action === 'create' ? resource.input : undefined,
+        can: rules.can,
+        canWriteField: rules.canWriteField,
+      });
+      const blocked = new Set(
+        state.fields.filter((field) => !field.writable).map((field) => field.name),
+      );
+      const submitted: FormValues = {};
+      for (const key of Object.keys(values)) {
+        if (!blocked.has(key)) submitted[key] = values[key];
+      }
+      const result = await validate(submitted, context, options);
+      const errors: Record<string, unknown> = {};
+      for (const [path, error] of Object.entries(result.errors)) {
+        if (!blocked.has(rootField(path))) errors[path] = error;
+      }
+      for (const field of state.fields) {
+        if (!field.writable || errors[field.name] !== undefined) continue;
+        const value = values[field.name];
+        if (field.required && isEmptyFormValue(value)) {
+          errors[field.name] = { type: 'required', message: REQUIRED_MESSAGE } satisfies FieldError;
+          continue;
+        }
+        // Like the server: computed options always; static ones on create, or once changed.
+        const leaf = resource.form.fields.find((candidate) => candidate.name === field.name);
+        const checkOptions =
+          action === 'create' ||
+          (leaf?.type === 'select' && typeof leaf.options === 'function') ||
+          !Object.is(value, rules.serverValues?.[field.name]);
+        if (
+          field.options !== undefined &&
+          checkOptions &&
+          !isEmptyFormValue(value) &&
+          !field.options.some((option) => option.value === value)
+        ) {
+          errors[field.name] = {
+            type: 'validate',
+            message: INVALID_OPTION_MESSAGE,
+          } satisfies FieldError;
+        }
+      }
+      if (Object.keys(errors).length > 0) {
+        return { values: {}, errors: errors as FieldErrors<FormValues> };
+      }
+      return { values: submitted, errors: {} };
+    };
+  }, [action, resource]);
+
   // Feed loaded server values via RHF `values` + `keepDirtyValues` + `keepDirty`: establishes
   // clean baselines on load, updates unmodified fields on background refetch without clobbering
   // in-progress edits, and keeps `isDirty` active so the unsaved-changes guard stays armed (I2).
@@ -347,18 +358,12 @@ export function ResourceForm({
   // (never `evaluateFormState`, docs/protocol.md §14.2).
   const watchedValues = useWatch({ control });
   const liveValues = useMemo<FormValues>(
-    () => ({ ...initialCreateValues, ...(serverValues ?? {}), ...watchedValues }),
-    [initialCreateValues, serverValues, watchedValues],
+    () =>
+      action === 'edit'
+        ? { ...(record ?? {}), ...(serverValues ?? {}), ...watchedValues }
+        : { ...initialCreateValues, ...watchedValues },
+    [action, initialCreateValues, record, serverValues, watchedValues],
   );
-  const panelAbilities = useSchemaAbilities(resource.name, action === 'edit' ? record : undefined);
-  const effectiveCan = can ?? panelAbilities.can;
-  const effectiveCanWriteField = canWriteField ?? panelAbilities.canWriteField;
-  rulesRef.current = {
-    record: action === 'edit' ? record : undefined,
-    can: effectiveCan,
-    canWriteField: effectiveCanWriteField,
-    serverValues,
-  };
   const clientFormState = useMemo(
     () =>
       resolveClientFormState(resource.form.schema, {
@@ -583,10 +588,10 @@ export function ResourceForm({
   const errorLeafIds = useMemo(() => {
     const ids = new Set<string>();
     for (const key of Object.keys(errors)) {
-      if (errors[key]) ids.add(key);
+      if (errors[key] && clientFormState.byName.get(key)?.visible !== false) ids.add(key);
     }
     return ids;
-  }, [errors]);
+  }, [clientFormState, errors]);
 
   // The resolver checks zod and the rules (`required`, `options`) of the step's writable fields.
   const validateWizardStep = useCallback(
