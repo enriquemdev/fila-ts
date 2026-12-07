@@ -857,6 +857,7 @@ export function ResourceForm({
             field={field}
             control={control}
             action={action}
+            recordId={action === 'edit' ? id : undefined}
             disabled={isSubmitting}
             fieldState={clientFormState.byName.get(field.name)}
             onStateUpdated={handleStateUpdated}

@@ -207,6 +207,9 @@ function baseDefaultValues(resource: AnyResource): FormValues {
       case 'belongsTo':
         values[field.name] = null;
         break;
+      case 'file':
+        values[field.name] = field.multiple ? [] : meta.info.nullable ? null : '';
+        break;
     }
   }
   return values;
@@ -256,6 +259,16 @@ export function recordToFormValues(
         break;
       case 'belongsTo':
         values[field.name] = typeof raw === 'string' || typeof raw === 'number' ? raw : null;
+        break;
+      case 'file':
+        if (field.multiple) {
+          values[field.name] = Array.isArray(raw)
+            ? raw.filter((item): item is string => typeof item === 'string' && item.length > 0)
+            : [];
+        } else {
+          values[field.name] =
+            typeof raw === 'string' && raw.length > 0 ? raw : meta.info.nullable ? null : '';
+        }
         break;
     }
   }
