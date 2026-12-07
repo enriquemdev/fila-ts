@@ -545,10 +545,13 @@ export function sanitizeQueryBuilderNode(
   if (depth > MAX_FILTER_DEPTH) return undefined;
   if (isConditionalFilter(node)) {
     if (!isLogicalOperator(node.operator) || !Array.isArray(node.value)) return undefined;
+    // All or nothing (WP2.8 review N1): dropping one child of a group would change what the group
+    // means (fewer rows for `or`, more for `and`), so an invalid child drops the whole group.
     const children: Filter[] = [];
     for (const child of node.value) {
       const sanitized = sanitizeQueryBuilderNode(child, allowedFields, depth + 1);
-      if (sanitized) children.push(sanitized);
+      if (!sanitized) return undefined;
+      children.push(sanitized);
     }
     return children.length > 0 ? { operator: node.operator, value: children } : undefined;
   }
@@ -620,6 +623,8 @@ export function splitTableAndQueryBuilderFilters(
     const sanitized = sanitizeQueryBuilderNode(unclaimed[0] as Filter, allowed, 1);
     if (sanitized && isConditionalFilter(sanitized)) queryBuilder = sanitized;
   } else {
+    // Each top-level entry is kept or dropped whole (a group that would pass `MAX_FILTER_DEPTH`
+    // once wrapped in the root `and` is dropped, never trimmed).
     const children: Filter[] = [];
     for (const node of unclaimed) {
       const sanitized = sanitizeQueryBuilderNode(node, allowed, 2);

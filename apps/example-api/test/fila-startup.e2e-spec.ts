@@ -5,8 +5,9 @@
  */
 import { defineResource, ResourceDefinitionError } from '@fila-ts/core';
 import { customers, orders } from '@fila-ts/example-resources';
-import { FilaModule } from '@fila-ts/nest';
+import { defineResourceServer, FilaModule } from '@fila-ts/nest';
 import { describe, expect, it } from 'vitest';
+import { orderActions } from '../src/fila/order-actions.js';
 import { filaMetadata } from '../src/generated/fila/metadata.js';
 
 const prisma = { $transaction: () => Promise.reject(new Error('unused')) };
@@ -40,7 +41,21 @@ describe('FilaModule startup', () => {
   });
 
   it('I1: the same resource with its belongsTo starts', () => {
-    expect(startup(orders)).not.toThrow();
+    expect(startup(defineResourceServer(orders, { actions: orderActions }))).not.toThrow();
+  });
+
+  it('WP2.2: a resource whose custom actions have no handler does not start', () => {
+    expect(startup(orders)).toThrow(/actions\.markDelivered: missing handler/);
+    const { cancel: _cancel, ...partial } = orderActions;
+    expect(
+      startup(
+        defineResourceServer(orders, {
+          actions: { ...partial, purge: () => {} } as never,
+        }),
+      ),
+    ).toThrow(
+      /actions\.cancel: missing handler[\s\S]*actions\.purge: the resource has no custom action/,
+    );
   });
 
   it('I3: a schema whose nullability differs from the column does not start', () => {

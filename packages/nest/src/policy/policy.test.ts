@@ -76,7 +76,12 @@ describe('checkPolicy (startup)', () => {
 describe('dropDeniedFields', () => {
   const runtime = (policy: unknown): ResourceRuntime => {
     const registry = buildRegistry({
-      resources: [defineResourceServer(tasks, { policy: policy as never })],
+      resources: [
+        defineResourceServer(tasks, {
+          policy: policy as never,
+          actions: { archive: () => {}, exportAll: () => {}, purge: () => {} },
+        }),
+      ],
       metadata: fixtureMetadata,
     });
     return registry.runtimes.get('teams') as ResourceRuntime;

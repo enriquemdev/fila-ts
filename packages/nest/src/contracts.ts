@@ -210,8 +210,8 @@ export interface ResourceServerOptions<R extends AnyResource, TUser, TWhere exte
    */
   policy?: ResourcePolicy<R, TUser>;
   /**
-   * WP2.0 contract, run from WP2.2 (`defineResourceServer` rejects it until then): the handler of
-   * each custom action (docs/protocol.md §13).
+   * The handler of each custom action (WP2.2, docs/protocol.md §13): one per action, checked at
+   * startup (a missing or extra handler is a `ResourceDefinitionError`).
    */
   actions?: ActionHandlers<R, TUser>;
   /**

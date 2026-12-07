@@ -1,4 +1,7 @@
 // Server contracts (WP1.0) and FilaModule (WP1.2).
+
+// Actions (WP2.2).
+export { checkActionHandlers, FilaActionsService } from './actions/actions.service.ts';
 export type {
   ActionHandler,
   ActionHandlerContext,

@@ -384,6 +384,108 @@ describe('nested groups and MAX_FILTER_DEPTH', () => {
   });
 });
 
+/** `title` is filterable (its quick filter) but not in `queryBuilder`: the server accepts it, the builder must not. */
+const narrowItems = defineResource('narrow-items', {
+  model: 'Item',
+  recordTitle: 'title',
+  schema: z.object({
+    id: z.number().int(),
+    title: z.string(),
+    stock: z.number().int(),
+    price: decimalString(),
+    active: z.boolean(),
+  }),
+  input: z.object({ title: z.string() }),
+  table: {
+    columns: [
+      { type: 'text', field: 'title' },
+      { type: 'money', field: 'price', currency: 'EUR' },
+      { type: 'number', field: 'stock' },
+    ],
+    filters: [{ type: 'select', field: 'title', options: [{ value: 'X', label: 'X' }] }],
+    queryBuilder: ['price', 'stock', 'active'],
+  },
+  form: { fields: [] },
+});
+const narrowWhitelist = clientWhitelist(narrowItems);
+
+describe('URL trees are kept or dropped whole per top-level entry (WP2.8 review N1)', () => {
+  it('drops a group with a filterable field outside table.queryBuilder instead of trimming it', () => {
+    const incoming: Filter[] = [
+      {
+        operator: 'or',
+        value: [
+          { field: 'price', operator: 'gt', value: '1' },
+          { field: 'title', operator: 'eq', value: 'X' },
+        ],
+      },
+    ];
+    // The link is valid for the server…
+    const parsed = parseListQuery(serializeListQuery({ filters: incoming }), narrowWhitelist);
+    expect(parsed.ok).toBe(true);
+    // …but `or:[price>1]` alone would return fewer rows than the link asked for.
+    const split = splitTableAndQueryBuilderFilters(narrowItems, narrowWhitelist, incoming);
+    expect(split.queryBuilder).toBeUndefined();
+  });
+
+  it('drops a flat condition on a filterable field outside table.queryBuilder', () => {
+    const split = splitTableAndQueryBuilderFilters(narrowItems, narrowWhitelist, [
+      { field: 'title', operator: 'ne', value: 'X' },
+      { field: 'stock', operator: 'lt', value: 2 },
+    ]);
+    expect(split.filters).toEqual({});
+    expect(split.queryBuilder).toEqual({
+      operator: 'and',
+      value: [{ field: 'stock', operator: 'lt', value: 2 }],
+    });
+  });
+
+  it('drops a whole entry whose leaves would pass MAX_FILTER_DEPTH once wrapped in the root and', () => {
+    const first: Filter = {
+      operator: 'or',
+      value: [
+        { field: 'price', operator: 'gt', value: '1' },
+        { field: 'stock', operator: 'lt', value: 2 },
+      ],
+    };
+    const second: Filter = {
+      operator: 'or',
+      value: [
+        { field: 'stock', operator: 'eq', value: 3 },
+        {
+          operator: 'and',
+          value: [
+            { field: 'price', operator: 'lt', value: '9' },
+            { field: 'active', operator: 'eq', value: true },
+          ],
+        },
+      ],
+    };
+    const parsed = parseListQuery(serializeListQuery({ filters: [first, second] }), whitelist);
+    expect(parsed.ok).toBe(true);
+    const split = splitTableAndQueryBuilderFilters(items, whitelist, [first, second]);
+    // Not `or:[stock=3]`: the second entry is dropped whole, the first one kept as is.
+    expect(split.queryBuilder).toEqual({ operator: 'and', value: [first] });
+  });
+
+  it('keeps a single valid root group untouched', () => {
+    const tree: ConditionalFilter = {
+      operator: 'or',
+      value: [
+        { field: 'stock', operator: 'eq', value: 3 },
+        {
+          operator: 'and',
+          value: [
+            { field: 'price', operator: 'lt', value: '9' },
+            { field: 'active', operator: 'eq', value: true },
+          ],
+        },
+      ],
+    };
+    expect(splitTableAndQueryBuilderFilters(items, whitelist, [tree]).queryBuilder).toEqual(tree);
+  });
+});
+
 describe('protocol limits and coexistence with quick filters (Gate F1 Gemini I4)', () => {
   it('keeps quick filters and queryBuilder separate without collision', () => {
     const incoming: Filter[] = [
@@ -508,5 +610,25 @@ describe('protocol limits and coexistence with quick filters (Gate F1 Gemini I4)
     expect(cond.field).toBe('price');
     expect(cond.operator).toBe('eq');
     expect(cond.value).toBe('');
+  });
+});
+
+describe('compileQueryBuilderDraft checks the result against the protocol (WP2.8 review N5c)', () => {
+  it('rejects a tree whose ?filters= would pass MAX_FILTERS_PARAM_LENGTH', () => {
+    const conditions: QueryBuilderConditionDraft[] = Array.from({ length: 45 }, (_, i) => ({
+      id: `c${i}`,
+      kind: 'condition',
+      field: 'title',
+      operator: 'contains',
+      value: 'a'.repeat(MAX_STRING_LENGTH),
+    }));
+    const compiled = compileQueryBuilderDraft(
+      createGroupDraft('and', conditions),
+      specs,
+      whitelist,
+    );
+    expect(compiled.errors).toEqual({});
+    expect(compiled.rejected).toBeDefined();
+    expect(compiled.filter).toBeUndefined();
   });
 });

@@ -15,6 +15,12 @@ export type OrderStatus = (typeof ORDER_STATUSES)[number];
 /** `@db.Decimal(12, 2)`, never negative. */
 const TOTAL = /^\d{1,10}(?:\.\d{1,2})?$/;
 
+/** Orders that are finished: no action changes them any more. */
+const FINAL_STATUSES: ReadonlySet<string> = new Set(['delivered', 'cancelled']);
+
+/** Most characters of the text an action appends to `notes` (the column allows 1000). */
+export const ACTION_NOTE_MAX = 200;
+
 const STATUS_COLORS = {
   pending: 'gray',
   processing: 'info',
@@ -85,6 +91,69 @@ export const orders = defineResource('orders', {
     // `view` is not a default row action (WP2.0 N6); the reference column links to the view too.
     actions: ['view', 'edit', 'delete'],
   },
+  // Custom actions (WP2.2, docs/protocol.md §13): what they are and when they apply. Who may run
+  // them (`policy.actions`) and what they do (the handlers) live in the API only.
+  actions: ({ action }) => ({
+    // Row: table row and view/edit header. Hidden (and refused by the server) once finished.
+    markDelivered: action({
+      kind: 'row',
+      label: 'Mark delivered',
+      icon: 'truck',
+      color: 'success',
+      visible: ({ record }) => record !== undefined && !FINAL_STATUSES.has(record.status),
+      modal: {
+        heading: 'Mark the order as delivered?',
+        description:
+          'The status changes to Delivered. A note is added to the order if you write one.',
+        submitLabel: 'Mark delivered',
+      },
+      form: z.object({
+        notes: z
+          .string()
+          .trim()
+          .max(ACTION_NOTE_MAX, `At most ${ACTION_NOTE_MAX} characters`)
+          .nullish()
+          .transform((value) => value || null),
+      }),
+      fields: [
+        {
+          type: 'textarea',
+          name: 'notes',
+          label: 'Delivery note',
+          rows: 3,
+          helperText: 'Optional, e.g. who received it.',
+        },
+      ],
+      successNotification: { title: 'Order delivered' },
+    }),
+    // Header: no record, no form; the handler answers with its own notification.
+    exportSummary: action({
+      kind: 'header',
+      label: 'Export summary',
+      icon: 'file-text',
+    }),
+    // Bulk: the server skips the orders it does not apply to (finished, or denied by the policy).
+    cancel: action({
+      kind: 'bulk',
+      label: 'Cancel orders',
+      color: 'danger',
+      visible: ({ record }) => record !== undefined && !FINAL_STATUSES.has(record.status),
+      confirmation: {
+        title: 'Cancel the selected orders?',
+        description: 'Orders that are already delivered, cancelled or shipped are skipped.',
+        confirmLabel: 'Cancel orders',
+        cancelLabel: 'Keep them',
+      },
+      form: z.object({
+        reason: z
+          .string({ error: 'Enter a reason' })
+          .trim()
+          .min(3, 'Enter a reason (3 characters or more)')
+          .max(ACTION_NOTE_MAX, `At most ${ACTION_NOTE_MAX} characters`),
+      }),
+      fields: [{ type: 'textarea', name: 'reason', label: 'Reason', rows: 3, required: true }],
+    }),
+  }),
   // A wizard (create validates each step; edit reaches every step and saves from any of them) with
   // tabs inside its second step: fields of the inactive tab are still validated and submitted.
   form: {
