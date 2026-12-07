@@ -83,11 +83,12 @@ const workflowOrders = defineResource('orders', {
 });
 
 /**
- * F2: `status` is not writable through the form (not in `input`: it only moves through actions);
- * the notes can be edited while the order is pending. The closure reads it with `get('status')`,
- * which on the client is the loaded record's status.
+ * F2: the customer is chosen on create and never changes (`customerId` is a form field, but not in
+ * `update`); the notes of an order can be edited only for customer 1 (say, a key account). The
+ * client disables `customerId` on edit and reads the record's value; the server evaluates the
+ * closure on `{ ...stored, ...body }`.
  */
-const readOnlyStatusOrders = defineResource('orders', {
+const createOnlyCustomerOrders = defineResource('orders', {
   model: 'Order',
   recordTitle: 'reference',
   schema: orderSchema,
@@ -97,23 +98,28 @@ const readOnlyStatusOrders = defineResource('orders', {
     total: decimalString(),
     notes: z.string().nullish(),
   }),
+  update: z.object({
+    reference: z.string().min(3).optional(),
+    total: decimalString().optional(),
+    notes: z.string().nullish(),
+  }),
   relations: {
     customer: belongsTo(() => customers, { foreignKey: 'customerId', titleAttribute: 'name' }),
   },
   table: { columns: [{ type: 'text', field: 'reference' }] },
   form: {
     schema: [
-      { type: 'text', name: 'reference' },
+      { type: 'belongsTo', name: 'customerId', relation: 'customer' },
       {
         type: 'textarea',
         name: 'notes',
-        visible: ({ operation, get }) => operation === 'create' || get('status') === 'pending',
+        visible: ({ operation, get }) => operation === 'create' || get('customerId') === 1,
       },
     ],
   },
 });
 
-function appFor(orders: typeof workflowOrders | typeof readOnlyStatusOrders) {
+function appFor(orders: typeof workflowOrders | typeof createOnlyCustomerOrders) {
   return Test.createTestingModule({
     imports: [
       PrismaModule,
@@ -138,7 +144,7 @@ function appFor(orders: typeof workflowOrders | typeof readOnlyStatusOrders) {
           getUser: (context) => {
             const header = context.switchToHttp().getRequest<{ headers: Record<string, unknown> }>()
               .headers['x-user'];
-            return typeof header === 'string' ? { id: header } : null;
+            return typeof header === 'string' ? { id: header, role: 'admin' as const } : null;
           },
         }),
       }),
@@ -146,7 +152,7 @@ function appFor(orders: typeof workflowOrders | typeof readOnlyStatusOrders) {
   }).compile();
 }
 
-function suite(orders: typeof workflowOrders | typeof readOnlyStatusOrders) {
+function suite(orders: typeof workflowOrders | typeof createOnlyCustomerOrders) {
   const ctx = {} as { app: INestApplication<App>; prisma: PrismaService };
   beforeAll(async () => {
     ctx.app = configureApp((await appFor(orders)).createNestApplication<INestApplication<App>>());
@@ -186,22 +192,22 @@ describe('WP2.4 review · F1: a transiently hidden field loses its value (fila_t
 });
 
 describe('WP2.4 review · F2: closures read forged keys outside the write schema (fila_test)', () => {
-  const api = suite(readOnlyStatusOrders);
+  const api = suite(createOnlyCustomerOrders);
 
-  it('control: notes of a pending order are writable', async () => {
+  it('control: notes of an order of customer 1 are writable', async () => {
     await api.patch(1).send({ notes: 'ok' }).expect(200);
     expect(await api.notes(1)).toBe('ok');
   });
 
-  it('control: notes of a shipped order are not writable', async () => {
+  it('control: notes of an order of another customer are not writable', async () => {
     await api.patch(2).send({ notes: 'blocked' }).expect(200);
     expect(await api.notes(2)).toBeNull();
   });
 
-  // F2: `status` is not in `input`/`update`, so zod strips it after the rules ran, but the rules
-  // evaluated `get('status')` on `{ ...stored, ...body }`: the forged `pending` unlocks `notes`.
+  // F2: `customerId` is not in `update`, so zod strips it after the rules ran, but the rules
+  // evaluated `get('customerId')` on `{ ...stored, ...body }`: the forged `1` unlocks `notes`.
   it.fails('a forged key that the write schema does not accept cannot unlock a field', async () => {
-    await api.patch(2).send({ status: 'pending', notes: 'forged' }).expect(200);
+    await api.patch(2).send({ customerId: 1, notes: 'forged' }).expect(200);
     expect(await api.notes(2)).toBeNull();
   });
 });
