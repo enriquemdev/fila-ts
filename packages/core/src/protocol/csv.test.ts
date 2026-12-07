@@ -26,7 +26,7 @@ describe('CSV encoding (docs/protocol.md §20.4)', () => {
   it('ends every row with CRLF and separates cells with commas', () => {
     expect(encodeCsvRow(['a', 'b,c', ''])).toBe('a,"b,c",\r\n');
     expect(encodeCsvRow([])).toBe('\r\n');
-    expect(CSV_BOM).toBe('﻿');
+    expect(CSV_BOM).toBe('\uFEFF');
   });
 
   it.each([

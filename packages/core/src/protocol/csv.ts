@@ -5,7 +5,7 @@
  */
 
 /** UTF-8 byte order mark: Excel only reads a CSV as UTF-8 when the file starts with it. */
-export const CSV_BOM = '﻿';
+export const CSV_BOM = '\uFEFF';
 /** Line ending of every row, the header and the last one included (RFC 4180). */
 export const CSV_EOL = '\r\n';
 /** Field separator. */
