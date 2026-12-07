@@ -4,6 +4,8 @@ import {
   type Ability,
   type AnyResource,
   type FormField,
+  formContext,
+  INVALID_OPTION_MESSAGE,
   isEmptyFormValue,
   REQUIRED_MESSAGE,
   type RecordId,
@@ -26,7 +28,13 @@ import {
   useRef,
   useState,
 } from 'react';
-import { type FieldErrors, type Resolver, useForm as useHookForm, useWatch } from 'react-hook-form';
+import {
+  type FieldError,
+  type FieldErrors,
+  type Resolver,
+  useForm as useHookForm,
+  useWatch,
+} from 'react-hook-form';
 import { type FilaHttpError, getFormErrors, isFilaHttpError } from '../data/errors.ts';
 import type { FilaIconRegistry } from '../layout/icon-registry.tsx';
 import { PageHeader } from '../layout/page-header.tsx';
@@ -38,7 +46,11 @@ import { useFilaPageHeader } from '../panel/page-header.ts';
 import { FilaPageHeaderActions } from '../panel/page-header-actions.tsx';
 import { PanelLink } from '../panel/panel-link.tsx';
 import type { FilaRecordViewProps, FilaResourceViewProps } from '../panel/views.ts';
-import { formNodeVisibility, resolveClientFormState } from '../schema/form-state.ts';
+import {
+  formNodeVisibility,
+  type ResolvedClientFormState,
+  resolveClientFormState,
+} from '../schema/form-state.ts';
 import { hasSurfaceLayout, isWizardSchema, SchemaRenderer } from '../schema/schema-renderer.tsx';
 import type { SchemaWizardController } from '../schema/schema-wizard.tsx';
 import { Button } from '../ui/button.tsx';
@@ -52,8 +64,30 @@ import {
   type FormValues,
   pickDirtyPatch,
   recordToFormValues,
+  resolveFieldMeta,
 } from './form-values.ts';
 import { DEFAULT_UNSAVED_CHANGES_MESSAGE, useUnsavedChangesGuard } from './use-unsaved-changes.ts';
+
+/** What the rule-aware resolver needs from the latest render (read through a ref). */
+interface FormRulesSnapshot {
+  readonly record: Record<string, unknown> | undefined;
+  readonly can: (ability: Ability) => boolean;
+  readonly canWriteField: (name: string) => boolean;
+  /** Loaded record as form values (edit): static `options` are only re-checked on a change. */
+  readonly serverValues: FormValues | undefined;
+}
+
+const OPTIMISTIC_RULES: FormRulesSnapshot = {
+  record: undefined,
+  can: () => true,
+  canWriteField: () => true,
+  serverValues: undefined,
+};
+
+/** Top-level field of an error path (`items.0.price` → `items`). */
+function rootField(path: string): string {
+  return path.split('.')[0] ?? path;
+}
 
 const FULL_RESET = {
   keepDirtyValues: false,
@@ -144,16 +178,82 @@ export function ResourceForm({
     [resource.form.fields],
   );
   const fieldNameSet = useMemo(() => new Set(fieldNames), [fieldNames]);
-  const initialCreateValues = useMemo(() => createDefaultValues(resource), [resource]);
+  // Latest record and abilities for the resolver, `default` and `afterStateUpdated` closures (they
+  // run outside render); optimistic until the first render sets them, like `useSchemaAbilities`.
+  const rulesRef = useRef<FormRulesSnapshot>(OPTIMISTIC_RULES);
+  const defaultValuesFor = useCallback(
+    () => createDefaultValues(resource, { can: (ability) => rulesRef.current.can(ability) }),
+    [resource],
+  );
+  const initialCreateValues = useMemo(() => defaultValuesFor(), [defaultValuesFor]);
 
+  /**
+   * zod (`input` on create, `update` on edit) plus the form rules, on the values the server will
+   * see (docs/protocol.md §14.2): a field that is not writable (hidden, disabled, denied) is left
+   * out of the submitted values and its errors are dropped (it cannot block the form without a
+   * visible error, WP2.3 review I3); a writable field gets `Required` and `Invalid option` like on
+   * the server. Wizard steps (`trigger`) and re-validation on change go through it too.
+   */
   const resolver = useMemo<Resolver<FormValues>>(() => {
     const schema = action === 'create' ? resource.input : resource.update;
     // Zod 4 `ObjectSchema` satisfies `@hookform/resolvers/zod` at runtime; cast bridges generic variance.
     // `raw: true` validates without double-applying non-idempotent zod transforms on client + server (N1).
-    return zodResolver(schema as never, undefined, {
+    const validate = zodResolver(schema as never, undefined, {
       raw: true,
     }) as unknown as Resolver<FormValues>;
-  }, [action, resource.input, resource.update]);
+    return async (values, context, options) => {
+      const rules = rulesRef.current;
+      const state = resolveClientFormState(resource.form.schema, {
+        operation: action,
+        values,
+        record: rules.record,
+        schema: action === 'create' ? resource.input : undefined,
+        can: rules.can,
+        canWriteField: rules.canWriteField,
+      });
+      const blocked = new Set(
+        state.fields.filter((field) => !field.writable).map((field) => field.name),
+      );
+      const submitted: FormValues = {};
+      for (const key of Object.keys(values)) {
+        if (!blocked.has(key)) submitted[key] = values[key];
+      }
+      const result = await validate(submitted, context, options);
+      const errors: Record<string, unknown> = {};
+      for (const [path, error] of Object.entries(result.errors)) {
+        if (!blocked.has(rootField(path))) errors[path] = error;
+      }
+      for (const field of state.fields) {
+        if (!field.writable || errors[field.name] !== undefined) continue;
+        const value = values[field.name];
+        if (field.required && isEmptyFormValue(value)) {
+          errors[field.name] = { type: 'required', message: REQUIRED_MESSAGE } satisfies FieldError;
+          continue;
+        }
+        // Like the server: computed options always; static ones on create, or once changed.
+        const leaf = resource.form.fields.find((candidate) => candidate.name === field.name);
+        const checkOptions =
+          action === 'create' ||
+          (leaf?.type === 'select' && typeof leaf.options === 'function') ||
+          !Object.is(value, rules.serverValues?.[field.name]);
+        if (
+          field.options !== undefined &&
+          checkOptions &&
+          !isEmptyFormValue(value) &&
+          !field.options.some((option) => option.value === value)
+        ) {
+          errors[field.name] = {
+            type: 'validate',
+            message: INVALID_OPTION_MESSAGE,
+          } satisfies FieldError;
+        }
+      }
+      if (Object.keys(errors).length > 0) {
+        return { values: {}, errors: errors as FieldErrors<FormValues> };
+      }
+      return { values: submitted, errors: {} };
+    };
+  }, [action, resource]);
 
   const { setWarnWhen } = useWarnAboutChange();
   const [serverFormErrors, setServerFormErrors] = useState<readonly string[]>([]);
@@ -161,6 +261,12 @@ export function ResourceForm({
   const [serverUpdated, setServerUpdated] = useState(false);
 
   const onMutationErrorRef = useRef<(error: FilaHttpError) => void>(() => {});
+  /** Field states of the last render (who is visible), for mapping server errors. */
+  const clientFormStateRef = useRef<ResolvedClientFormState | null>(null);
+  const isFieldShown = useCallback(
+    (name: string) => clientFormStateRef.current?.byName.get(name)?.visible !== false,
+    [],
+  );
   const onMutationSuccessRef = useRef<(data: { data?: BaseRecord } | undefined) => void>(() => {});
 
   // Use headless Refine `useForm` for query/mutation only (never `@refinedev/react-hook-form`,
@@ -181,7 +287,8 @@ export function ResourceForm({
     errorNotification: (error) => {
       if (isFilaHttpError(error) && error.statusCode === 422) {
         const { fieldErrors, formErrors } = getFormErrors(error, fieldNames);
-        if (Object.keys(fieldErrors).length > 0) {
+        // Errors of hidden fields go to the banner (nothing to highlight).
+        if (Object.keys(fieldErrors).some((path) => isFieldShown(rootField(path)))) {
           return { type: 'error', message: 'Please fix the highlighted fields' };
         }
         return {
@@ -232,7 +339,8 @@ export function ResourceForm({
     trigger,
     getValues,
     getFieldState,
-    formState: { isDirty, isSubmitting, dirtyFields, errors },
+    setValue,
+    formState: { isDirty, isSubmitting, isSubmitted, dirtyFields, errors },
   } = form;
 
   // Evaluate field & layout closures with `@fila-ts/core`'s fixed-point `resolveFormState`
@@ -245,6 +353,12 @@ export function ResourceForm({
   const panelAbilities = useSchemaAbilities(resource.name, action === 'edit' ? record : undefined);
   const effectiveCan = can ?? panelAbilities.can;
   const effectiveCanWriteField = canWriteField ?? panelAbilities.canWriteField;
+  rulesRef.current = {
+    record: action === 'edit' ? record : undefined,
+    can: effectiveCan,
+    canWriteField: effectiveCanWriteField,
+    serverValues,
+  };
   const clientFormState = useMemo(
     () =>
       resolveClientFormState(resource.form.schema, {
@@ -265,8 +379,8 @@ export function ResourceForm({
       resource.input,
     ],
   );
-  const clientFormStateRef = useRef(clientFormState);
   clientFormStateRef.current = clientFormState;
+  const isNodeVisible = useMemo(() => formNodeVisibility(clientFormState), [clientFormState]);
 
   const dirtyRef = useRef(isDirty);
   dirtyRef.current = isDirty;
@@ -300,7 +414,7 @@ export function ResourceForm({
       lastServerSnapshotRef.current = JSON.stringify(next);
       reset(next, FULL_RESET);
     } else if (action === 'create') {
-      reset(createDefaultValues(resource), FULL_RESET);
+      reset(defaultValuesFor(), FULL_RESET);
     }
   };
 
@@ -309,9 +423,17 @@ export function ResourceForm({
     // Group nested paths (e.g. `items.0.quantity`, `items.1.price`) under their root field so
     // multiple messages are concatenated rather than overwriting each other (N3).
     const grouped = new Map<string, string[]>();
+    const hiddenFieldErrors: string[] = [];
     for (const [key, messages] of Object.entries(fieldErrors)) {
-      const target = fieldNameSet.has(key) ? key : (key.split('.')[0] ?? key);
+      const target = fieldNameSet.has(key) ? key : rootField(key);
       if (!fieldNameSet.has(target)) continue;
+      if (!isFieldShown(target)) {
+        // A hidden field cannot show its error: say it in the banner instead (WP2.3 review I3).
+        const field = resource.form.fields.find((candidate) => candidate.name === target);
+        const label = field ? resolveFieldMeta(resource, field).label : target;
+        for (const message of messages) hiddenFieldErrors.push(`${label}: ${message}`);
+        continue;
+      }
       const bucket = grouped.get(target);
       if (bucket) bucket.push(...messages);
       else grouped.set(target, [...messages]);
@@ -328,11 +450,12 @@ export function ResourceForm({
       if (isFirst) firstErrorField = name;
       setError(name, { type: 'server', message: messages.join(' ') }, { shouldFocus: isFirst });
     }
-    setServerFormErrors(formErrors);
+    const bannerErrors = [...formErrors, ...hiddenFieldErrors];
+    setServerFormErrors(bannerErrors);
     if (firstErrorField !== null) {
       requestReveal(firstErrorField);
       setPendingFocus({ kind: 'field', name: firstErrorField });
-    } else if (formErrors.length > 0) {
+    } else if (bannerErrors.length > 0) {
       setPendingFocus({ kind: 'banner' });
     }
   };
@@ -384,11 +507,11 @@ export function ResourceForm({
 
   const discardDraft = useCallback(() => {
     const saved = latestServerValuesRef.current;
-    reset(action === 'edit' && saved ? saved : createDefaultValues(resource), FULL_RESET);
+    reset(action === 'edit' && saved ? saved : defaultValuesFor(), FULL_RESET);
     setServerFormErrors([]);
     setServerUpdated(false);
     setSavedRedirecting(false);
-  }, [action, reset, resource]);
+  }, [action, defaultValuesFor, reset]);
 
   // When Next hides the page under React `<Activity>`, only reset automatically if the unsaved
   // changes guard is disabled; otherwise confirmed leaves call `discardDraft`, and unconfirmed
@@ -434,23 +557,9 @@ export function ResourceForm({
     [fieldNames, requestReveal],
   );
 
+  // `values` are the resolver's: only writable fields, already checked against the form rules.
   const onSubmit = handleSubmit(async (values) => {
     setServerFormErrors([]);
-    // Enforce dynamic `required` rules from `resolveFormState` on writable fields before submit.
-    let firstRequiredError: string | null = null;
-    for (const state of clientFormStateRef.current.fields) {
-      if (!state.writable || !state.required) continue;
-      if (isEmptyFormValue(values[state.name])) {
-        setError(state.name, { type: 'required', message: REQUIRED_MESSAGE });
-        if (firstRequiredError === null) firstRequiredError = state.name;
-      }
-    }
-    if (firstRequiredError !== null) {
-      requestReveal(firstRequiredError);
-      setPendingFocus({ kind: 'field', name: firstRequiredError });
-      return;
-    }
-
     const payload = action === 'edit' ? pickDirtyPatch(values, dirtyFields, resource) : values;
     try {
       const result = await onFinish(payload);
@@ -479,48 +588,66 @@ export function ResourceForm({
     return ids;
   }, [errors]);
 
+  // The resolver checks zod and the rules (`required`, `options`) of the step's writable fields.
   const validateWizardStep = useCallback(
     async (leaves: readonly FormField[]): Promise<boolean> => {
-      const activeLeaves = leaves.filter((leaf) => {
-        const state = clientFormStateRef.current.byName.get(leaf.name);
-        return state ? state.visible && !state.disabled : true;
-      });
-      const stepNames = activeLeaves.map((leaf) => leaf.name);
+      const stepNames = leaves
+        .filter((leaf) => clientFormStateRef.current?.byName.get(leaf.name)?.writable !== false)
+        .map((leaf) => leaf.name);
       if (stepNames.length === 0) return true;
-      const zodValid = await trigger(stepNames);
-      let firstFailed: string | null = null;
-      const currentValues = getValues();
-      for (const leaf of activeLeaves) {
-        const state = clientFormStateRef.current.byName.get(leaf.name);
-        if (state?.required && isEmptyFormValue(currentValues[leaf.name])) {
-          setError(leaf.name, { type: 'required', message: REQUIRED_MESSAGE });
-          if (firstFailed === null) firstFailed = leaf.name;
-        }
+      if (await trigger(stepNames)) return true;
+      const target = stepNames.find((name) => Boolean(getFieldState(name).error));
+      if (target) {
+        requestReveal(target);
+        setPendingFocus({ kind: 'field', name: target });
       }
-      if (!zodValid || firstFailed !== null) {
-        const target = firstFailed ?? stepNames.find((name) => Boolean(getFieldState(name).error));
-        if (target) {
-          requestReveal(target);
-          setPendingFocus({ kind: 'field', name: target });
-        }
-        return false;
-      }
-      return true;
+      return false;
     },
-    [getFieldState, getValues, requestReveal, setError, trigger],
+    [getFieldState, requestReveal, trigger],
+  );
+
+  /** Runs a field's `afterStateUpdated` after the user changes it (UI only, docs/protocol.md §14.3). */
+  const handleStateUpdated = useCallback(
+    (field: FormField, state: unknown, old: unknown) => {
+      const hook = field.afterStateUpdated;
+      if (typeof hook !== 'function' || Object.is(state, old)) return;
+      const rules = rulesRef.current;
+      const values = getValues();
+      const base = formContext({ operation: action, values, record: rules.record, can: rules.can });
+      try {
+        (hook as (context: unknown) => void)({
+          operation: base.operation,
+          record: base.record,
+          can: base.can,
+          // Live: a `get` after a `set` sees the new value.
+          get: (name: string) => (fieldNameSet.has(name) ? getValues(name) : base.get(name)),
+          state,
+          old,
+          set: (name: string, value: unknown) => {
+            // Only fields of this form: anything else would be sent to the server as extra keys.
+            if (!fieldNameSet.has(name)) return;
+            setValue(name, value, {
+              shouldDirty: true,
+              shouldTouch: true,
+              shouldValidate: isSubmitted,
+            });
+          },
+        });
+      } catch (error) {
+        console.error(`[fila-ts] afterStateUpdated of "${field.name}" threw`, error);
+      }
+    },
+    [action, fieldNameSet, getValues, isSubmitted, setValue],
   );
 
   const handleFormSubmit = (event: FormEvent<HTMLFormElement>) => {
-    // Before the last step, "Next" (or Enter, whose default button is "Next") advances; only the
-    // submit button (on every step in edit) saves.
+    // Create, before the last step: "Next" (or Enter, whose default button is "Next") advances.
+    // Edit: "Next" is a plain button, so Save (on every step) is the default and Enter saves.
     const controller = wizardControllerRef.current;
     const submitter = (event.nativeEvent as SubmitEvent).submitter ?? null;
-    if (
-      wizardSchema &&
-      controller &&
-      !controller.isLastStep() &&
-      (submitter === null || submitter.hasAttribute('data-wizard-next'))
-    ) {
+    const advances =
+      submitter === null ? action === 'create' : submitter.hasAttribute('data-wizard-next');
+    if (wizardSchema && controller && !controller.isLastStep() && advances) {
       event.preventDefault();
       void controller.next();
       return;
@@ -633,7 +760,7 @@ export function ResourceForm({
   const schemaContent = (
     <SchemaRenderer
       nodes={resource.form.schema}
-      isNodeVisible={formNodeVisibility(clientFormState)}
+      isNodeVisible={isNodeVisible}
       getLeafKey={(field) => field.name}
       getLeafId={(field) => field.name}
       errorLeafIds={errorLeafIds}
@@ -647,7 +774,7 @@ export function ResourceForm({
               submitAction: submitButton,
               cancelAction: cancelButton,
               controllerRef: wizardControllerRef,
-              nextSubmits: true,
+              nextSubmits: action === 'create',
               // Edit: the record is already complete, so every step is reachable and Save is
               // always available (Filament's skippable wizard on edit pages). Create validates
               // each step before the next one.
@@ -669,6 +796,7 @@ export function ResourceForm({
             action={action}
             disabled={isSubmitting}
             fieldState={clientFormState.byName.get(field.name)}
+            onStateUpdated={handleStateUpdated}
             initialRelationOption={
               field.type === 'belongsTo' && record
                 ? extractEmbeddedRelationOption(

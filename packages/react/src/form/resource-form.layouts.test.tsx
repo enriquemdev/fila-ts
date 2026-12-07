@@ -48,7 +48,7 @@ const tickets = defineResource('tickets', {
     title: z.string().min(3, 'Title is too short'),
     priority: z.enum(PRIORITIES).default('low'),
     escalated: z.boolean().default(false),
-    escalationReason: z.string().nullish(),
+    escalationReason: z.string().min(5, 'Reason is too short').nullish(),
     notes: z.string().nullish(),
   }),
   table: { columns: [{ type: 'text', field: 'title' }], search: ['title'] },
@@ -103,6 +103,7 @@ const signups = defineResource('signups', {
   schema: z.object({ id: z.number().int(), name: z.string(), email: z.string() }),
   input: z.object({
     name: z.string().min(2, 'Name is too short'),
+    team: z.string().nullish(),
     email: z.email('Enter a valid email'),
   }),
   table: { columns: [{ type: 'text', field: 'name' }], search: ['name'] },
@@ -111,7 +112,14 @@ const signups = defineResource('signups', {
       {
         type: 'wizard',
         steps: [
-          { label: 'Profile', schema: [{ type: 'text', name: 'name' }] },
+          {
+            label: 'Profile',
+            schema: [
+              { type: 'text', name: 'name' },
+              // A rule (not zod) the step must check before moving on.
+              { type: 'text', name: 'team', required: ({ get }) => get('name') === 'Ada' },
+            ],
+          },
           { label: 'Contact', schema: [{ type: 'email', name: 'email' }] },
         ],
       },
@@ -166,10 +174,68 @@ describe('ResourceForm with form.schema layouts', () => {
       title: 'Printer on fire',
       priority: 'low',
       escalated: false,
-      // Hidden fields keep their value in the form state; the server drops non-writable keys (§14.2).
-      escalationReason: null,
+      // Not writable (hidden): not sent, as the server would drop it (§14.2).
       notes: 'Call back tomorrow',
     });
+  });
+
+  it('keeps the fields of an inactive tab mounted (registered and validated)', async () => {
+    const { container } = renderRoute(['tickets', 'create']);
+    await screen.findByRole('tab', { name: 'Notes' });
+    expect(container.querySelector('textarea[name="notes"]')).not.toBeNull();
+  });
+
+  it('a field hidden after an invalid value does not block Create (WP2.3 review I3)', async () => {
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    let posted: unknown;
+    server.use(
+      http.post(`${API}/tickets`, async ({ request }) => {
+        posted = await request.json();
+        return HttpResponse.json({ id: 4, ...(posted as object) }, { status: 201 });
+      }),
+    );
+    renderRoute(['tickets', 'create']);
+
+    await user.type(await screen.findByLabelText('Title'), 'Leaky roof');
+    await user.click(screen.getByRole('switch', { name: 'Escalated' }));
+    await user.type(await screen.findByLabelText(/Escalation reason/), 'ab');
+    await user.click(screen.getByRole('switch', { name: 'Escalated' }));
+    expect(screen.queryByLabelText(/Escalation reason/)).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Create' }));
+    await waitFor(() =>
+      expect(posted).toEqual({
+        title: 'Leaky roof',
+        priority: 'low',
+        escalated: false,
+        notes: null,
+      }),
+    );
+    expect(screen.queryByText('Reason is too short')).toBeNull();
+  });
+
+  it('shows a server error of a hidden field in the banner, not as a highlighted field', async () => {
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    server.use(
+      http.post(`${API}/tickets`, () =>
+        HttpResponse.json(
+          {
+            statusCode: 422,
+            code: 'validation',
+            message: 'Validation failed',
+            errors: { escalationReason: ['Needed by the server'] },
+          },
+          { status: 422 },
+        ),
+      ),
+    );
+    renderRoute(['tickets', 'create']);
+
+    await user.type(await screen.findByLabelText('Title'), 'Broken window');
+    await user.click(screen.getByRole('button', { name: 'Create' }));
+    const banner = await screen.findByRole('alert');
+    expect(banner.textContent).toContain('Escalation reason: Needed by the server');
+    expect(screen.queryByLabelText(/Escalation reason/)).toBeNull();
   });
 
   it('PATCHes a dirty field of an inactive tab in edit', async () => {
@@ -269,18 +335,67 @@ describe('ResourceForm with form.schema layouts', () => {
           .getAttribute('aria-current'),
       ).toBe('step'),
     );
-    expect(screen.getByRole('textbox', { name: 'Email' })).toBeTruthy();
+    // Advanced without validating the whole form: the next step starts clean (WP2.3 review N4).
+    expect(screen.getByRole('textbox', { name: 'Email' }).getAttribute('aria-invalid')).toBeNull();
     expect(posted).toBeUndefined();
 
     await user.type(screen.getByLabelText('Email'), 'grace@example.org');
     await user.click(screen.getByRole('button', { name: 'Create' }));
-    await waitFor(() => expect(posted).toEqual({ name: 'Grace', email: 'grace@example.org' }));
+    await waitFor(() =>
+      expect(posted).toEqual({ name: 'Grace', team: null, email: 'grace@example.org' }),
+    );
+  });
+
+  it('checks a dynamic required rule of the step before moving on', async () => {
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    renderRoute(['signups', 'create']);
+    const steps = await screen.findByRole('navigation', { name: 'Steps' });
+
+    await user.type(screen.getByLabelText('Name'), 'Ada');
+    const team = screen.getByRole('textbox', { name: 'Team' });
+    expect(team.getAttribute('aria-required')).toBe('true');
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    expect(await screen.findByText('Required')).toBeTruthy();
+    expect(
+      within(steps)
+        .getByRole('button', { name: /Profile/ })
+        .getAttribute('aria-current'),
+    ).toBe('step');
+
+    await user.type(team, 'Analytical engines');
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    await waitFor(() =>
+      expect(
+        within(steps)
+          .getByRole('button', { name: /Contact/ })
+          .getAttribute('aria-current'),
+      ).toBe('step'),
+    );
+  });
+
+  it('in edit, Enter on any step saves (Next is not the default button, WP2.3 review N3)', async () => {
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    let patched: unknown;
+    const record = { id: 6, name: 'Grace', team: null, email: 'grace@example.org' };
+    server.use(
+      http.get(`${API}/signups/6`, () => HttpResponse.json(record)),
+      http.patch(`${API}/signups/6`, async ({ request }) => {
+        patched = await request.json();
+        return HttpResponse.json({ ...record, ...(patched as object) });
+      }),
+    );
+    renderRoute(['signups', '6', 'edit']);
+
+    const name = await screen.findByDisplayValue('Grace');
+    await user.clear(name);
+    await user.type(name, 'Grace Hopper{Enter}');
+    await waitFor(() => expect(patched).toEqual({ name: 'Grace Hopper' }));
   });
 
   it('in edit, every wizard step is reachable and Save is available on each step', async () => {
     const user = userEvent.setup({ pointerEventsCheck: 0 });
     let patched: unknown;
-    const record = { id: 5, name: 'Grace', email: 'grace@example.org' };
+    const record = { id: 5, name: 'Grace', team: null, email: 'grace@example.org' };
     server.use(
       http.get(`${API}/signups/5`, () => HttpResponse.json(record)),
       http.patch(`${API}/signups/5`, async ({ request }) => {

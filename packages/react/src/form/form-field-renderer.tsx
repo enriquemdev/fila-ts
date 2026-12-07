@@ -38,6 +38,11 @@ export interface FormFieldRendererProps {
   disabled?: boolean;
   /** Fixed-point evaluated state from `@fila-ts/core`'s `resolveFormState` (WP2.3). */
   fieldState?: FieldState;
+  /**
+   * Called after the user changes the value (not after a programmatic `set`), with the new and the
+   * previous value: runs the field's `afterStateUpdated` (WP2.4).
+   */
+  onStateUpdated?: (field: FormField, state: unknown, old: unknown) => void;
 }
 
 /**
@@ -52,6 +57,7 @@ export function FormFieldRenderer({
   initialRelationOption = null,
   disabled: formDisabled = false,
   fieldState: resolvedState,
+  onStateUpdated,
 }: FormFieldRendererProps) {
   const inputId = useId();
   const descriptionId = useId();
@@ -68,15 +74,33 @@ export function FormFieldRenderer({
       (action === 'edit' && !meta.updatable),
   );
   const selectOptions =
-    field.type === 'select' && resolvedState?.options !== undefined
-      ? resolvedState.options
-      : undefined;
+    field.type === 'select' ? resolveSelectOptions(resource, field, resolvedState) : undefined;
+  // `required` from the rules (a writable field only): announced and marked in the label.
+  const required = resolvedState?.required === true && resolvedState.writable && !disabled;
+  const label = required ? (
+    <>
+      {meta.label}
+      <span aria-hidden className="text-destructive">
+        *
+      </span>
+    </>
+  ) : (
+    meta.label
+  );
 
   return (
     <Controller
       name={field.name}
       control={control}
-      render={({ field: rhf, fieldState }) => {
+      render={({ field: controlled, fieldState }) => {
+        const rhf = {
+          ...controlled,
+          onChange: (next: unknown) => {
+            const old = controlled.value;
+            controlled.onChange(next);
+            onStateUpdated?.(field, next, old);
+          },
+        };
         const error = fieldState.error;
         const invalid = Boolean(error);
         const describedBy =
@@ -103,7 +127,7 @@ export function FormFieldRenderer({
                 aria-describedby={describedBy}
               />
               <FieldContent>
-                <FieldLabel htmlFor={inputId}>{meta.label}</FieldLabel>
+                <FieldLabel htmlFor={inputId}>{label}</FieldLabel>
                 {field.helperText && (
                   <FieldDescription id={descriptionId}>{field.helperText}</FieldDescription>
                 )}
@@ -115,7 +139,7 @@ export function FormFieldRenderer({
 
         return (
           <Field data-invalid={invalid || undefined} data-disabled={disabled || undefined}>
-            <FieldLabel htmlFor={inputId}>{meta.label}</FieldLabel>
+            <FieldLabel htmlFor={inputId}>{label}</FieldLabel>
             {renderControl({
               resource,
               field,
@@ -123,6 +147,7 @@ export function FormFieldRenderer({
               inputId,
               disabled,
               invalid,
+              required,
               describedBy,
               rhf,
               initialRelationOption,
@@ -146,6 +171,7 @@ interface RenderControlArgs {
   inputId: string;
   disabled: boolean;
   invalid: boolean;
+  required: boolean;
   describedBy: string | undefined;
   rhf: {
     name: string;
@@ -165,11 +191,13 @@ function renderControl({
   inputId,
   disabled,
   invalid,
+  required,
   describedBy,
   rhf,
   initialRelationOption,
   selectOptions,
 }: RenderControlArgs) {
+  const ariaRequired = required || undefined;
   switch (field.type) {
     case 'text':
     case 'email':
@@ -183,6 +211,7 @@ function renderControl({
           placeholder={field.placeholder}
           disabled={disabled}
           aria-invalid={invalid || undefined}
+          aria-required={ariaRequired}
           aria-describedby={describedBy}
           value={typeof rhf.value === 'string' ? rhf.value : ''}
           onBlur={rhf.onBlur}
@@ -203,6 +232,7 @@ function renderControl({
           placeholder={field.placeholder}
           disabled={disabled}
           aria-invalid={invalid || undefined}
+          aria-required={ariaRequired}
           aria-describedby={describedBy}
           value={typeof rhf.value === 'string' ? rhf.value : ''}
           onBlur={rhf.onBlur}
@@ -226,6 +256,7 @@ function renderControl({
             placeholder={field.placeholder}
             disabled={disabled}
             aria-invalid={invalid || undefined}
+            aria-required={ariaRequired}
             aria-describedby={describedBy}
             value={
               typeof rhf.value === 'string'
@@ -252,6 +283,7 @@ function renderControl({
           placeholder={field.placeholder}
           disabled={disabled}
           invalid={invalid}
+          required={required}
           describedBy={describedBy}
           value={rhf.value}
           onChange={rhf.onChange}
@@ -261,7 +293,7 @@ function renderControl({
     }
 
     case 'select': {
-      const options = selectOptions ?? resolveSelectOptions(resource, field);
+      const options = selectOptions ?? [];
       const items = meta.info.nullable
         ? [{ value: EMPTY_SELECT_SENTINEL, label: field.placeholder ?? 'None' }, ...options]
         : options;
@@ -291,6 +323,7 @@ function renderControl({
             className="w-full"
             disabled={disabled}
             aria-invalid={invalid || undefined}
+            aria-required={ariaRequired}
             aria-describedby={describedBy}
             onBlur={rhf.onBlur}
           >
@@ -334,6 +367,7 @@ function renderControl({
           placeholder={field.placeholder}
           disabled={disabled}
           aria-invalid={invalid || undefined}
+          aria-required={ariaRequired}
           aria-describedby={describedBy}
           value={toDateTimeLocalInput(rhf.value)}
           onBlur={rhf.onBlur}
@@ -395,6 +429,7 @@ interface NumericInputProps {
   placeholder?: string;
   disabled: boolean;
   invalid: boolean;
+  required?: boolean;
   describedBy: string | undefined;
   value: unknown;
   onChange: (value: unknown) => void;
@@ -415,6 +450,7 @@ function NumericInput({
   placeholder,
   disabled,
   invalid,
+  required = false,
   describedBy,
   value,
   onChange,
@@ -444,6 +480,7 @@ function NumericInput({
       placeholder={placeholder}
       disabled={disabled}
       aria-invalid={invalid || undefined}
+      aria-required={required || undefined}
       aria-describedby={describedBy}
       value={text}
       onBlur={onBlur}
