@@ -55,6 +55,7 @@ import {
 } from '../policy/policy.ts';
 import type { JsonRecord } from '../prisma/serialize.ts';
 import {
+  activeWhere,
   andWhere,
   assertWhere,
   compileOptionsQuery,
@@ -190,9 +191,12 @@ export class FilaResourceService implements OnModuleInit {
       splitTerms: target.whitelist.search.splitTerms,
     });
     if (!parsed.ok) throw filaHttpError(parsed.error);
-    // The target's scope (docs/protocol.md §11.2): options never list records the user cannot use.
+    // The target's scope (docs/protocol.md §11.2, §18.2): options never list records the user
+    // cannot use; for soft-delete targets `?search=` excludes trash while `?ids=` includes it.
     const scope = await this.scope(target, call, 'options');
-    const args = compileOptionsQuery(relation, parsed.value, scope);
+    const args = compileOptionsQuery(relation, parsed.value, scope, {
+      softDeletes: target.whitelist.softDeletes,
+    });
     const rows = await delegateOf(this.moduleOptions.prisma, target).findMany(args);
     return { data: rows.map((row) => toOption(relation, row)) };
   }
@@ -233,10 +237,12 @@ export class FilaResourceService implements OnModuleInit {
     const id = parseId(runtime, rawId);
     const subject = this.subject(call);
     const scope = await this.scope(runtime, call, 'update');
+    // Writes to a trashed record are 404 (docs/protocol.md §18.5).
+    const activeScope = andWhere(scope, activeWhere(runtime.whitelist));
     return this.transaction(async (tx) => {
       const delegate = delegateOf(tx, runtime);
       const current = await delegate.findFirst({
-        where: andWhere(scope, { id }),
+        where: andWhere(activeScope, { id }),
         select: runtime.compiler.select,
       });
       if (!current) throw notFound(runtime);
@@ -249,8 +255,12 @@ export class FilaResourceService implements OnModuleInit {
         ...context,
         record: stored,
       });
-      // `{ id, AND: [scope] }`: a record that left the scope meanwhile is P2025 → 404 (I1).
-      await delegate.update({ where: uniqueWhere(scope, id), data: toWrite, select: ID_SELECT });
+      // `{ id, AND: [activeScope] }`: a record that left the scope or was trashed is P2025 → 404 (I1).
+      await delegate.update({
+        where: uniqueWhere(activeScope, id),
+        data: toWrite,
+        select: ID_SELECT,
+      });
       const record = await this.readWritten(runtime, tx, id, scope);
       await this.after(runtime, 'afterSave', record, context);
       return this.withRecordAbilities(runtime, subject, record);
@@ -261,10 +271,13 @@ export class FilaResourceService implements OnModuleInit {
     const runtime = this.runtime(name);
     const id = parseId(runtime, rawId);
     const scope = await this.scope(runtime, call, 'delete');
+    // Soft-delete resources only delete active rows; a trashed row is 404 (docs/protocol.md §18.3).
+    const softDeleteField = runtime.whitelist.softDeletes?.field;
+    const activeScope = andWhere(scope, activeWhere(runtime.whitelist));
     return this.transaction(async (tx) => {
       const delegate = delegateOf(tx, runtime);
       const current = await delegate.findFirst({
-        where: andWhere(scope, { id }),
+        where: andWhere(activeScope, { id }),
         select: runtime.compiler.select,
       });
       if (!current) throw notFound(runtime);
@@ -272,6 +285,16 @@ export class FilaResourceService implements OnModuleInit {
       await authorize(runtime, this.subject(call), 'delete', record);
       const context = this.hookContext(runtime, call, 'delete', tx);
       await this.after(runtime, 'beforeDelete', record, context);
+      if (softDeleteField !== undefined) {
+        const updated = await delegate.update({
+          where: uniqueWhere(activeScope, id),
+          data: { [softDeleteField]: new Date() },
+          select: runtime.compiler.select,
+        });
+        const deletedRecord = runtime.serialize(updated);
+        await this.after(runtime, 'afterDelete', deletedRecord, context);
+        return deletedRecord;
+      }
       await delegate.delete({ where: uniqueWhere(scope, id), select: ID_SELECT });
       await this.after(runtime, 'afterDelete', record, context);
       return record;
@@ -279,9 +302,10 @@ export class FilaResourceService implements OnModuleInit {
   }
 
   /**
-   * `POST /:resource/bulk/delete` (docs/protocol.md §10.3): the ids inside the scope, all or nothing
-   * (a P2003 or a vetoing hook → 409 for the whole batch). Ids that do not exist or are out of the
-   * scope are not counted. With delete hooks, the records are loaded and the hooks run per record.
+   * `POST /:resource/bulk/delete` (docs/protocol.md §10.3, §18.3): the ids inside the scope, all or
+   * nothing (a P2003 or a vetoing hook → 409 for the whole batch). Ids that do not exist, are out
+   * of the scope, or (with soft deletes) are already trashed are not counted. With delete hooks,
+   * the records are loaded and the hooks run per record.
    */
   async bulkDelete(name: string, rawBody: unknown, call: FilaCall): Promise<BulkResponse> {
     const runtime = this.runtime(name);
@@ -293,6 +317,8 @@ export class FilaResourceService implements OnModuleInit {
       readonly ids: readonly RecordId[];
     };
     const scope = await this.scope(runtime, call, 'bulkDelete');
+    const softDeleteField = runtime.whitelist.softDeletes?.field;
+    const activeScope = andWhere(scope, activeWhere(runtime.whitelist));
     const hooks = runtime.server.hooks;
     const withHooks = Boolean(hooks?.beforeDelete || hooks?.afterDelete);
     const withPolicy = runtime.server.policy !== undefined;
@@ -308,7 +334,7 @@ export class FilaResourceService implements OnModuleInit {
         const context = this.hookContext(runtime, call, 'bulkDelete', tx);
         if (withHooks || withPolicy) {
           const rows = (await delegate.findMany({
-            where: andWhere(scope, { id: { in: [...body.ids] } }),
+            where: andWhere(activeScope, { id: { in: [...body.ids] } }),
             orderBy: [{ id: 'asc' }],
             select: runtime.compiler.select,
           })) as Row[];
@@ -327,6 +353,34 @@ export class FilaResourceService implements OnModuleInit {
             }
           }
           if (ids.length === 0) return { count: 0 };
+        }
+        if (softDeleteField !== undefined) {
+          const deletedAt = new Date();
+          const { count } = await delegate.updateMany({
+            where: andWhere(activeScope, { id: { in: [...ids] } }),
+            data: { [softDeleteField]: deletedAt },
+          });
+          if (records.length > 0) {
+            const stamp = deletedAt.toISOString();
+            if (count === 0) {
+              records = [];
+            } else if (count < records.length) {
+              // A `beforeDelete` moved a record out of the scope or trashed it: `afterDelete` only
+              // hears about what this update really soft-deleted.
+              const matched = (await delegate.findMany({
+                where: andWhere(scope, { id: { in: [...ids] }, [softDeleteField]: deletedAt }),
+                select: ID_SELECT,
+              })) as Row[];
+              const deletedIds = new Set(matched.map(idOf));
+              records = records
+                .filter((record) => deletedIds.has(record.id))
+                .map((record) => ({ ...record, [softDeleteField]: stamp }));
+            } else {
+              records = records.map((record) => ({ ...record, [softDeleteField]: stamp }));
+            }
+          }
+          for (const record of records) await this.after(runtime, 'afterDelete', record, context);
+          return { count };
         }
         const { count } = await delegate.deleteMany({
           where: andWhere(scope, { id: { in: [...ids] } }),
@@ -611,10 +665,10 @@ export class FilaResourceService implements OnModuleInit {
       }
       // `options` is the operation that lists the records one may pick as a foreign key, so the
       // target's scope sees the same operation here as in `options/:relation`, not `create`/`update`
-      // of the *parent* (WP1.2 review I1). The id is the codec's (normalized) value (N4).
+      // of the *parent* (WP1.2 review I1). Soft-deleted targets are rejected with 422 (§18.2).
       const scope = await this.scope(target, call, 'options');
       const found = await delegateOf(tx, target).count({
-        where: andWhere(scope, { id: parsed.data as RecordId }),
+        where: andWhere(scope, activeWhere(target.whitelist), { id: parsed.data as RecordId }),
       });
       if (found === 0) {
         addFieldError(

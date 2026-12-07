@@ -12,6 +12,8 @@ import { createMeController } from './module/me.controller.ts';
 import { buildRegistry } from './module/registry.ts';
 import { FilaResourceService } from './module/resource.service.ts';
 import { FilaRelationsService } from './relations/relations.service.ts';
+import { createSearchController } from './search/search.controller.ts';
+import { FilaSearchService } from './search/search.service.ts';
 
 export type FilaModuleForRootOptions = FilaModuleOptions & FilaModuleExtras;
 export type FilaModuleForRootAsyncOptions = ConfigurableModuleAsyncOptions<FilaModuleOptions> &
@@ -44,6 +46,7 @@ export type FilaModuleForRootAsyncOptions = ConfigurableModuleAsyncOptions<FilaM
     FilaResourceService,
     FilaActionsService,
     FilaRelationsService,
+    FilaSearchService,
     FilaGuard,
     FilaExceptionFilter,
     FilaAuthMiddleware,
@@ -53,6 +56,7 @@ export type FilaModuleForRootAsyncOptions = ConfigurableModuleAsyncOptions<FilaM
     FilaResourceService,
     FilaActionsService,
     FilaRelationsService,
+    FilaSearchService,
     FilaExceptionFilter,
     FilaAuthMiddleware,
     FILA_REGISTRY,
@@ -85,8 +89,9 @@ function withResources(
       ...[...registry.runtimes.values()]
         .filter((runtime) => runtime.controller)
         .map((runtime) => createResourceController(runtime, registry.path)),
-      // `GET _me` (WP2.1), also before the fallback.
+      // `GET _me` (WP2.1) and `GET _search` (WP2.6), also before the fallback.
       createMeController(registry.path),
+      createSearchController(registry.path),
       // After the resource controllers, so their routes win: unknown routes get 401, then 404.
       ...fallbackPrefixes(registry).map(createFallbackController),
     ],

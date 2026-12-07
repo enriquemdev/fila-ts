@@ -30,6 +30,7 @@ import {
   actionRedirectSchema,
   applyFormRules,
   BUILTIN_ACTIONS,
+  builtinActionKind,
   evaluateRecordAbilities,
   type FieldErrors,
   FORM_ERROR_KEY,
@@ -52,6 +53,7 @@ import type {
   PrismaDelegateLike,
   ResourceContext,
   ResourceHookContext,
+  ResourceOperation,
   WhereInput,
 } from '../contracts.ts';
 import { FILA_MODULE_OPTIONS } from '../fila.module-definition.ts';
@@ -61,6 +63,7 @@ import { filaHttpError, requestUser } from '../module/request.ts';
 import type { FilaCall } from '../module/resource.service.ts';
 import { NUL_MESSAGE } from '../module/validation.pipe.ts';
 import {
+  authorize,
   can,
   forbidden,
   type PolicySubject,
@@ -69,12 +72,15 @@ import {
   withAbilities,
 } from '../policy/policy.ts';
 import type { JsonRecord } from '../prisma/serialize.ts';
-import { andWhere, assertWhere } from '../query/compile.ts';
+import { activeWhere, andWhere, assertWhere, trashedWhere, uniqueWhere } from '../query/compile.ts';
 
 type Row = Record<string, unknown>;
 type LooseHandler = (context: unknown) => unknown;
+type LooseHook = (record: unknown, context: unknown) => unknown;
+type SoftDeleteAction = 'restore' | 'forceDelete';
 
 const BUILTINS: ReadonlySet<string> = new Set(BUILTIN_ACTIONS);
+const ID_SELECT = Object.freeze({ id: true });
 
 /** The custom action of a resource by name (own property only), or `undefined`. */
 export function customAction(
@@ -100,8 +106,16 @@ export class FilaActionsService {
     call: FilaCall,
   ): Promise<ActionResponse> {
     const runtime = this.runtime(name);
-    // `restore`/`forceDelete` come with soft deletes (WP2.6); `create`, `view`, `edit` and `delete`
-    // never run here (§13.2): every built-in is 404 for now.
+    // Built-in soft-delete actions (§13.2, §18.4): `restore` and `forceDelete`, only when the
+    // resource uses soft deletes (otherwise 404). `create`, `view`, `edit`, `delete` are 404.
+    if (actionName === 'restore' || actionName === 'forceDelete') {
+      if (!runtime.whitelist.softDeletes) {
+        throw filaHttpError(
+          notFoundError(`"${actionName}" is not an action of ${runtime.resource.label}`),
+        );
+      }
+      return this.runSoftDeleteAction(runtime, actionName, body, call);
+    }
     const definition = customAction(runtime, actionName);
     if (!definition) {
       throw filaHttpError(
@@ -113,7 +127,8 @@ export class FilaActionsService {
       user: requestUser(call.request),
       strict: this.moduleOptions.strictPolicies === true,
     };
-    const scope = envelope.kind === 'header' ? undefined : await this.scope(runtime, call);
+    const scope =
+      envelope.kind === 'header' ? undefined : await this.scope(runtime, call, 'action');
     const execution: Execution = { runtime, definition, actionName, subject, call, scope };
     return this.transaction(
       (tx) => {
@@ -131,6 +146,175 @@ export class FilaActionsService {
       // → 409 (as update/remove, WP2.1 review I1).
       envelope.kind === 'header' ? undefined : 'RepeatableRead',
     );
+  }
+
+  // ── soft-delete built-ins (`restore`, `forceDelete`, docs/protocol.md §18.4) ──
+
+  private async runSoftDeleteAction(
+    runtime: ResourceRuntime,
+    actionName: SoftDeleteAction,
+    body: unknown,
+    call: FilaCall,
+  ): Promise<ActionResponse> {
+    const envelope = this.parseBuiltinEnvelope(runtime, body);
+    const subject: PolicySubject = {
+      user: requestUser(call.request),
+      strict: this.moduleOptions.strictPolicies === true,
+    };
+    const scope = await this.scope(runtime, call, actionName);
+    return this.transaction(
+      (tx) =>
+        envelope.kind === 'row'
+          ? this.softDeleteRow(runtime, actionName, envelope.id, subject, call, scope, tx)
+          : this.softDeleteBulk(runtime, actionName, envelope.ids, subject, call, scope, tx),
+      'RepeatableRead',
+    );
+  }
+
+  private async softDeleteRow(
+    runtime: ResourceRuntime,
+    actionName: SoftDeleteAction,
+    id: RecordId,
+    subject: PolicySubject,
+    call: FilaCall,
+    scope: WhereInput | undefined,
+    tx: unknown,
+  ): Promise<ActionResponse> {
+    const softDeletes = runtime.whitelist.softDeletes;
+    if (!softDeletes) {
+      throw filaHttpError(
+        notFoundError(`"${actionName}" is not an action of ${runtime.resource.label}`),
+      );
+    }
+    const delegate = delegateOf(tx, runtime);
+    const trashedScope = andWhere(scope, trashedWhere(softDeletes));
+    const row = await delegate.findFirst({
+      where: andWhere(trashedScope, { id }),
+      select: runtime.compiler.select,
+    });
+    // Scope + trashed first (404), then policy (403): active or out-of-scope records are 404.
+    if (!row) throw filaHttpError(notFoundError(`${runtime.resource.label} not found`));
+    const record = runtime.serialize(row);
+    await authorize(runtime, subject, actionName, record);
+    const context = this.hookContext(runtime, call, actionName, tx);
+    if (actionName === 'restore') {
+      await this.runHook(runtime, 'beforeRestore', record, context);
+      const updated = await delegate.update({
+        where: uniqueWhere(trashedScope, id),
+        data: { [softDeletes.field]: null },
+        select: runtime.compiler.select,
+      });
+      const restored = runtime.serialize(updated);
+      await this.runHook(runtime, 'afterRestore', restored, context);
+      const after = await delegate.findFirst({
+        where: andWhere(scope, { id }),
+        select: runtime.compiler.select,
+      });
+      let response: Row | undefined;
+      if (after) {
+        const serialized = runtime.serialize(after);
+        const abilities = await resourceAbilities(runtime, subject);
+        response = withAbilities(
+          serialized,
+          await recordAbilities(runtime, subject, serialized, {
+            resourceAbilities: abilities,
+            fields: true,
+          }),
+        );
+      }
+      return { count: 1, skipped: 0, ...(response ? { record: response } : {}) };
+    }
+    await this.runHook(runtime, 'beforeDelete', record, context);
+    await delegate.delete({
+      where: uniqueWhere(trashedScope, id),
+      select: ID_SELECT,
+    });
+    await this.runHook(runtime, 'afterDelete', record, context);
+    return { count: 1, skipped: 0 };
+  }
+
+  private async softDeleteBulk(
+    runtime: ResourceRuntime,
+    actionName: SoftDeleteAction,
+    ids: readonly RecordId[],
+    subject: PolicySubject,
+    call: FilaCall,
+    scope: WhereInput | undefined,
+    tx: unknown,
+  ): Promise<ActionResponse> {
+    const softDeletes = runtime.whitelist.softDeletes;
+    if (!softDeletes) {
+      throw filaHttpError(
+        notFoundError(`"${actionName}" is not an action of ${runtime.resource.label}`),
+      );
+    }
+    const anyAbility = actionName === 'restore' ? 'restoreAny' : 'forceDeleteAny';
+    await authorize(runtime, subject, anyAbility);
+    const delegate = delegateOf(tx, runtime);
+    const trashedScope = andWhere(scope, trashedWhere(softDeletes));
+    const rows = (await delegate.findMany({
+      where: andWhere(trashedScope, { id: { in: [...ids] } }),
+      orderBy: [{ id: 'asc' }],
+      select: runtime.compiler.select,
+    })) as Row[];
+    const allowed: { id: RecordId; record: JsonRecord }[] = [];
+    for (const row of rows) {
+      const record = runtime.serialize(row);
+      if (!(await can(runtime, subject, actionName, record))) continue;
+      allowed.push({ id: row.id as RecordId, record });
+    }
+    const skipped = rows.length - allowed.length;
+    if (allowed.length === 0) return { count: 0, skipped };
+    const context = this.hookContext(runtime, call, actionName, tx);
+    const allowedIds = allowed.map((entry) => entry.id);
+    if (actionName === 'restore') {
+      for (const entry of allowed) {
+        await this.runHook(runtime, 'beforeRestore', entry.record, context);
+      }
+      const { count } = await delegate.updateMany({
+        where: andWhere(trashedScope, { id: { in: allowedIds } }),
+        data: { [softDeletes.field]: null },
+      });
+      if (runtime.server.hooks?.afterRestore && count > 0) {
+        let restoredRecords = allowed.map((entry) => ({
+          ...entry.record,
+          [softDeletes.field]: null,
+        }));
+        if (count < allowed.length) {
+          const stillTrashed = (await delegate.findMany({
+            where: { id: { in: allowedIds }, [softDeletes.field]: { not: null } },
+            select: ID_SELECT,
+          })) as Row[];
+          const trashedIds = new Set(stillTrashed.map((row) => row.id));
+          restoredRecords = restoredRecords.filter((record) => !trashedIds.has(record.id));
+        }
+        for (const record of restoredRecords) {
+          await this.runHook(runtime, 'afterRestore', record, context);
+        }
+      }
+      return { count, skipped };
+    }
+    for (const entry of allowed) {
+      await this.runHook(runtime, 'beforeDelete', entry.record, context);
+    }
+    const { count } = await delegate.deleteMany({
+      where: andWhere(trashedScope, { id: { in: allowedIds } }),
+    });
+    if (runtime.server.hooks?.afterDelete && count > 0) {
+      let deletedRecords = allowed.map((entry) => entry.record);
+      if (count < allowed.length) {
+        const left = (await delegate.findMany({
+          where: { id: { in: allowedIds } },
+          select: ID_SELECT,
+        })) as Row[];
+        const alive = new Set(left.map((row) => row.id));
+        deletedRecords = deletedRecords.filter((record) => !alive.has(record.id));
+      }
+      for (const record of deletedRecords) {
+        await this.runHook(runtime, 'afterDelete', record, context);
+      }
+    }
+    return { count, skipped };
   }
 
   // ── kinds ──
@@ -158,8 +342,10 @@ export class FilaActionsService {
   ): Promise<ActionResponse> {
     const { runtime, definition, actionName, subject, scope } = execution;
     const delegate = delegateOf(tx, runtime);
+    // Custom actions on a trashed record are 404 (docs/protocol.md §18.5).
+    const activeScope = andWhere(scope, activeWhere(runtime.whitelist));
     const row = await delegate.findFirst({
-      where: andWhere(scope, { id }),
+      where: andWhere(activeScope, { id }),
       select: runtime.compiler.select,
     });
     // The scope first (404), then the policy (403): the policy never reveals a row (§12.5).
@@ -175,10 +361,10 @@ export class FilaActionsService {
     }
     const data = this.validateData(definition, rawData, record, checker);
     const result = await this.handle(execution, tx, { data, record });
-    // Always read again through the scope (§13.4): the handler may have changed, deleted or moved
-    // the record out of the scope (then `record: undefined`).
+    // Always read again through the active scope (§13.4): the handler may have changed, deleted,
+    // trashed, or moved the record out of the scope (then `record: undefined`).
     const after = await delegate.findFirst({
-      where: andWhere(scope, { id }),
+      where: andWhere(activeScope, { id }),
       select: runtime.compiler.select,
     });
     let response: Row | undefined;
@@ -206,8 +392,9 @@ export class FilaActionsService {
     if (!(await can(runtime, subject, `action.${actionName}`))) {
       throw forbidden(runtime, `action.${actionName}`);
     }
+    const activeScope = andWhere(scope, activeWhere(runtime.whitelist));
     const rows = (await delegateOf(tx, runtime).findMany({
-      where: andWhere(scope, { id: { in: [...ids] } }),
+      where: andWhere(activeScope, { id: { in: [...ids] } }),
       orderBy: [{ id: 'asc' }],
       select: runtime.compiler.select,
     })) as Row[];
@@ -230,6 +417,27 @@ export class FilaActionsService {
   }
 
   // ── steps ──
+
+  /** Envelope of `restore` / `forceDelete`: `{ id }` (row) or `{ ids }` (bulk), no form (§13.2). */
+  private parseBuiltinEnvelope(
+    runtime: ResourceRuntime,
+    body: unknown,
+  ): Extract<ParsedActionEnvelope, { readonly kind: 'row' | 'bulk' }> {
+    const nul = findNulPath(body);
+    if (nul) {
+      throw filaHttpError(validationError({ [nul.join('.') || FORM_ERROR_KEY]: [NUL_MESSAGE] }));
+    }
+    const kind = builtinActionKind(body);
+    if (!kind) {
+      throw filaHttpError(validationError({ [FORM_ERROR_KEY]: ['Expected either "id" or "ids"'] }));
+    }
+    const schema = actionEnvelopeSchema(kind, runtime.resource.id, { hasForm: false });
+    const parsed = schema.safeParse(body);
+    if (!parsed.success) {
+      throw filaHttpError(validationError(issuesToFieldErrors(parsed.error.issues)));
+    }
+    return parsed.data as Extract<ParsedActionEnvelope, { readonly kind: 'row' | 'bulk' }>;
+  }
 
   /** Envelope (§13.2) and NUL check (§2) → 422 with `errors` in `id`, `ids`, `data` or `_form`. */
   private parseEnvelope(
@@ -379,7 +587,36 @@ export class FilaActionsService {
     return runtime;
   }
 
-  private async scope(runtime: ResourceRuntime, call: FilaCall): Promise<WhereInput | undefined> {
+  private hookContext(
+    runtime: ResourceRuntime,
+    call: FilaCall,
+    operation: ResourceOperation,
+    tx: unknown,
+  ): ResourceHookContext<unknown> {
+    return {
+      user: requestUser(call.request),
+      resource: runtime.name,
+      operation,
+      execution: call.execution,
+      tx: tx as FilaTransaction,
+    };
+  }
+
+  private async runHook(
+    runtime: ResourceRuntime,
+    name: 'beforeRestore' | 'afterRestore' | 'beforeDelete' | 'afterDelete',
+    record: JsonRecord,
+    context: ResourceHookContext<unknown>,
+  ): Promise<void> {
+    const hook = runtime.server.hooks?.[name] as LooseHook | undefined;
+    if (hook) await hook.call(runtime.server.hooks, record, context);
+  }
+
+  private async scope(
+    runtime: ResourceRuntime,
+    call: FilaCall,
+    operation: ResourceOperation,
+  ): Promise<WhereInput | undefined> {
     const scope = runtime.server.scope as
       | ((context: ResourceContext<unknown>) => unknown)
       | undefined;
@@ -387,7 +624,7 @@ export class FilaActionsService {
     const where = await scope({
       user: requestUser(call.request),
       resource: runtime.name,
-      operation: 'action',
+      operation,
       execution: call.execution,
     });
     if (where === undefined) return undefined;

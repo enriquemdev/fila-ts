@@ -38,3 +38,11 @@ export interface CompiledOptionsQuery {
   readonly take: number;
   readonly select: Readonly<Record<string, true>>;
 }
+
+/** `GET /_search` compiled to Prisma `findMany` arguments for one resource (docs/protocol.md §17). */
+export interface CompiledGlobalSearchQuery {
+  readonly where: WhereInput;
+  readonly orderBy: readonly OrderByInput[];
+  readonly take: number;
+  readonly select: SelectInput;
+}

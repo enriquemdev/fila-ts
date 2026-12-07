@@ -25,6 +25,8 @@ const HOOK_NAMES: ReadonlySet<string> = new Set([
   'afterSave',
   'beforeDelete',
   'afterDelete',
+  'beforeRestore',
+  'afterRestore',
 ]);
 
 export interface ResourceRuntime {
@@ -123,14 +125,6 @@ export function buildRegistry(extras: Partial<FilaModuleExtras>): FilaRegistry {
     }
     if (server.controller !== undefined && typeof server.controller !== 'boolean') {
       report(name, 'controller must be a boolean');
-    }
-    // WP2.0 review I5: reject softDeletes until WP2.6 implements soft-delete handling, otherwise
-    // DELETE would permanently delete records in silence.
-    if (server.resource.softDeletes !== undefined) {
-      report(
-        name,
-        'softDeletes is not implemented yet (WP2.6); DELETE would permanently delete records',
-      );
     }
     entries.set(name, { resource: server.resource, server });
   }

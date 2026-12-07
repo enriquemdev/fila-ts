@@ -68,7 +68,7 @@ export class FilaRelationsService {
     const target = this.runtime(manager.resource);
 
     // Parent scope first (404), then parent `view` (403): the policy never reveals an out-of-scope
-    // parent (docs/protocol.md §12.5, §16).
+    // parent (docs/protocol.md §12.5, §16). Trashed parents are accepted (§18.5), like `GET /:id`.
     const parentScope = await this.scope(runtime, call, 'get');
     const parentRow = await delegateOf(this.moduleOptions.prisma, runtime).findFirst({
       where: andWhere(parentScope, { id }),
