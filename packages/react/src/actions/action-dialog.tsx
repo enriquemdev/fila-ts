@@ -22,11 +22,9 @@ import {
   type FormRuleNodes,
   flattenSchema,
   getRecordAbilities,
-  isEmptyFormValue,
-  REQUIRED_MESSAGE,
+  type ObjectSchema,
   splitActionErrors,
 } from '@fila-ts/core';
-import { zodResolver } from '@hookform/resolvers/zod';
 import { cn } from 'cn';
 import { CircleAlertIcon } from 'lucide-react';
 import {
@@ -43,6 +41,7 @@ import { toast } from 'sonner';
 import { isFilaHttpError } from '../data/errors.ts';
 import { FormFieldRenderer } from '../form/form-field-renderer.tsx';
 import { createDefaultValues, type FormValues } from '../form/form-values.ts';
+import { createFormRulesResolver, type FormRulesSnapshot } from '../form/rules-resolver.ts';
 import { useAbilities } from '../panel/abilities.tsx';
 import { formNodeVisibility, resolveClientFormState } from '../schema/form-state.ts';
 import { isWizardSchema, SchemaRenderer } from '../schema/schema-renderer.tsx';
@@ -293,12 +292,20 @@ function ActionFormDialog({
     return values;
   }, [virtual, definition, record, can, fieldNames]);
 
+  // The same rule-aware resolver as `ResourceForm` (WP2.4 review F3): a stale invalid value in a
+  // hidden or disabled field never blocks the submit; `Required` and `Invalid option` like the server.
+  const rulesRef = useRef<FormRulesSnapshot>({ record, can });
+  rulesRef.current = { record, can };
   const resolver = useMemo<Resolver<FormValues>>(
     () =>
-      zodResolver(definition.form as never, undefined, {
-        raw: true,
-      }) as unknown as Resolver<FormValues>,
-    [definition.form],
+      createFormRulesResolver({
+        nodes: nodes as FormRuleNodes,
+        operation: 'action',
+        schema: definition.form as ObjectSchema,
+        defaultsSchema: definition.form as ObjectSchema,
+        read: () => rulesRef.current,
+      }),
+    [nodes, definition.form],
   );
   const form = useForm<FormValues>({ resolver, defaultValues });
   const {
@@ -307,7 +314,6 @@ function ActionFormDialog({
     setError,
     setFocus,
     trigger,
-    getValues,
     getFieldState,
     formState: { isSubmitting, errors },
   } = form;
@@ -367,20 +373,13 @@ function ActionFormDialog({
   const onSubmit = handleSubmit(
     async (values) => {
       setFormErrors([]);
-      let firstRequired: string | null = null;
+      // `values` passed the rules resolver: only writable fields are sent (the server drops the
+      // others anyway, §14.2).
       const data: Record<string, unknown> = {};
       for (const field of stateRef.current.fields) {
-        // Only writable fields are sent: the server drops the others anyway (§14.2).
-        if (!field.writable) continue;
-        if (Object.hasOwn(values, field.name)) data[field.name] = values[field.name];
-        if (field.required && isEmptyFormValue(values[field.name])) {
-          setError(field.name, { type: 'required', message: REQUIRED_MESSAGE });
-          firstRequired ??= field.name;
+        if (field.writable && Object.hasOwn(values, field.name)) {
+          data[field.name] = values[field.name];
         }
-      }
-      if (firstRequired !== null) {
-        revealField(firstRequired);
-        return;
       }
       try {
         await onRun(data);
@@ -408,24 +407,15 @@ function ActionFormDialog({
       });
       const names = active.map((leaf) => leaf.name);
       if (names.length === 0) return true;
-      const valid = await trigger(names);
-      const current = getValues();
-      let failed: string | null = null;
-      for (const leaf of active) {
-        const field = stateRef.current.byName.get(leaf.name);
-        if (field?.required && isEmptyFormValue(current[leaf.name])) {
-          setError(leaf.name, { type: 'required', message: REQUIRED_MESSAGE });
-          failed ??= leaf.name;
-        }
-      }
-      if (!valid || failed !== null) {
-        const target = failed ?? names.find((name) => Boolean(getFieldState(name).error));
+      // The resolver checks zod, `Required` and `Invalid option` of the step's writable fields.
+      if (!(await trigger(names))) {
+        const target = names.find((name) => Boolean(getFieldState(name).error));
         if (target) revealField(target);
         return false;
       }
       return true;
     },
-    [getFieldState, getValues, revealField, setError, trigger],
+    [getFieldState, revealField, trigger],
   );
 
   const handleFormSubmit = (event: FormEvent<HTMLFormElement>) => {
