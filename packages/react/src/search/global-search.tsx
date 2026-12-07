@@ -1,0 +1,362 @@
+'use client';
+
+/**
+ * Global search command palette (`Cmd+K` / `Ctrl+K`, WP2.6, docs/protocol.md §17):
+ *
+ * - Mounted in the top bar by `PanelLayout` whenever at least one resource declares `globalSearch`
+ *   and is listable (`viewAny`).
+ * - Fetches `GET /_search?q=…` through the data provider's `custom()`, only once the trimmed query
+ *   reaches `MIN_GLOBAL_SEARCH_LENGTH` (2) characters, and validates the response with
+ *   `globalSearchResponseSchema`.
+ * - Full keyboard navigation (`ArrowDown`/`ArrowUp`, `Enter` to open the record's show page,
+ *   `Escape` to close).
+ */
+import {
+  GLOBAL_SEARCH_PATH,
+  type GlobalSearchGroup,
+  type GlobalSearchResult,
+  globalSearchResponseSchema,
+  MIN_GLOBAL_SEARCH_LENGTH,
+  serializeGlobalSearchQuery,
+} from '@fila-ts/core';
+import { useDataProvider, useGo } from '@refinedev/core';
+import { useQuery } from '@tanstack/react-query';
+import { cn } from 'cn';
+import { SearchIcon, XIcon } from 'lucide-react';
+import {
+  type KeyboardEvent,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { clientError } from '../data/errors.ts';
+import { boundSearch } from '../data/list-query.ts';
+import { useAbilities } from '../panel/abilities.tsx';
+import { useFilaPanel } from '../panel/context.ts';
+import { boundSearchInput } from '../table/bound-input.ts';
+import { useDebouncedInput } from '../table/use-debounced-input.ts';
+import { Button } from '../ui/button.tsx';
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../ui/dialog.tsx';
+import { Kbd } from '../ui/kbd.tsx';
+import { Spinner } from '../ui/spinner.tsx';
+
+export interface GlobalSearchProps {
+  /** Placeholder text inside the search input. Default `"Search…"`. */
+  placeholder?: string;
+  /** Accessible label for the dialog and trigger. Default `"Search"`. */
+  label?: string;
+  className?: string;
+}
+
+interface FlatResult {
+  readonly key: string;
+  readonly optionId: string;
+  readonly resource: string;
+  readonly result: GlobalSearchResult;
+}
+
+/** Command-palette global search (`⌘K` / `Ctrl+K`) wired to `GET /_search` and `FilaPanel`. */
+export function GlobalSearch({
+  placeholder = 'Search…',
+  label = 'Search',
+  className,
+}: GlobalSearchProps) {
+  const panel = useFilaPanel();
+  const abilities = useAbilities();
+  const dataProvider = useDataProvider();
+  const go = useGo();
+  const listboxId = useId();
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const enabled = useMemo(
+    () =>
+      panel.resources.some(
+        (resource) =>
+          resource.globalSearch !== undefined && abilities.allows(resource.name, 'viewAny'),
+      ),
+    [panel.resources, abilities],
+  );
+
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const [resetToken, setResetToken] = useState(0);
+  const [activeIndex, setActiveIndex] = useState(0);
+
+  const normalize = useCallback((raw: string) => boundSearch(raw, true) ?? '', []);
+  const { draft, setDraft, flush } = useDebouncedInput(query, setQuery, {
+    delay: 200,
+    normalize,
+    resetToken,
+  });
+
+  const handleOpenChange = useCallback((next: boolean) => {
+    setOpen(next);
+    if (!next) {
+      setQuery('');
+      setActiveIndex(0);
+      setResetToken((token) => token + 1);
+    }
+  }, []);
+
+  // Global Cmd+K / Ctrl+K shortcut.
+  useEffect(() => {
+    if (!enabled) return;
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (
+        event.defaultPrevented ||
+        event.altKey ||
+        event.shiftKey ||
+        !(event.metaKey || event.ctrlKey) ||
+        event.key.toLowerCase() !== 'k'
+      ) {
+        return;
+      }
+      event.preventDefault();
+      handleOpenChange(!open);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [enabled, open, handleOpenChange]);
+
+  // Focus the search input whenever the palette opens.
+  useEffect(() => {
+    if (!open) return;
+    queueMicrotask(() => inputRef.current?.focus());
+  }, [open]);
+
+  const trimmed = query.trim();
+  const ready = open && trimmed.length >= MIN_GLOBAL_SEARCH_LENGTH;
+
+  const searchQuery = useQuery<readonly GlobalSearchGroup[]>({
+    queryKey: ['fila-ts', 'global-search', trimmed],
+    enabled: ready,
+    retry: false,
+    staleTime: 10_000,
+    queryFn: async ({ signal }) => {
+      const provider = dataProvider();
+      if (typeof provider.custom !== 'function') {
+        throw clientError('invalid_request', 'The data provider has no custom()');
+      }
+      const { data: body } = await provider.custom({
+        url: GLOBAL_SEARCH_PATH,
+        method: 'get',
+        query: serializeGlobalSearchQuery(trimmed),
+        meta: { signal },
+      });
+      const parsed = globalSearchResponseSchema.safeParse(body);
+      if (!parsed.success) {
+        throw clientError('invalid_response', 'The API returned an invalid search response');
+      }
+      return parsed.data.data;
+    },
+  });
+
+  const groups = ready ? (searchQuery.data ?? []) : [];
+  const flat = useMemo<readonly FlatResult[]>(() => {
+    const items: FlatResult[] = [];
+    for (const group of groups) {
+      for (const result of group.results) {
+        const key = `${group.resource}:${String(result.id)}`;
+        items.push({
+          key,
+          optionId: `${listboxId}-opt-${items.length}`,
+          resource: group.resource,
+          result,
+        });
+      }
+    }
+    return items;
+  }, [groups, listboxId]);
+
+  const clampedIndex = flat.length === 0 ? -1 : Math.min(activeIndex, flat.length - 1);
+
+  const selectItem = useCallback(
+    (item: FlatResult) => {
+      const target = panel.resourcesByName.get(item.resource);
+      if (!target) return;
+      const parsedId = target.id.parse(String(item.result.id));
+      const href = parsedId.ok ? panel.urls.show(target, parsedId.value) : panel.urls.list(target);
+      handleOpenChange(false);
+      go({ to: href, type: 'push' });
+    },
+    [panel, go, handleOpenChange],
+  );
+
+  const onInputKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'ArrowDown') {
+      if (flat.length === 0) return;
+      event.preventDefault();
+      setActiveIndex((prev) => (prev + 1) % flat.length);
+      return;
+    }
+    if (event.key === 'ArrowUp') {
+      if (flat.length === 0) return;
+      event.preventDefault();
+      setActiveIndex((prev) => (prev <= 0 ? flat.length - 1 : prev - 1));
+      return;
+    }
+    if (event.key === 'Enter') {
+      if (clampedIndex >= 0 && flat[clampedIndex]) {
+        event.preventDefault();
+        selectItem(flat[clampedIndex]);
+      } else {
+        flush(draft);
+      }
+    }
+  };
+
+  if (!enabled) return null;
+
+  const activeOptionId = clampedIndex >= 0 ? flat[clampedIndex]?.optionId : undefined;
+  const draftTooShort = draft.trim().length < MIN_GLOBAL_SEARCH_LENGTH;
+
+  let optionCursor = 0;
+
+  return (
+    <>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        onClick={() => handleOpenChange(true)}
+        className={cn('h-8 gap-2 text-muted-foreground sm:w-52 sm:justify-between', className)}
+      >
+        <span className="flex items-center gap-1.5">
+          <SearchIcon aria-hidden className="size-3.5" />
+          <span className="sr-only sm:not-sr-only">{label}</span>
+        </span>
+        <Kbd aria-hidden className="hidden sm:inline-flex">
+          ⌘K
+        </Kbd>
+      </Button>
+
+      <Dialog open={open} onOpenChange={handleOpenChange}>
+        <DialogContent showCloseButton={false} className="gap-0 overflow-hidden p-0 sm:max-w-lg">
+          <DialogTitle className="sr-only">Global search</DialogTitle>
+          <DialogDescription className="sr-only">
+            Search across records and press Enter to open a result.
+          </DialogDescription>
+          <div className="flex items-center gap-2 border-b border-border px-3 py-2.5">
+            <SearchIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+            <input
+              ref={inputRef}
+              type="search"
+              role="combobox"
+              aria-label="Global search"
+              aria-expanded={ready && flat.length > 0}
+              aria-controls={listboxId}
+              aria-activedescendant={activeOptionId}
+              aria-autocomplete="list"
+              placeholder={placeholder}
+              value={draft}
+              onChange={(event) => {
+                setActiveIndex(0);
+                setDraft(boundSearchInput(event.target.value));
+              }}
+              onKeyDown={onInputKeyDown}
+              className="flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+            />
+            {searchQuery.isFetching && <Spinner aria-hidden className="size-4 shrink-0" />}
+            {draft !== '' && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                aria-label="Clear search"
+                onClick={() => {
+                  flush('');
+                  setActiveIndex(0);
+                  inputRef.current?.focus();
+                }}
+              >
+                <XIcon aria-hidden />
+              </Button>
+            )}
+          </div>
+
+          <div
+            id={listboxId}
+            role="listbox"
+            aria-label="Search results"
+            className="max-h-80 overflow-y-auto p-2"
+          >
+            {draftTooShort ? (
+              <p className="px-3 py-6 text-center text-muted-foreground text-sm">
+                Type at least {MIN_GLOBAL_SEARCH_LENGTH} characters to search…
+              </p>
+            ) : searchQuery.isError ? (
+              <p role="alert" className="px-3 py-6 text-center text-destructive text-sm">
+                Search failed. Please try again.
+              </p>
+            ) : !ready || (searchQuery.isPending && flat.length === 0) ? (
+              <p role="status" className="px-3 py-6 text-center text-muted-foreground text-sm">
+                Searching…
+              </p>
+            ) : flat.length === 0 ? (
+              <p role="status" className="px-3 py-6 text-center text-muted-foreground text-sm">
+                No results found.
+              </p>
+            ) : (
+              <div className="flex flex-col gap-2">
+                {groups.map((group) => {
+                  const groupHeadingId = `${listboxId}-group-${group.resource}`;
+                  return (
+                    // biome-ignore lint/a11y/useSemanticElements: ARIA listbox option groups require role="group" inside role="listbox".
+                    <div
+                      key={group.resource}
+                      role="group"
+                      aria-labelledby={groupHeadingId}
+                      className="flex flex-col gap-0.5"
+                    >
+                      <div
+                        id={groupHeadingId}
+                        className="px-2 py-1 font-medium text-muted-foreground text-xs"
+                      >
+                        {group.label}
+                      </div>
+                      {group.results.map((result) => {
+                        const index = optionCursor++;
+                        const item = flat[index] as FlatResult;
+                        const active = index === clampedIndex;
+                        const detailEntries = Object.entries(result.details);
+                        return (
+                          <button
+                            key={item.key}
+                            id={item.optionId}
+                            type="button"
+                            role="option"
+                            aria-selected={active}
+                            onMouseEnter={() => setActiveIndex(index)}
+                            onClick={() => selectItem(item)}
+                            className={cn(
+                              'flex w-full flex-col gap-0.5 rounded-md px-2.5 py-2 text-left text-sm transition-colors outline-none',
+                              active ? 'bg-accent text-accent-foreground' : 'hover:bg-accent/50',
+                            )}
+                          >
+                            <span className="truncate font-medium">{result.title}</span>
+                            {detailEntries.length > 0 && (
+                              <span className="flex flex-wrap gap-x-3 gap-y-0.5 text-muted-foreground text-xs">
+                                {detailEntries.map(([detailKey, detailValue]) => (
+                                  <span key={detailKey} className="truncate">
+                                    {detailKey}: {detailValue}
+                                  </span>
+                                ))}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}

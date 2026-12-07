@@ -27,7 +27,7 @@ import {
   PlusIcon,
 } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { isBulkActionAllowed, isRecordActionAllowed } from '../actions/action-access.ts';
+import { isBulkActionAllowed, isRecordActionAllowed, isTrashed } from '../actions/action-access.ts';
 import { ActionButton, ResourceListActions, useCanCreate } from '../actions/action-buttons.tsx';
 import { useActionHost } from '../actions/action-dialog.tsx';
 import { isFilaHttpError } from '../data/errors.ts';
@@ -207,8 +207,24 @@ export function ResourceTable({
           ),
     [resource, abilities, effectiveReadOnly],
   );
-  const canBulkDelete = bulkActions.some((descriptor) => descriptor.builtin === 'delete');
-  const customBulkActions = bulkActions.filter((descriptor) => descriptor.builtin === undefined);
+  // Filter bulk actions by `appliesTo` against the currently selected rows (active vs trashed).
+  const visibleBulkActions = useMemo(() => {
+    if (!resource.softDeletes) return bulkActions;
+    const selectedRows = rows.filter(
+      (row) => row.id !== undefined && rowSelection[rowKey(row.id as RecordId)],
+    );
+    const hasActive = selectedRows.some((row) => !isTrashed(resource, row));
+    const hasTrashed = selectedRows.some((row) => isTrashed(resource, row));
+    return bulkActions.filter((descriptor) => {
+      if (descriptor.appliesTo === 'active') return hasActive;
+      if (descriptor.appliesTo === 'trashed') return hasTrashed;
+      return true;
+    });
+  }, [resource, bulkActions, rows, rowSelection]);
+  const canBulkDelete = visibleBulkActions.some((descriptor) => descriptor.builtin === 'delete');
+  const actionBulkButtons = visibleBulkActions.filter(
+    (descriptor) => descriptor.builtin !== 'delete',
+  );
   // Without any bulk action there is nothing to select for (e.g. a read-only role or manager).
   const selectable = !effectiveReadOnly && bulkActions.length > 0;
   const showActionsColumn = rowActions.length > 0;
@@ -233,6 +249,7 @@ export function ResourceTable({
   const filtering =
     state.search.trim() !== '' ||
     state.queryBuilder !== undefined ||
+    (state.trashed !== undefined && state.trashed !== 'without') ||
     Object.values(state.filters).some((value) => !isEmptyFilterUiValue(value));
   const reset = useCallback(
     () => setState({ ...defaultTableQuery(resource), perPage: state.perPage, sort: state.sort }),
@@ -340,6 +357,8 @@ export function ResourceTable({
               onRequest={() => setDeleting({ id, title })}
             />
           );
+        case 'restore':
+        case 'forceDelete':
         case undefined:
           return (
             <ActionButton
@@ -351,7 +370,6 @@ export function ResourceTable({
             />
           );
         default:
-          // restore / forceDelete arrive with soft deletes (WP2.6).
           return null;
       }
     };
@@ -437,23 +455,31 @@ export function ResourceTable({
       </TableRow>
     ));
   } else {
-    body = reactTable.getRowModel().rows.map((row) => (
-      <TableRow key={row.id} data-state={row.getIsSelected() ? 'selected' : undefined}>
-        {row.getVisibleCells().map((cell) => {
-          const meta = cell.column.columnDef.meta as
-            | { align?: 'start' | 'center' | 'end' }
-            | undefined;
-          return (
-            <TableCell
-              key={cell.id}
-              className={cn(ALIGN[meta?.align ?? 'start'], cell.column.id === '$select' && 'w-8')}
-            >
-              {flexRender(cell.column.columnDef.cell, cell.getContext())}
-            </TableCell>
-          );
-        })}
-      </TableRow>
-    ));
+    body = reactTable.getRowModel().rows.map((row) => {
+      const trashed = isTrashed(resource, row.original);
+      return (
+        <TableRow
+          key={row.id}
+          data-state={row.getIsSelected() ? 'selected' : undefined}
+          data-trashed={trashed ? 'true' : undefined}
+          className={cn(trashed && 'opacity-70')}
+        >
+          {row.getVisibleCells().map((cell) => {
+            const meta = cell.column.columnDef.meta as
+              | { align?: 'start' | 'center' | 'end' }
+              | undefined;
+            return (
+              <TableCell
+                key={cell.id}
+                className={cn(ALIGN[meta?.align ?? 'start'], cell.column.id === '$select' && 'w-8')}
+              >
+                {flexRender(cell.column.columnDef.cell, cell.getContext())}
+              </TableCell>
+            );
+          })}
+        </TableRow>
+      );
+    });
   }
 
   const empty = !initialLoading && !query.isError && rows.length === 0 && total === 0;
@@ -481,6 +507,10 @@ export function ResourceTable({
         onFilterChange={setFilter}
         queryBuilder={state.queryBuilder}
         onQueryBuilderChange={setQueryBuilder}
+        trashed={state.trashed ?? 'without'}
+        onTrashedChange={(trashed) =>
+          update({ trashed: trashed === 'without' ? undefined : trashed })
+        }
         onReset={reset}
         locale={locale}
       />
@@ -492,7 +522,7 @@ export function ResourceTable({
           onDeleted={controller.clearSelection}
           canDelete={canBulkDelete}
         >
-          {customBulkActions.map((descriptor) => (
+          {actionBulkButtons.map((descriptor) => (
             <ActionButton
               key={descriptor.name}
               descriptor={descriptor}

@@ -57,6 +57,7 @@ export {
   type ListQueryWarning,
   type ResolvedListQuery,
   type ToListQueryParams,
+  TRASHED_FILTER_FIELD,
   toListQuery,
 } from './data/list-query.ts';
 export { createFilaQueryClient, filaQueryClientConfig } from './data/query-client.ts';
@@ -252,6 +253,8 @@ export {
   type SchemaWizardController,
   type SchemaWizardProps,
 } from './schema/schema-wizard.tsx';
+// ── Global search (WP2.6): Cmd+K command palette in the top bar ─────────────────────────────────
+export { GlobalSearch, type GlobalSearchProps } from './search/global-search.tsx';
 // ── Table (WP1.5): ResourceTable, the default list view ──────────────────────────────────────────
 export { ColumnCell, type ColumnCellProps } from './table/column-cell.tsx';
 export {

@@ -344,7 +344,9 @@ export function createFilaDataProvider(options: FilaDataProviderOptions): FilaDa
       ids: BaseKey[];
       meta?: MetaQuery;
     }) {
-      const codec = resources.get(resource)?.id;
+      const resourceDef = resources.get(resource);
+      const codec = resourceDef?.id;
+      const trashed = resourceDef?.softDeletes ? ('with' as const) : undefined;
       const keyOf = (value: unknown): string => {
         if (codec) {
           const parsed = codec.filterSchema.safeParse(value);
@@ -362,6 +364,7 @@ export function createFilaDataProvider(options: FilaDataProviderOptions): FilaDa
             page: 1,
             perPage: MAX_PER_PAGE,
             filters: [{ field: 'id', operator: 'in', value: chunk }],
+            ...(trashed ? { trashed } : {}),
           }),
           meta,
         ),
