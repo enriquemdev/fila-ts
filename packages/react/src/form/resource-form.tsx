@@ -72,6 +72,7 @@ import {
   recordToFormValues,
   resolveFieldMeta,
 } from './form-values.ts';
+import { passwordPlan, preparePasswordValues, withConfirmationKeys } from './password-values.ts';
 import { DEFAULT_UNSAVED_CHANGES_MESSAGE, useUnsavedChangesGuard } from './use-unsaved-changes.ts';
 
 /** What the rule-aware resolver needs from the latest render (read through a ref). */
@@ -187,9 +188,23 @@ export function ResourceForm({
   className,
 }: ResourceFormProps) {
   const urls = useFilaUrls();
+  // Password confirmations (§19.2) are form values too: server errors map onto them.
+  const passwords = useMemo(
+    () =>
+      passwordPlan(
+        resource.form.fields,
+        resource.form.schema,
+        action === 'create' ? resource.input : resource.update,
+      ),
+    [action, resource],
+  );
   const fieldNames = useMemo(
-    () => resource.form.fields.map((field) => field.name),
-    [resource.form.fields],
+    () =>
+      withConfirmationKeys(
+        resource.form.fields.map((field) => field.name),
+        passwords,
+      ),
+    [resource.form.fields, passwords],
   );
   const fieldNameSet = useMemo(() => new Set(fieldNames), [fieldNames]);
   const { setWarnWhen } = useWarnAboutChange();
@@ -333,14 +348,21 @@ export function ResourceForm({
       const blocked = new Set(
         state.fields.filter((field) => !field.writable).map((field) => field.name),
       );
-      const submitted: FormValues = {};
+      const writable: FormValues = {};
       for (const key of Object.keys(values)) {
-        if (!blocked.has(key)) submitted[key] = values[key];
+        if (!blocked.has(key)) writable[key] = values[key];
       }
+      // Empty passwords are not sent; confirmations are checked, and sent only to a server that
+      // checks them (docs/protocol.md §19.2).
+      const prepared = preparePasswordValues(writable, passwords, blocked);
+      const submitted = prepared.values;
       const result = await validate(submitted, context, options);
       const errors: Record<string, unknown> = {};
       for (const [path, error] of Object.entries(result.errors)) {
         if (!blocked.has(rootField(path))) errors[path] = error;
+      }
+      for (const [key, message] of Object.entries(prepared.errors)) {
+        errors[key] ??= { type: 'validate', message } satisfies FieldError;
       }
       for (const field of state.fields) {
         if (!field.writable || errors[field.name] !== undefined) continue;
@@ -372,7 +394,7 @@ export function ResourceForm({
       }
       return { values: submitted, errors: {} };
     };
-  }, [action, resource]);
+  }, [action, resource, passwords]);
 
   // Feed loaded server values via RHF `values` + `keepDirtyValues` + `keepDirty`: establishes
   // clean baselines on load, updates unmodified fields on background refetch without clobbering
@@ -654,9 +676,12 @@ export function ResourceForm({
   // The resolver checks zod and the rules (`required`, `options`) of the step's writable fields.
   const validateWizardStep = useCallback(
     async (leaves: readonly FormField[]): Promise<boolean> => {
-      const stepNames = leaves
-        .filter((leaf) => clientFormStateRef.current?.byName.get(leaf.name)?.writable !== false)
-        .map((leaf) => leaf.name);
+      const stepNames = withConfirmationKeys(
+        leaves
+          .filter((leaf) => clientFormStateRef.current?.byName.get(leaf.name)?.writable !== false)
+          .map((leaf) => leaf.name),
+        passwords,
+      );
       if (stepNames.length === 0) return true;
       if (await trigger(stepNames)) return true;
       const target = stepNames.find((name) => Boolean(getFieldState(name).error));
@@ -666,7 +691,7 @@ export function ResourceForm({
       }
       return false;
     },
-    [getFieldState, requestReveal, trigger],
+    [getFieldState, passwords, requestReveal, trigger],
   );
 
   /** Runs a field's `afterStateUpdated` after the user changes it (UI only, docs/protocol.md §14.3). */

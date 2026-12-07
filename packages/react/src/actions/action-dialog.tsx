@@ -43,6 +43,12 @@ import { toast } from 'sonner';
 import { isFilaHttpError } from '../data/errors.ts';
 import { FormFieldRenderer } from '../form/form-field-renderer.tsx';
 import { createDefaultValues, type FormValues } from '../form/form-values.ts';
+import {
+  emptyPasswordValues,
+  passwordPlan,
+  preparePasswordValues,
+  withConfirmationKeys,
+} from '../form/password-values.ts';
 import { useAbilities } from '../panel/abilities.tsx';
 import { formNodeVisibility, resolveClientFormState } from '../schema/form-state.ts';
 import { isWizardSchema, SchemaRenderer } from '../schema/schema-renderer.tsx';
@@ -271,7 +277,18 @@ function ActionFormDialog({
   const { descriptor, target } = request;
   const virtual = useMemo(() => formResource(resource, definition), [resource, definition]);
   const nodes = virtual.form.schema;
-  const fieldNames = useMemo(() => virtual.form.fields.map((field) => field.name), [virtual]);
+  const passwords = useMemo(
+    () => passwordPlan(virtual.form.fields, nodes, definition.form as AnyResource['input']),
+    [virtual, nodes, definition.form],
+  );
+  const fieldNames = useMemo(
+    () =>
+      withConfirmationKeys(
+        virtual.form.fields.map((field) => field.name),
+        passwords,
+      ),
+    [virtual, passwords],
+  );
   const record = target.kind === 'row' ? (target.record as AnyValues | undefined) : undefined;
   const abilities = useAbilities().forResource(resource.name);
   const can = useMemo(
@@ -290,16 +307,33 @@ function ActionFormDialog({
     } catch {
       // `fillForm` is UI only: a throwing one leaves the defaults.
     }
-    return values;
-  }, [virtual, definition, record, can, fieldNames]);
+    // Passwords and their confirmations are never prefilled (§19.2), not even by `fillForm`.
+    return { ...values, ...emptyPasswordValues(passwords) };
+  }, [virtual, definition, record, can, fieldNames, passwords]);
 
-  const resolver = useMemo<Resolver<FormValues>>(
-    () =>
-      zodResolver(definition.form as never, undefined, {
-        raw: true,
-      }) as unknown as Resolver<FormValues>,
-    [definition.form],
-  );
+  const resolver = useMemo<Resolver<FormValues>>(() => {
+    const validate = zodResolver(definition.form as never, undefined, {
+      raw: true,
+    }) as unknown as Resolver<FormValues>;
+    if (passwords.passwords.length === 0) return validate;
+    // Empty passwords are not sent; confirmations are checked, and sent only when the action's
+    // form declares them (the server checks them too, docs/protocol.md §19.2).
+    return async (values, context, options) => {
+      const blocked = new Set(
+        stateRef.current.fields.filter((field) => !field.writable).map((field) => field.name),
+      );
+      const prepared = preparePasswordValues(values, passwords, blocked);
+      const result = await validate(prepared.values, context, options);
+      const errors: Record<string, unknown> = { ...result.errors };
+      for (const [key, message] of Object.entries(prepared.errors)) {
+        errors[key] ??= { type: 'validate', message };
+      }
+      if (Object.keys(errors).length > 0) {
+        return { values: {}, errors: errors as typeof result.errors };
+      }
+      return { values: prepared.values, errors: {} };
+    };
+  }, [definition.form, passwords]);
   const form = useForm<FormValues>({ resolver, defaultValues });
   const {
     control,
@@ -378,6 +412,12 @@ function ActionFormDialog({
           firstRequired ??= field.name;
         }
       }
+      // A server-checked confirmation goes with its password (the resolver kept it only then).
+      for (const { field, key, server } of passwords.confirmations) {
+        if (server && Object.hasOwn(data, field) && Object.hasOwn(values, key)) {
+          data[key] = values[key];
+        }
+      }
       if (firstRequired !== null) {
         revealField(firstRequired);
         return;
@@ -406,7 +446,10 @@ function ActionFormDialog({
         const field = stateRef.current.byName.get(leaf.name);
         return field ? field.writable : true;
       });
-      const names = active.map((leaf) => leaf.name);
+      const names = withConfirmationKeys(
+        active.map((leaf) => leaf.name),
+        passwords,
+      );
       if (names.length === 0) return true;
       const valid = await trigger(names);
       const current = getValues();
@@ -425,7 +468,7 @@ function ActionFormDialog({
       }
       return true;
     },
-    [getFieldState, getValues, revealField, setError, trigger],
+    [getFieldState, getValues, passwords, revealField, setError, trigger],
   );
 
   const handleFormSubmit = (event: FormEvent<HTMLFormElement>) => {
