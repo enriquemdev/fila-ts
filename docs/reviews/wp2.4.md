@@ -231,3 +231,27 @@ Playwright **56/56**. La reescritura e2e de `apps/example-web/tsconfig.json` se 
 
 Limpieza: el API manual (PID propio) se paró; `apps/example-api/.env` es local e ignorado por git; las BD
 `fila_dev_rv24` y `fila_test_rv24` se conservan para la lane de arreglo.
+
+---
+
+## Fixes (wp/2.12)
+
+Rama `wp/2.12-review-fixes` (sin merge). Todos los `it.fails` de esta revisión pasan a `it`.
+
+| Hallazgo | Arreglo | Commit | Tests |
+|---|---|---|---|
+| F1 (Serious) | `applyFormRules` itera sobre el **conjunto bloqueado**: cada pasada revierte solo los campos bloqueados en ese momento a partir de los valores del cuerpo (un campo que vuelve a ser escribible recupera su valor); para cuando el conjunto se repite. Un ciclo (o la cota `2·campos + 2`) falla cerrado con la unión de los conjuntos del ciclo, ampliada hasta que no queda un campo no escribible fuera; esos campos se informan `disabled` y no escribibles. | `331afcf` | Los 4 `F1` de `form-rules.review-wp2.4.test.ts` y el F1 HTTP de `fila-form-rules.review-wp2.4.e2e-spec.ts` → `it`. Nuevos en `form-rules.test.ts`: valor devuelto en edit, ciclo de 2 y de 3, `required` del dependiente, y 300 grafos de reglas aleatorios (semilla fija) con las dos invariantes (escribible ⇒ en `data`; descartado ⇒ no escribible) y determinismo. Los 7 fallan con el motor anterior. |
+| F2 (Serious) | `validateWrite` pasa a las reglas solo las claves que acepta el schema de escritura (`writeSchemaKeys(input/update)`; un schema `loose`/`catchall` no se filtra); el resto sigue yendo al schema (un `strictObject` las sigue rechazando) pero ninguna closure las lee. En edit, un campo del form fuera de `update` no es escribible (`canWriteField`), como en la UI; el cliente hace lo mismo (`formCanWriteField`). | `b2ac3e2` (servidor), `223f526` (cliente) | F2 HTTP → `it`; nuevos: clave no tipada en create (`status` vía cast) y "PATCH conserva el cliente guardado"; `writeSchemaKeys` en core; `formCanWriteField` en react. |
+| F3 (Serious) | Resolver compartido `createFormRulesResolver` (`packages/react/src/form/rules-resolver.ts`) usado por `ResourceForm` y por el modal de actions: zod solo sobre los escribibles, errores de no escribibles descartados, `Required` e `Invalid option` como el servidor. | `223f526` | `action-dialog.review-wp2.4.test.tsx` F3 → `it`; `rules-resolver.test.ts` (6). |
+| M1 (Minor) | Las dos ramas ahora viven en el resolver compartido y tienen test: merge con `record` en edit y `options` estáticas solo si el valor cambió. Las dos mutaciones de la revisión hacen fallar un test. | `223f526` | `rules-resolver.test.ts` "M1 a", "M1 b". |
+| M2 (Minor) | §14.2 describe el punto fijo sobre el conjunto bloqueado, el fallo cerrado de ciclos y las invariantes, y el filtro por schema de escritura; §14.3 dice qué devuelve `get()` en el servidor (crudo para claves del schema, guardado para las demás en edit, revertido para los no escribibles) y recomienda `record` para el estado guardado. `usage.md` lo resume. | `f6fd5c7` | — |
+| N1 (Nit) | Los defaults para las reglas se leen de la definición zod (`default`/`prefault`, a través de `optional`/`nullable`/`readonly` y del lado de entrada de un `pipe`): un `.catch()` ya no cuenta y un `.default(v).transform(f)` cuenta como `v`. Un default función se sigue calculando en cada extremo: documentado (§14.3). | `331afcf` | 3 tests "schema defaults for the rules (N1)". |
+| N2 (Nit) | Resuelto con el resolver de F3 (el modal comprueba `Invalid option`). | `223f526` | `rules-resolver.test.ts` "action: checks Invalid option". |
+| N3 (Nit) | Timeout de 20 s y `waitFor` de 5 s en los dos tests largos de `resource-form.test.tsx`. | `b16223e` | — |
+
+Abierto: nada de esta revisión.
+
+Cambios de comportamiento para consumidores:
+- (No rompe) Un `PATCH`/`POST` que antes perdía en silencio un valor de un campo escribible (F1) ahora lo guarda; un form con reglas que se ocultan en ciclo devuelve esos campos como no escribibles (antes, escribibles sin valor).
+- (Puede romper) Una closure que leía con `get()` una clave que el schema de escritura descarta ya no ve el valor del cuerpo (F2): en edit ve el guardado, en create `undefined`. Un campo del form que no está en `update` es no escribible en edit también para las reglas (sus dependientes ven el valor guardado).
+- (Puede romper) Un default `.catch()` ya no cuenta como default para las reglas, y un `.default().transform()` cuenta con su valor de entrada.

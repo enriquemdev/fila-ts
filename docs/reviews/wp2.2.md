@@ -261,3 +261,39 @@ marca como fallo y M3 no corre.
 ---
 
 Reviewer: independent review lane.
+
+---
+
+## Fixes (wp/2.12)
+
+Rama `wp/2.12-review-fixes` (sin merge). Todos los `it.fails`/`test.fail` de esta revisión pasan a
+`it`/`test` (M2 y M3 de Playwright juntos, el `describe` es serial).
+
+| Hallazgo | Arreglo | Commit | Tests |
+|---|---|---|---|
+| S1 (Serious) | El scope (`operation: 'action'`) se evalúa en **todos** los kinds, header incluido (un scope que lanza rechaza la action), y todo handler recibe `ctx.scope` (tipado con el nuevo tercer parámetro `TWhere` de `ActionHandlers`). `exportSummary` del ejemplo y `usage.md` filtran con `where: scope ?? {}`. | `12cb8d1` | Los 2 `S1` de `fila-actions.review-wp2.2.e2e-spec.ts` → `it`; nuevo "row and bulk handlers receive the scope too"; tipos en `contracts.test.ts`. |
+| S2 (Serious) | La re-lectura de una row action (y de `restore` de fila) solo devuelve `record` si `can(view, registro)`; si no, se omite (como fuera del scope). Documentado en §13.4. | `12cb8d1` | `S2` → `it`. |
+| M1 (Minor) | `useActionHost` lleva las ejecuciones sin diálogo por action **y destino** (ref síncrona + estado): una segunda petición del mismo destino se ignora, y `isRunning(name, target)` da `busy` a los botones de fila (tabla y página del registro), cabecera y bulk. `running` se mantiene, marcado como obsoleto. | `51e5950` | RTL `M1` → `it`. |
+| M2 (Minor) | `useActionRunner` invalida la caché del resource tras un 403, 404 o 409 (no tras un 422). El mensaje de 403 sigue siendo el del servidor. | `51e5950` | RTL `M2` → `it`; Playwright `M2` → `test`. |
+| M3 (Minor, a11y) | El host recuerda el disparador, su fila y su tabla al pedir la action; al cerrar el diálogo (`finalFocus`) o terminar una ejecución directa, si el foco se perdió va al disparador o, si ya no está, al enlace de su fila (o a lo primero enfocable), o a la tabla (`actions/focus-return.ts`). | `51e5950` | Playwright `M3` → `test`; RTL nuevo "M3: focus moves to the row". |
+| M4 (Minor, doc) | Documentado con precisión en §13.4 y `usage.md` §Custom actions qué no heredan las escrituras de un handler (hooks, `policy.fields`, FKs por scope, "sigue en el scope", reglas del form del resource) y cómo mantener cada garantía. Sin helper `ctx.update()`: queda para Fase 3 (ver abajo). | `f6fd5c7` | — |
+| M5 (Minor) | `ctx.afterCommit(efecto)`: cola de efectos que el servicio ejecuta tras el commit, en orden y antes de la respuesta; nada corre si hay rollback; un efecto que lanza se registra en el log (`FilaActionsService`) y no cambia la respuesta. | `12cb8d1` | 3 tests e2e: orden y datos confirmados, rollback sin efectos, efecto que falla. |
+| M6 (Minor) | `packages/nest/src/module/runtime-helpers.ts` (`runtimeOf`, `policySubject`, `resourceContext`, `hookContext`, `resolveScope`, `runTransaction`, `runRecordHook`, `delegateOf`, `parseId`, `notFound`), usado por los servicios de resource, actions y relations. Mecánico: los métodos privados quedan como envoltorios y las llamadas no cambian. | `91006c2` | `runtime-helpers.test.ts` (6). |
+| N1 (Nit) | §12.2 aclara que en actions el envelope se valida antes (422 antes de 404/403, sin fuga) y el contenido de `data` después de la policy. | `f6fd5c7` | — |
+| N2 (Nit) | §13.3 documenta el aislamiento: fila y bulk `RepeatableRead`, header el de la base de datos (READ COMMITTED). | `f6fd5c7` | — |
+| N4 (Nit) | Resuelto con M1 (ejecuciones por destino). | `51e5950` | RTL nuevo "N4: a running row action only busies its own row". |
+| N8 (Nit) | `markDelivered` y `usage.md` explican por qué `where: { id }` es seguro en una row action y no en una header. | `12cb8d1`, `f6fd5c7` | — |
+
+Abierto, con motivo:
+- **M4, helper `ctx.update(data)`** que reutilice la ruta de `update` (hooks, field policy, FKs): diseño de Fase 3; tocaría `resource.service.ts`, que WP2.9 está cambiando. Hoy queda la guía de `usage.md`.
+- **N3** (cada row action evalúa `resourceAbilities` completas): coste, no corrección; un `visible` que lanza ya falla cerrado. Hacerlo perezoso toca `policy/policy.ts` (compartido); pendiente.
+- **N5** (P2002 dentro de un handler nombrado con campos del `input`): requiere distinguir en el filtro de excepciones el origen del error; bajo impacto (el modal lo muestra en el banner).
+- **N6, N7** (`findNulPath` con profundidad, mensaje duplicado de id): son de core §2, no de WP2.2; fuera del alcance de esta lane.
+- **N9** (`afterRestore` bulk cuando un `beforeRestore` restaura él mismo un registro): caso límite; sin cambio.
+- **N10** (unión de errores distinta entre actions y create/update): elegir una regla toca `resource.service.ts` (WP2.9 en curso); se deja para la lane de cierre de Fase 2.
+
+Cambios de comportamiento para consumidores:
+- (Puede romper) Un scope que lanza ahora también rechaza las header actions (antes las dejaba pasar).
+- (Puede romper) Una row action o `restore` de fila sin `view` sobre el registro ya no devuelve `record`; en la página del registro el cliente vuelve a la lista.
+- (No rompe) Contexto del handler con `scope` y `afterCommit`; `ActionHandlers`/`ActionHandler`/`ActionHandlerContext` aceptan un tercer/cuarto parámetro `TWhere` opcional (por defecto `WhereInput`). Los handlers de header que leen el resource **deben** filtrar por `scope`.
+- (No rompe) `ActionHost.isRunning(name, target)` nuevo; `ActionHost.running` obsoleto (sigue funcionando).
