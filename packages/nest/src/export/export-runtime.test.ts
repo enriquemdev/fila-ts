@@ -177,7 +177,7 @@ describe('cell formatting (§20.4)', () => {
   });
 
   it('encodes rows: header, BOM, neutralized formulas, negative numbers kept numeric', () => {
-    expect(headerRow(runtime.columns.slice(0, 2), true)).toBe('﻿Name,Status\r\n');
+    expect(headerRow(runtime.columns.slice(0, 2), true)).toBe('\uFEFFName,Status\r\n');
     expect(headerRow(runtime.columns.slice(8, 9), false)).toBe('Code\r\n');
     const row = recordRow(
       [column('name'), column('score'), column('balance'), column('nickname')],

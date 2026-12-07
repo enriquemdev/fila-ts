@@ -172,7 +172,7 @@ async function get(url: string, user = 'u') {
 /** Rows of a CSV whose cells never hold a comma, quote or line break (enough for the ids). */
 const csvIds = (text: string) =>
   text
-    .replace(/^﻿/, '')
+    .replace(/^\uFEFF/, '')
     .split('\r\n')
     .slice(1, -1)
     .map((line) => Number(line.split(',')[0]));
@@ -277,7 +277,7 @@ describe('keyset batches (batch size 4)', () => {
   it('formats relation, enum and decimal cells from one query per batch (no N+1)', async () => {
     queries.length = 0;
     const csv = await get(`${base}/export/csv?sort=id`);
-    const lines = csv.text.replace(/^﻿/, '').split('\r\n');
+    const lines = csv.text.replace(/^\uFEFF/, '').split('\r\n');
     expect(lines[0]).toBe('Id,Name,Status,Balance (EUR),Team name,Team code');
     expect(lines).toHaveLength(49);
     const batches = Math.ceil(47 / 4);
