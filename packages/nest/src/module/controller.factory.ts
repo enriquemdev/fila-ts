@@ -25,6 +25,7 @@ import {
 } from '@nestjs/common';
 import { FilaActionsService } from '../actions/actions.service.ts';
 import { FilaRelationsService } from '../relations/relations.service.ts';
+import { FilaUploadService } from '../storage/upload.service.ts';
 import { FILA_RESOURCE } from './constants.ts';
 import { FilaExceptionFilter } from './exception.filter.ts';
 import { FilaGuard } from './fila.guard.ts';
@@ -56,6 +57,7 @@ export function createResourceController(runtime: ResourceRuntime, path: string)
       readonly service: FilaResourceService,
       readonly actions: FilaActionsService,
       readonly relations: FilaRelationsService,
+      readonly uploads: FilaUploadService,
     ) {}
 
     list(request: Request, execution: ExecutionContext) {
@@ -64,6 +66,10 @@ export function createResourceController(runtime: ResourceRuntime, path: string)
 
     options(request: Request, execution: ExecutionContext, relation: string) {
       return this.service.options(name, relation, call(request, execution));
+    }
+
+    uploadUrl(request: Request, execution: ExecutionContext, field: string) {
+      return this.uploads.resolveUrl(name, field, call(request, execution));
     }
 
     relation(request: Request, execution: ExecutionContext, id: string, relation: string) {
@@ -76,6 +82,10 @@ export function createResourceController(runtime: ResourceRuntime, path: string)
 
     create(request: Request, execution: ExecutionContext, data: unknown) {
       return this.service.create(name, data, call(request, execution));
+    }
+
+    upload(request: Request, execution: ExecutionContext, field: string) {
+      return this.uploads.upload(name, field, call(request, execution));
     }
 
     update(request: Request, execution: ExecutionContext, id: string, data: unknown) {
@@ -98,9 +108,10 @@ export function createResourceController(runtime: ResourceRuntime, path: string)
   Inject(FilaResourceService)(ResourceController, undefined, 0);
   Inject(FilaActionsService)(ResourceController, undefined, 1);
   Inject(FilaRelationsService)(ResourceController, undefined, 2);
+  Inject(FilaUploadService)(ResourceController, undefined, 3);
 
   const proto = ResourceController.prototype;
-  type Method = Exclude<keyof ResourceController, 'service' | 'actions' | 'relations'>;
+  type Method = Exclude<keyof ResourceController, 'service' | 'actions' | 'relations' | 'uploads'>;
   const route = (
     method: Method,
     decorator: MethodDecorator,
@@ -119,9 +130,14 @@ export function createResourceController(runtime: ResourceRuntime, path: string)
   // without permission gets 403 even with an invalid body (401 → 404 → 403 → 422, WP2.1).
   route('list', Get(), []);
   route('options', Get('options/:relation'), [Param('relation')]);
+  // File upload URL lookup (WP2.7) — registered before `:id`.
+  route('uploadUrl', Get('uploads/:field'), [Param('field')]);
   route('relation', Get(':id/relations/:relation'), [Param('id'), Param('relation')]);
   route('get', Get(':id'), [Param('id')]);
   route('create', Post(), [Body()]);
+  // Multipart upload (WP2.7): no body parser or multer interceptor; `FilaUploadService` checks
+  // field existence (404) and policy (403) before reading the multipart stream.
+  route('upload', Post('uploads/:field'), [Param('field')]);
   route('bulkDelete', Post('bulk/delete'), [Body()]);
   HttpCode(200)(proto, 'bulkDelete', Object.getOwnPropertyDescriptor(proto, 'bulkDelete') ?? {});
   // Custom actions (WP2.2, docs/protocol.md §13): the body says which records (`{}`, `{ id }`,

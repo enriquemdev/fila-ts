@@ -17,6 +17,7 @@ import type {
   ResourcePolicy,
 } from '@fila-ts/core';
 import type { ExecutionContext } from '@nestjs/common';
+import type { FilaStorage } from './storage/storage.types.ts';
 
 export type Awaitable<T> = T | PromiseLike<T>;
 
@@ -291,6 +292,18 @@ export interface FilaModuleOptions<TUser = FilaUser> {
    * sent, never the user object itself; an invalid value (`meUserSchema`) is a 500. Default: `{}`.
    */
   describeUser?: (user: TUser) => Awaitable<MeUser>;
+  /**
+   * Storage adapter for `file` form fields (WP2.7). Required whenever any registered resource
+   * declares a `file` field.
+   */
+  storage?: FilaStorage;
+  /**
+   * Stable user identifier for file-upload ownership binding (WP2.7). Defaults to reading
+   * `user.id` or `user.sub` (or `user` itself when string/number).
+   */
+  getUserId?: (user: TUser) => string | number;
+  /** How long an uncommitted upload key stays valid before expiring (ms). Default 1 hour. */
+  uploadTtlMs?: number;
 }
 
 /**
