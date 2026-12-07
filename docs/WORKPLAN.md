@@ -677,13 +677,13 @@ Rama `wp/2.7-file-upload`. Migración Prisma #2: `20261207183625_user_avatar` (`
 
 ### Cierre de Fase 2 para el primer consumidor (Prime D2D), 2026-12-07
 
-Instrucción de Enrique (2026-12-07): terminar fila-ts para cubrir todos los casos de uso del admin de D2D (evaluación en `prime-d2d/docs/research/fila-ts-evaluation.md`). Subtareas Opus (high) en worktrees, máximo 5 a la vez; cada commit con autor y committer `enriquemunozdev <enriquemunozdev@gmail.com>`, sin trailers; merge solo a `main` local (el push lo hace el orquestador de D2D). BDs propias por lane (`fila_dev_<lane>`/`fila_test_<lane>` en DBngin :5432) y puertos e2e propios.
+Instrucción de Enrique (2026-12-07): terminar fila-ts para cubrir todos los casos de uso del admin de D2D (evaluación en `prime-d2d/docs/research/fila-ts-evaluation.md`). Subtareas Opus (high) en worktrees, máximo 3 a la vez desde el 2026-12-07 (antes 5; se agotó el límite de uso de la cuenta); cada commit con autor y committer `enriquemunozdev <enriquemunozdev@gmail.com>`, sin trailers; merge solo a `main` local (el push lo hace el orquestador de D2D). BDs propias por lane (`fila_dev_<lane>`/`fila_test_<lane>` en DBngin :5432) y puertos e2e propios.
 
 | Ola | Lane | Rama | BD / puertos e2e | Estado |
 |---|---|---|---|---|
 | 1 | **WP2.9** campos: inputs virtuales write-only, `type: 'password'`, scope de options por relación (protocolo §19) | `wp/2.9-fields` | `wp29` / 4821, 3821 | en curso |
-| 1 | **WP2.10** export CSV en streaming + tope de página configurable (protocolo §20, §7) | `wp/2.10-export` | `wp210` / 4822, 3822 | en curso |
-| 1 | **WP2.11** densidad táctil, layout responsive, embebido en host (capa CSS, tokens `--fila-*`) | `wp/2.11-touch-embed` | `wp211` / 4823, 3823 | en curso |
+| 1 | **WP2.10** export CSV en streaming + tope de página configurable (protocolo §20, §7) | `wp/2.10-export` | `wp210` / 4822, 3822 | en pausa (límite de uso; trabajo parcial en su worktree) |
+| 1 | **WP2.11** densidad táctil, layout responsive, embebido en host (capa CSS, tokens `--fila-*`) | `wp/2.11-touch-embed` | `wp211` / 4823, 3823 | en pausa (límite de uso; trabajo sin commitear en su worktree) |
 | 1 | Revisión diferida WP2.2 actions → `docs/reviews/wp2.2.md` + tests `it.fails` | `review/wp2.2-actions` | `rv22` / 4824, 3824 | en curso |
 | 1 | Revisión diferida WP2.4 forms reactivos → `docs/reviews/wp2.4.md` + tests `it.fails` | `review/wp2.4-form-rules` | `rv24` / 4825, 3825 | en curso |
 | 2 | F: fixes de D y E (re-check por otra subtarea) · G: visibilidad de campos en lectura por rol · H: revisiones diferidas 2.5/2.6/2.7 y fixes · I: encaje con D2D (ejemplo equivalente) · J: Gate F2 · K: paquetes `0.1.0` en tarballs, tag local, changelog, smoke test CJS Nest 12 + Next 16 en Node 22.12 y 26 | — | — | pendiente |
