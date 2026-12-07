@@ -36,6 +36,9 @@
 | `POST` | `/:resource/bulk/delete` | `{ ids }` | 200 `{ count }` (§10.3) |
 | `GET` | `/:resource/options/:relation` | — (`?search=` o `?ids=1&ids=2`) | 200 `{ data: { value, label }[] }` (§10.4) |
 
+Las claves de `input`/`update` declaradas en `virtual` se validan pero nunca se escriben ni se devuelven
+(§19.1).
+
 Fase 2 (contratos de WP2.0; los implementan las lanes 2.1–2.6, hasta entonces responden 404):
 
 | Método | Ruta | Cuerpo | Respuesta |
@@ -412,6 +415,8 @@ orden de la respuesta no está garantizado; el cliente reordena por id.
 - Respuesta: `{ data: [{ value: id, label }] }` con `label = String(titleAttribute)`; un título `null` o
   vacío se etiqueta `#<id>` (revisión WP1.0 N8).
 - Aplica el `scope` del resource **destino** (§11.2). Parámetros desconocidos, o `search` repetido → 400.
+- El servidor del padre PUEDE declarar un scope propio por relación (`relations.<name>.scope`), que
+  cambia qué registros se ofrecen y qué FK se aceptan (§19.3).
 
 ## 11. Servidor
 
@@ -468,7 +473,8 @@ excepciones:
   **destino**, siempre con `operation: 'options'` (también al validar la clave foránea de un `create` o
   `update` del padre: el scope del destino no distingue "lo crean" de "lo referencian", WP1.2 I1): un id
   fuera de él → 422 en ese campo. Por eso un destino de `belongsTo` DEBE estar registrado
-  en el módulo.
+  en el módulo. Un scope de options por relación (§19.3) se combina con él (`'and'`) o lo sustituye
+  (`'replace'`).
 - **Una clave foránea solo se escribe a través de un `belongsTo` declarado** (estructural, Gate F1 I1): con
   metadata, una clave de `input`/`update` que sea la FK de una relación del modelo sin `belongsTo` que la
   declare es un `ResourceDefinitionError` al arrancar ("declare `belongsTo` o quítela del input"). Así toda
@@ -489,7 +495,8 @@ excepciones:
 
 `beforeCreate(data, ctx)`, `beforeUpdate(data, ctx + record)`, `afterSave(record, ctx)`,
 `beforeDelete(record, ctx)`, `afterDelete(record, ctx)` (los `mutateFormDataBefore*` y `after*` de las
-páginas de Filament). Se ejecutan dentro de la transacción de la escritura, después de validar. Los
+páginas de Filament). Se ejecutan dentro de la transacción de la escritura, después de validar. Los hooks
+de escritura reciben los campos virtuales aparte, en `ctx.virtual` (§19.1). Los
 `before*` de escritura devuelven los datos a escribir y PUEDEN añadir columnas (`createdById`). Lo que un
 hook añade o cambia **no se vuelve a validar**: las claves foráneas (y cualquier otra columna) que un hook
 escribe son responsabilidad del hook, que es código del host de confianza y corre dentro de la transacción;
@@ -971,7 +978,11 @@ schema ni un flag del campo del form:
   (ausente = sin cambios) y las refinements que comparan claves siguen viendo todo el cuerpo;
 - un campo del form es UI (§14.3): un flag en él no cubriría una clave virtual sin campo (un cliente
   de API) ni un form con layout; y un segundo schema duplicaría la validación;
-- los nombres viajan como literales, así que los tipos de los hooks separan columnas y virtuales.
+- los nombres viajan como literales: el `data` de los hooks se tipa **sin** las claves virtuales
+  (`InferCreateColumns`/`InferUpdateColumns`, una clave virtual es `never`). `context.virtual` se tipa
+  `Readonly<Record<string, unknown>>` y se estrecha con `InferVirtualCreateData<R>`/`…UpdateData<R>`:
+  un contexto tipado por resource rompería la asignabilidad de un servidor tipado a
+  `AnyResourceServer` (el registro de servidores), y los valores ya llegan validados por el schema.
 
 Reglas al arrancar (`ResourceDefinitionError`):
 - cada nombre DEBE ser una clave de `input` o de `update`, válido como campo (§1) y sin repetir;
@@ -1018,7 +1029,9 @@ llegan solo al handler (`data`) y nunca se devuelven. No se declaran en `virtual
 clave DEBE ser string en el schema (`text`), y en un resource lo normal es que sea virtual.
 
 - Input enmascarado con un botón mostrar/ocultar (`revealable`, por defecto `true`): `type="button"`
-  (nunca envía el form) con nombre accesible "Show password"/"Hide password" y `aria-pressed`.
+  (nunca envía el form), nombre accesible fijo "Show password" (el de la confirmación, "Show <su label>")
+  y el estado en `aria-pressed`; `aria-controls` apunta al input. Vuelve a enmascarar cuando el form lo
+  vacía (tras guardar o resetear).
 - `autoComplete`: `'new-password'` (por defecto: crear, fijar) o `'current-password'` si se declara.
 - **Nunca se rellena**: en edit el valor inicial es `''` (el record no lo trae) y tras guardar vuelve a
   `''`. Un valor vacío (`''`) no se envía: en edit significa "sin cambios" (§19.1) y en create deja que
@@ -1069,7 +1082,9 @@ defineResourceServer(sales, {
 - **Escritura**: una FK de esa relación en `POST`/`PATCH` DEBE estar en `P`; si no — o si no existe —
   422 en ese campo con el **mismo** mensaje (`The selected <label> does not exist`), así que no es un
   oráculo de existencia. Se comprueba dentro de la transacción, después de 401 → 404 → 403 y con los
-  demás errores de validación (§12.2).
+  demás errores de validación (§12.2). Se comprueba siempre que la FK esté en el cuerpo, aunque no
+  cambie: un registro cuya FK guardada ya no es elegible se puede editar mientras no se reenvíe (el
+  panel solo envía los campos modificados, §2).
 - `?ids=` (etiquetas de valores ya guardados) resuelve los ids que estén en el scope del destino **o**
   en `P` (con papelera incluida, §18.2): con `'and'` es exactamente el comportamiento anterior; con
   `'replace'` también resuelve los elegibles fuera del scope del destino (el filtro "Rep" muestra el
