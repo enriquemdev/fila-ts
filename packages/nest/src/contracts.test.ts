@@ -47,6 +47,15 @@ describe('Fase 2 server contracts', () => {
     expectTypeOf<Bulk['data']>().toEqualTypeOf<undefined>();
     type Header = ActionHandlerContext<typeof invoices, typeof invoices.actions.exportAll, User>;
     expectTypeOf<Header>().not.toHaveProperty('record');
+    // Every kind gets the scope (typed by `TWhere`) and `afterCommit` (WP2.2 review S1, M5).
+    type Scoped = ActionHandlerContext<
+      typeof invoices,
+      typeof invoices.actions.exportAll,
+      User,
+      { readonly status?: string }
+    >;
+    expectTypeOf<Scoped['scope']>().toEqualTypeOf<{ readonly status?: string } | undefined>();
+    expectTypeOf<Row['afterCommit']>().parameter(0).toBeFunction();
 
     const options: ResourceServerOptions<typeof invoices, User, object> = {
       policy: {
