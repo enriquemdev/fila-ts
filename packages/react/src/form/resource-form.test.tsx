@@ -174,7 +174,11 @@ function renderRoute(slug: string[], notificationProvider?: NotificationProvider
 }
 
 describe('ResourceForm (mounted in <FilaPanel> / <Refine>)', () => {
-  it('validates on the client, searches belongsTo via options/:relation, and POSTs a created record', async () => {
+  // Long user-event sequences: generous timeouts so a loaded machine does not fail them (WP2.4
+  // review N3).
+  it('validates on the client, searches belongsTo via options/:relation, and POSTs a created record', {
+    timeout: 20_000,
+  }, async () => {
     const user = userEvent.setup({ pointerEventsCheck: 0 });
     let postedBody: unknown;
     const optionRequests: string[] = [];
@@ -227,7 +231,7 @@ describe('ResourceForm (mounted in <FilaPanel> / <Refine>)', () => {
 
     await user.click(screen.getByRole('button', { name: 'Create' }));
 
-    await waitFor(() => expect(postedBody).toBeDefined());
+    await waitFor(() => expect(postedBody).toBeDefined(), { timeout: 5000 });
     expect(postedBody).toEqual({
       reference: 'ord-100',
       status: 'pending',
@@ -245,7 +249,11 @@ describe('ResourceForm (mounted in <FilaPanel> / <Refine>)', () => {
     expect(router.go).toHaveBeenCalled();
   });
 
-  it('bounds belongsTo search terms using the target resource splitSearchTerms setting', async () => {
+  // Long user-event sequences: generous timeouts so a loaded machine does not fail them (WP2.4
+  // review N3).
+  it('bounds belongsTo search terms using the target resource splitSearchTerms setting', {
+    timeout: 20_000,
+  }, async () => {
     const user = userEvent.setup({ pointerEventsCheck: 0 });
     const customerSearches: string[] = [];
     const tagSearches: string[] = [];
@@ -270,14 +278,16 @@ describe('ResourceForm (mounted in <FilaPanel> / <Refine>)', () => {
     const customerInput = screen.getByRole('combobox', { name: 'Customer' });
     await user.click(customerInput);
     await user.type(customerInput, tenWords);
-    await waitFor(() => expect(customerSearches).toContain('w0 w1 w2 w3 w4 w5 w6 w7'));
+    await waitFor(() => expect(customerSearches).toContain('w0 w1 w2 w3 w4 w5 w6 w7'), {
+      timeout: 5000,
+    });
     await user.keyboard('{Escape}');
 
     // Target `tags` sets splitSearchTerms=false → all 10 words sent as one search phrase.
     const tagInput = screen.getByRole('combobox', { name: 'Tag' });
     await user.click(tagInput);
     await user.type(tagInput, tenWords);
-    await waitFor(() => expect(tagSearches).toContain(tenWords));
+    await waitFor(() => expect(tagSearches).toContain(tenWords), { timeout: 5000 });
   });
 
   it('loads edit record, resolves belongsTo label via ?ids=, publishes recordTitle, and sends partial PATCH', async () => {
