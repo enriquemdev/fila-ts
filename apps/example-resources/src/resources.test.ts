@@ -135,6 +135,12 @@ describe('example resources against the real schema', () => {
     });
     expect(whitelist.perPage).toEqual({ default: 25, options: [10, 25, 50, 100] });
     expect(whitelist.select).toEqual(['id', 'name', 'email', 'phone', 'createdAt', 'updatedAt']);
+    expect(whitelist.relationManagers?.get('orders')).toEqual({
+      name: 'orders',
+      resource: 'orders',
+      inverse: 'customer',
+      foreignKey: 'customerId',
+    });
   });
 
   it('products', () => {

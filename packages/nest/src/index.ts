@@ -91,3 +91,5 @@ export type {
   SelectInput,
   WhereInput,
 } from './query/types.ts';
+// Relation managers (WP2.5).
+export { FilaRelationsService } from './relations/relations.service.ts';

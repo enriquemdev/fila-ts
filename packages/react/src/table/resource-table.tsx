@@ -68,6 +68,28 @@ export interface ResourceTableProps extends FilaResourceViewProps {
    * `null` for none.
    */
   header?: ReactNode;
+  /**
+   * Alternative list endpoint relative to the panel API (e.g. `customers/12/relations/orders`,
+   * WP2.5). Disables URL query syncing by default.
+   */
+  listPath?: string;
+  /** Whether to sync table state with the URL query string (default: `true` unless `listPath`). */
+  syncWithUrl?: boolean;
+  /**
+   * Hide create, header actions, bulk selection/actions and write row actions (edit, delete,
+   * custom actions). View navigation links stay enabled unless `disableRecordLinks` is also set
+   * (docs/protocol.md §16: `readOnlyOnView` vs `controller: false`).
+   */
+  readOnly?: boolean;
+  /**
+   * Also hide row View buttons and title-column links to the record's show page (used when a
+   * relation manager target has `controller: false` and exposes no routes of its own, §16).
+   */
+  disableRecordLinks?: boolean;
+  /** Override for the "New …" create link href (e.g. `/admin/orders/create?customerId=12`). */
+  createHref?: string;
+  /** Accessible `aria-label` of the `<table>` element. Default `resource.pluralLabel`. */
+  tableLabel?: string;
 }
 
 const ALIGN: Record<'start' | 'center' | 'end', string> = {
@@ -121,9 +143,15 @@ export function ResourceTable({
   resource,
   locale = DEFAULT_TABLE_LOCALE,
   header,
+  listPath,
+  syncWithUrl,
+  readOnly = false,
+  disableRecordLinks = false,
+  createHref,
+  tableLabel,
 }: ResourceTableProps) {
   const urls = useFilaUrls();
-  const controller = useResourceTable(resource);
+  const controller = useResourceTable(resource, { listPath, syncWithUrl });
   const { table, whitelist, state, setState, rowSelection, setRowSelection, selectedIds } =
     controller;
   const query = table.tableQuery;
@@ -164,18 +192,26 @@ export function ResourceTable({
   });
   const requestRef = useRef(host.request);
   requestRef.current = host.request;
-  const rowActions = useMemo(() => resolveActions(resource, 'table'), [resource]);
+  const effectiveReadOnly = readOnly || disableRecordLinks;
+  const rowActions = useMemo(() => {
+    const all = resolveActions(resource, 'table');
+    if (disableRecordLinks) return effectiveReadOnly ? [] : all.filter((d) => d.builtin !== 'view');
+    return effectiveReadOnly ? all.filter((d) => d.builtin === 'view') : all;
+  }, [resource, effectiveReadOnly, disableRecordLinks]);
   const bulkActions = useMemo(
     () =>
-      resolveActions(resource, 'bulk').filter((descriptor) =>
-        isBulkActionAllowed(descriptor, abilities),
-      ),
-    [resource, abilities],
+      effectiveReadOnly
+        ? []
+        : resolveActions(resource, 'bulk').filter((descriptor) =>
+            isBulkActionAllowed(descriptor, abilities),
+          ),
+    [resource, abilities, effectiveReadOnly],
   );
   const canBulkDelete = bulkActions.some((descriptor) => descriptor.builtin === 'delete');
   const customBulkActions = bulkActions.filter((descriptor) => descriptor.builtin === undefined);
-  // Without any bulk action there is nothing to select for (e.g. a read-only role).
-  const selectable = bulkActions.length > 0;
+  // Without any bulk action there is nothing to select for (e.g. a read-only role or manager).
+  const selectable = !effectiveReadOnly && bulkActions.length > 0;
+  const showActionsColumn = rowActions.length > 0;
   const setFilter = useCallback(
     (key: string, value: TableFilterValue | undefined) => {
       const filters = { ...stateRef.current.filters };
@@ -228,8 +264,9 @@ export function ResourceTable({
         cell: ({ row }) => {
           const content = <ColumnCell column={column} record={row.original} locale={locale} />;
           const id = row.original.id as RecordId | undefined;
-          // A row the policy does not let the user view links nowhere (§12.5).
-          const viewable = getRecordAbilities(row.original)?.view !== false;
+          // A row the policy does not let the user view (or a `controller: false` target) links
+          // nowhere (§12.5, §16).
+          const viewable = !disableRecordLinks && getRecordAbilities(row.original)?.view !== false;
           return column === titleColumn && id !== undefined && viewable ? (
             <PanelLink
               href={urls.show(resource, id)}
@@ -318,28 +355,29 @@ export function ResourceTable({
           return null;
       }
     };
-    return [
-      ...selectColumn,
-      ...dataColumns,
-      {
-        id: '$actions',
-        header: () => <span className="sr-only">Actions</span>,
-        cell: ({ row }) => {
-          const id = row.original.id as RecordId | undefined;
-          if (id === undefined) return null;
-          return (
-            <div className="flex justify-end gap-1">
-              {rowActions
-                .filter((descriptor) =>
-                  isRecordActionAllowed(descriptor, resource, row.original, abilities),
-                )
-                .map((descriptor) => rowButton(descriptor, row.original, id))}
-            </div>
-          );
-        },
-        meta: { align: 'end' },
-      },
-    ];
+    const actionsColumn: ColumnDef<BaseRecord>[] = showActionsColumn
+      ? [
+          {
+            id: '$actions',
+            header: () => <span className="sr-only">Actions</span>,
+            cell: ({ row }) => {
+              const id = row.original.id as RecordId | undefined;
+              if (id === undefined) return null;
+              return (
+                <div className="flex justify-end gap-1">
+                  {rowActions
+                    .filter((descriptor) =>
+                      isRecordActionAllowed(descriptor, resource, row.original, abilities),
+                    )
+                    .map((descriptor) => rowButton(descriptor, row.original, id))}
+                </div>
+              );
+            },
+            meta: { align: 'end' },
+          },
+        ]
+      : [];
+    return [...selectColumn, ...dataColumns, ...actionsColumn];
   }, [
     resource,
     effectiveSort,
@@ -348,6 +386,8 @@ export function ResourceTable({
     titleColumn,
     urls,
     selectable,
+    showActionsColumn,
+    disableRecordLinks,
     rowActions,
     abilities,
   ]);
@@ -373,12 +413,13 @@ export function ResourceTable({
     onRowSelectionChange,
   });
 
-  const createButton = canCreate ? (
-    <PanelLink href={urls.create(resource)} className={buttonVariants()}>
-      <PlusIcon data-icon="inline-start" aria-hidden />
-      New {resource.label.toLowerCase()}
-    </PanelLink>
-  ) : undefined;
+  const createButton =
+    !effectiveReadOnly && canCreate ? (
+      <PanelLink href={createHref ?? urls.create(resource)} className={buttonVariants()}>
+        <PlusIcon data-icon="inline-start" aria-hidden />
+        New {resource.label.toLowerCase()}
+      </PanelLink>
+    ) : undefined;
 
   const columnCount = columns.length;
   const initialLoading = query.isLoading && rows.length === 0;
@@ -422,7 +463,11 @@ export function ResourceTable({
       {header === undefined ? (
         <PageHeader
           title={resource.pluralLabel}
-          actions={<ResourceListActions resource={resource} />}
+          actions={
+            effectiveReadOnly ? undefined : (
+              <ResourceListActions resource={resource} createHref={createHref} />
+            )
+          }
         />
       ) : (
         header
@@ -493,7 +538,11 @@ export function ResourceTable({
         ) : (
           <EmptyState
             title={`No ${resource.pluralLabel.toLowerCase()} yet`}
-            description={`Create the first ${resource.label.toLowerCase()} to see it here.`}
+            description={
+              effectiveReadOnly
+                ? `There are no ${resource.pluralLabel.toLowerCase()} yet.`
+                : `Create the first ${resource.label.toLowerCase()} to see it here.`
+            }
             action={createButton}
           />
         )
@@ -505,7 +554,10 @@ export function ResourceTable({
               query.isFetching && !initialLoading && 'opacity-60',
             )}
           >
-            <Table aria-label={resource.pluralLabel} aria-busy={query.isFetching || undefined}>
+            <Table
+              aria-label={tableLabel ?? resource.pluralLabel}
+              aria-busy={query.isFetching || undefined}
+            >
               <TableHeader>
                 {reactTable.getHeaderGroups().map((group) => (
                   <TableRow key={group.id} className="hover:bg-transparent">

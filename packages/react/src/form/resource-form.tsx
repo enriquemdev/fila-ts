@@ -14,6 +14,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import {
   type BaseRecord,
   type RedirectAction,
+  useParsed,
   useForm as useRefineForm,
   useWarnAboutChange,
 } from '@refinedev/core';
@@ -47,6 +48,10 @@ import { FilaPageHeaderActions } from '../panel/page-header-actions.tsx';
 import { PanelLink } from '../panel/panel-link.tsx';
 import type { FilaRecordViewProps, FilaResourceViewProps } from '../panel/views.ts';
 import {
+  hasRelationManagersForPage,
+  ResourceRelationManagers,
+} from '../relation-managers/relation-managers.tsx';
+import {
   formNodeVisibility,
   type ResolvedClientFormState,
   resolveClientFormState,
@@ -63,6 +68,7 @@ import {
   extractEmbeddedRelationOption,
   type FormValues,
   pickDirtyPatch,
+  readCreatePrefill,
   recordToFormValues,
   resolveFieldMeta,
 } from './form-values.ts';
@@ -87,6 +93,11 @@ const OPTIMISTIC_RULES: FormRulesSnapshot = {
 /** Top-level field of an error path (`items.0.price` → `items`). */
 function rootField(path: string): string {
   return path.split('.')[0] ?? path;
+}
+
+function sameRoutePath(pathname: string, target: string): boolean {
+  const trim = (value: string) => (value.length > 1 ? value.replace(/\/+$/, '') : value);
+  return trim(pathname) === trim(target);
 }
 
 const FULL_RESET = {
@@ -141,6 +152,8 @@ export interface ResourceFormProps {
   readonly icons?: FilaIconRegistry;
   /** Custom top-bar actions rendered through `<FilaPageHeaderActions>`. */
   readonly headerActions?: ReactNode;
+  /** Mount the resource's relation managers configured for `'edit'`. Default `true`. */
+  readonly relationManagers?: boolean;
   /** Override built-in English strings (i18n). */
   readonly labels?: ResourceFormLabels;
   readonly className?: string;
@@ -169,6 +182,7 @@ export function ResourceForm({
   canWriteField,
   icons,
   headerActions,
+  relationManagers = true,
   labels,
   className,
 }: ResourceFormProps) {
@@ -255,9 +269,38 @@ export function ResourceForm({
     canWriteField: effectiveCanWriteField,
     serverValues,
   };
+  const parsedRoute = useParsed();
+  const createPath = urls.create(resource);
+  const onCreateRoute =
+    action === 'create' &&
+    (!parsedRoute.pathname || sameRoutePath(parsedRoute.pathname, createPath));
+  const belongsToNames = useMemo(
+    () =>
+      resource.form.fields.filter((field) => field.type === 'belongsTo').map((field) => field.name),
+    [resource.form.fields],
+  );
+  const rawPrefillKey = onCreateRoute
+    ? belongsToNames
+        .map((name) => {
+          const value = parsedRoute.params?.[name];
+          return typeof value === 'string' ? `${name}=${value}` : '';
+        })
+        .join('\u0000')
+    : '';
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `rawPrefillKey` is the identity of `belongsTo` query params.
+  const createPrefill = useMemo(
+    () => (onCreateRoute ? readCreatePrefill(resource, parsedRoute.params) : {}),
+    [onCreateRoute, rawPrefillKey, resource],
+  );
+  const createPrefillKey = JSON.stringify(createPrefill);
+
   const defaultValuesFor = useCallback(
-    () => createDefaultValues(resource, { can: (ability) => rulesRef.current.can(ability) }),
-    [resource],
+    () =>
+      createDefaultValues(resource, {
+        can: (ability) => rulesRef.current.can(ability),
+        prefill: action === 'create' ? createPrefill : undefined,
+      }),
+    [action, createPrefill, resource],
   );
   const initialCreateValues = useMemo(() => defaultValuesFor(), [defaultValuesFor]);
 
@@ -504,6 +547,16 @@ export function ResourceForm({
     }
   }, [action, id, reset, serverValues]);
 
+  const lastCreatePrefillKeyRef = useRef(createPrefillKey);
+  useEffect(() => {
+    if (action !== 'create' || !onCreateRoute) return;
+    if (lastCreatePrefillKeyRef.current === createPrefillKey) return;
+    lastCreatePrefillKeyRef.current = createPrefillKey;
+    if (!dirtyRef.current) {
+      reset(defaultValuesFor(), FULL_RESET);
+    }
+  }, [action, createPrefillKey, defaultValuesFor, onCreateRoute, reset]);
+
   useEffect(() => {
     if (!isDirty && serverUpdated) {
       setServerUpdated(false);
@@ -583,7 +636,12 @@ export function ResourceForm({
 
   const wizardSchema = isWizardSchema(resource.form.schema);
   const surfaceLayout = hasSurfaceLayout(resource.form.schema);
-  const containerWidth = surfaceLayout ? 'max-w-4xl' : 'max-w-2xl';
+  const hasEditRelationManagers =
+    action === 'edit' &&
+    id !== undefined &&
+    relationManagers &&
+    hasRelationManagersForPage(resource, 'edit');
+  const containerWidth = surfaceLayout || hasEditRelationManagers ? 'max-w-4xl' : 'max-w-2xl';
 
   const errorLeafIds = useMemo(() => {
     const ids = new Set<string>();
@@ -871,6 +929,9 @@ export function ResourceForm({
             </CardFooter>
           </form>
         </Card>
+      )}
+      {hasEditRelationManagers && !isLoadingRecord && (
+        <ResourceRelationManagers resource={resource} id={id} page="edit" />
       )}
     </div>
   );

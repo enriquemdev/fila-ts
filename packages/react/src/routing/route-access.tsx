@@ -45,7 +45,24 @@ function useCachedRecordAbility(
   ability: 'view' | 'update' | 'delete',
 ): boolean | undefined {
   const cache = useQueryClient().getQueryCache();
-  const subscribe = useCallback((onChange: () => void) => cache.subscribe(onChange), [cache]);
+  const subscribe = useCallback(
+    (onChange: () => void) =>
+      cache.subscribe((event) => {
+        if (event.type !== 'updated' && event.type !== 'removed') return;
+        const [scope, , name, action, queryId] = event.query.queryKey;
+        if (
+          resource !== undefined &&
+          id !== undefined &&
+          scope === 'data' &&
+          name === resource &&
+          action === 'one' &&
+          String(queryId) === String(id)
+        ) {
+          onChange();
+        }
+      }),
+    [cache, resource, id],
+  );
   const read = useCallback((): boolean | undefined => {
     if (resource === undefined || id === undefined) return undefined;
     const key = String(id);

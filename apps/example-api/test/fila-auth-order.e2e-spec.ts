@@ -3,8 +3,13 @@
  * Gate F1, Gemini I1): an unknown route must not be a 404 (an enumeration oracle for resources), and
  * with `FilaAuthMiddleware` installed a malformed or oversized body is not a 400/413 either.
  */
-import { customers, products } from '@fila-ts/example-resources';
-import { FilaAuthMiddleware, FilaExceptionFilter, FilaModule } from '@fila-ts/nest';
+import { customers, orders, products } from '@fila-ts/example-resources';
+import {
+  defineResourceServer,
+  FilaAuthMiddleware,
+  FilaExceptionFilter,
+  FilaModule,
+} from '@fila-ts/nest';
 import {
   type INestApplication,
   Module,
@@ -17,6 +22,7 @@ import request from 'supertest';
 import type { App } from 'supertest/types.js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { configureApp } from '../src/configure-app.js';
+import { orderActions } from '../src/fila/order-actions.js';
 import { filaMetadata } from '../src/generated/fila/metadata.js';
 import { PrismaModule } from '../src/prisma/prisma.module.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
@@ -46,7 +52,11 @@ function module(path: string) {
       PrismaModule,
       FilaModule.forRootAsync({
         path,
-        resources: [customers, products],
+        resources: [
+          customers,
+          products,
+          defineResourceServer(orders, { controller: false, actions: orderActions }),
+        ],
         metadata: filaMetadata,
         inject: [PrismaService],
         useFactory: (prisma: PrismaService) => ({ prisma, getUser }),

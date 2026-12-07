@@ -36,12 +36,14 @@ export { useCachedRecord } from './actions/use-cached-record.ts';
 export {
   chunkIds,
   createFilaDataProvider,
+  FILA_LIST_PATH,
   type FilaDataProvider,
   type FilaDataProviderOptions,
   type FilaDeleteManyResponse,
   type FilaHeaders,
   GET_MANY_MAX_CONCURRENCY,
   GET_MANY_MAX_ENCODED_FILTER_LENGTH,
+  listPathMeta,
 } from './data/data-provider.ts';
 export {
   type FilaClientErrorCode,
@@ -75,6 +77,7 @@ export {
   fromDateTimeLocalInput,
   pickDirtyPatch,
   type ResolvedFieldMeta,
+  readCreatePrefill,
   recordToFormValues,
   resolveFieldMeta,
   resolveSelectOptions,
@@ -198,6 +201,17 @@ export type {
   FilaViews,
   ResolvedFilaViews,
 } from './panel/views.ts';
+// ── Relation managers (WP2.5): hasMany tables on view/edit pages ────────────────────────────────
+export {
+  hasRelationManagersForPage,
+  RelationManagerTable,
+  type RelationManagerTableProps,
+  type ResolvedRelationManager,
+  ResourceRelationManagers,
+  type ResourceRelationManagersProps,
+  relationCreateHref,
+  relationManagersForPage,
+} from './relation-managers/relation-managers.tsx';
 // Routing (WP1.3): the catch-all page and route helpers.
 export { FilaPage, type FilaPageProps } from './routing/fila-page.tsx';
 export { FilaView, type FilaViewProps } from './routing/fila-view.tsx';
@@ -254,7 +268,10 @@ export {
   type TableQueryState,
   writeTableQuery,
 } from './table/table-query.ts';
-export { useResourceTable } from './table/use-resource-table.ts';
+export {
+  type UseResourceTableOptions,
+  useResourceTable,
+} from './table/use-resource-table.ts';
 // ── Theme (WP1.4) ───────────────────────────────────────────────────────────────────────────────
 export * from './theme/theme-toggle.tsx';
 export * from './theme/use-hydrated.ts';

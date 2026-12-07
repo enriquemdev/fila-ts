@@ -16,7 +16,7 @@ import {
   meResponseSchema,
   recordAbilitiesSchema,
 } from '@fila-ts/core';
-import { customers, ORDER_STATUSES, products } from '@fila-ts/example-resources';
+import { customerInput, ORDER_STATUSES, products } from '@fila-ts/example-resources';
 import { defineResourceServer, FilaModule } from '@fila-ts/nest';
 import { type INestApplication, ServiceUnavailableException } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
@@ -35,6 +35,19 @@ const API = '/api/admin';
 const ORDERS = `${API}/orders`;
 const PRODUCTS = `${API}/products`;
 const CUSTOMERS = `${API}/customers`;
+
+const customers = defineResource('customers', {
+  model: 'Customer',
+  recordTitle: 'name',
+  schema: z.object({
+    id: z.number().int(),
+    name: z.string(),
+    email: z.string(),
+    phone: z.string().nullable(),
+  }),
+  input: customerInput,
+  table: { columns: [{ type: 'text', field: 'name' }] },
+});
 
 const orders = defineResource('orders', {
   model: 'Order',

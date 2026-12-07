@@ -15,7 +15,23 @@ export function useCachedRecord(
   id: RecordId | undefined,
 ): Record<string, unknown> | undefined {
   const cache = useQueryClient().getQueryCache();
-  const subscribe = useCallback((onChange: () => void) => cache.subscribe(onChange), [cache]);
+  const subscribe = useCallback(
+    (onChange: () => void) =>
+      cache.subscribe((event) => {
+        if (event.type !== 'updated' && event.type !== 'removed') return;
+        const [scope, , name, action, queryId] = event.query.queryKey;
+        if (
+          id !== undefined &&
+          scope === 'data' &&
+          name === resource &&
+          action === 'one' &&
+          String(queryId) === String(id)
+        ) {
+          onChange();
+        }
+      }),
+    [cache, resource, id],
+  );
   const read = useCallback((): Record<string, unknown> | undefined => {
     if (id === undefined) return undefined;
     const key = String(id);
