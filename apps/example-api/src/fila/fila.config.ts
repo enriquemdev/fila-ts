@@ -9,6 +9,7 @@ import { filaMetadata } from '../generated/fila/metadata.js';
 import type { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { type DemoUser, getDemoUser } from './demo-user.js';
+import { LocalFilaStorage } from './local-storage.js';
 import { orderActions } from './order-actions.js';
 import { adminOnly, orderPolicy, readOnlyForViewers } from './policies.js';
 
@@ -36,11 +37,12 @@ export const filaOptions: FilaModuleForRootAsyncOptions = {
   metadata: filaMetadata,
   path: 'admin',
   isGlobal: true,
-  inject: [PrismaService],
+  inject: [PrismaService, LocalFilaStorage],
   // No authentication in the demo: every request is the demo user, with a synthetic role picked
   // by a header or cookie (see demo-user.ts). A real app returns `null` without a session (401).
-  useFactory: (prisma: PrismaService) => ({
+  useFactory: (prisma: PrismaService, storage: LocalFilaStorage) => ({
     prisma,
+    storage,
     getUser: getDemoUser,
     describeUser: (user) => ({
       id: user.id,

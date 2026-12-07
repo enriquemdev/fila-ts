@@ -50,6 +50,7 @@ describe('FilaModule: users (fila_test)', () => {
       name: 'Ada Admin',
       email: 'ada@example.com',
       role: 'admin',
+      avatar: null,
       createdAt: expect.any(String),
       updatedAt: expect.any(String),
       $abilities: { view: true, update: true, delete: true, actions: {} },
@@ -123,7 +124,7 @@ describe('FilaModule: users (fila_test)', () => {
       .send({ name: 'Eve', email: 'eve@example.com', ...extra })
       .expect(201);
     expect(Object.keys(created.body).sort()).toEqual(
-      ['$abilities', 'createdAt', 'email', 'id', 'name', 'role', 'updatedAt'].sort(),
+      ['$abilities', 'avatar', 'createdAt', 'email', 'id', 'name', 'role', 'updatedAt'].sort(),
     );
     expect(created.body.id).not.toBe(999);
     expect(created.body.createdAt).not.toBe(extra.createdAt);

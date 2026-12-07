@@ -28,6 +28,7 @@ import type {
   AnyValues,
   BadgeColor,
   BelongsToField,
+  FileField,
   FormField,
   KeysOf,
   ObjectSchema,
@@ -118,12 +119,12 @@ export type ActionData<D> = D extends { readonly form?: infer F }
   : undefined;
 
 /**
- * A field of an action form: any form field but `belongsTo` (an action has no relation options
- * endpoint and its data is not checked against a target scope; WP2.0).
+ * A field of an action form: any form field except `belongsTo` and `file` (actions have no
+ * relation options or upload endpoints in Fase 2).
  */
 export type ActionField<N extends string, V, Rec> = Exclude<
   FormField<N, string, V, Rec>,
-  BelongsToField<string, string, V, Rec>
+  BelongsToField<string, string, V, Rec> | FileField<string, V, Rec>
 >;
 
 export interface ActionDefinition<
@@ -549,6 +550,9 @@ export function checkActions(
         issues.push(
           `${where}.fields: "${field.name}": belongsTo fields are not supported in actions`,
         );
+      }
+      if (field.type === 'file') {
+        issues.push(`${where}.fields: "${field.name}": file fields are not supported in actions`);
       }
       if (!keys.has(field.name)) {
         issues.push(`${where}.fields: "${field.name}" is not a key of the action form`);

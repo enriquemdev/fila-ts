@@ -197,8 +197,9 @@ export function createFilaDataProvider(options: FilaDataProviderOptions): FilaDa
       throw clientError('invalid_request', `${method} requests cannot have a body`);
     }
     const signal = abortSignalOf(init.meta);
+    const isFormData = typeof FormData !== 'undefined' && init.body instanceof FormData;
     const headers = new Headers({ accept: 'application/json' });
-    if (init.body !== undefined) headers.set('content-type', 'application/json');
+    if (init.body !== undefined && !isFormData) headers.set('content-type', 'application/json');
 
     let extra: HeadersInit | undefined;
     if (typeof options.headers === 'function') {
@@ -229,7 +230,9 @@ export function createFilaDataProvider(options: FilaDataProviderOptions): FilaDa
       response = await fetcher(url, {
         method,
         headers,
-        ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
+        ...(init.body === undefined
+          ? {}
+          : { body: isFormData ? (init.body as FormData) : JSON.stringify(init.body) }),
         ...(options.credentials ? { credentials: options.credentials } : {}),
         ...(signal ? { signal } : {}),
       });

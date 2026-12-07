@@ -18,6 +18,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 import { Switch } from '../ui/switch.tsx';
 import { Textarea } from '../ui/textarea.tsx';
 import { BelongsToFieldControl } from './belongs-to-field.tsx';
+import { FileFieldControl } from './file-field.tsx';
 import {
   type FormValues,
   fromDateTimeLocalInput,
@@ -33,6 +34,8 @@ export interface FormFieldRendererProps {
   field: FormField;
   control: Control<FormValues>;
   action: 'create' | 'edit';
+  /** Current record id on `edit` (forwarded to `file` upload controls as `?id=`). */
+  recordId?: RecordId;
   /** Embedded relation option for `belongsTo` initial label before `?ids=` finishes. */
   initialRelationOption?: RelationOption | null;
   disabled?: boolean;
@@ -54,6 +57,7 @@ export function FormFieldRenderer({
   field,
   control,
   action,
+  recordId,
   initialRelationOption = null,
   disabled: formDisabled = false,
   fieldState: resolvedState,
@@ -145,6 +149,7 @@ export function FormFieldRenderer({
               field,
               meta,
               inputId,
+              recordId,
               disabled,
               invalid,
               required,
@@ -169,6 +174,7 @@ interface RenderControlArgs {
   field: FormField;
   meta: ReturnType<typeof resolveFieldMeta>;
   inputId: string;
+  recordId: RecordId | undefined;
   disabled: boolean;
   invalid: boolean;
   required: boolean;
@@ -189,6 +195,7 @@ function renderControl({
   field,
   meta,
   inputId,
+  recordId,
   disabled,
   invalid,
   required,
@@ -379,6 +386,32 @@ function renderControl({
           required={required}
           describedBy={describedBy}
           initialOption={initialRelationOption}
+        />
+      );
+
+    case 'file':
+      return (
+        <FileFieldControl
+          resource={resource}
+          field={field}
+          id={inputId}
+          name={rhf.name}
+          inputRef={rhf.ref}
+          recordId={recordId}
+          nullable={meta.info.nullable}
+          value={
+            Array.isArray(rhf.value)
+              ? (rhf.value as readonly string[])
+              : typeof rhf.value === 'string'
+                ? rhf.value
+                : null
+          }
+          onChange={(next) => rhf.onChange(next)}
+          onBlur={rhf.onBlur}
+          disabled={disabled}
+          invalid={invalid}
+          required={required}
+          describedBy={describedBy}
         />
       );
 

@@ -100,3 +100,25 @@ export type {
 export { FilaRelationsService } from './relations/relations.service.ts';
 // Global search (WP2.6).
 export { FilaSearchService, truncateDetail } from './search/search.service.ts';
+// File uploads & storage adapter (WP2.7).
+export {
+  MULTIPART_OVERHEAD_BYTES,
+  matchesMagicBytes,
+  type ParsedMultipartFile,
+  parseMultipartFile,
+  sanitizeFilename,
+} from './storage/multipart.ts';
+export type {
+  FilaStorage,
+  FilaStoragePutInput,
+  PendingUpload,
+} from './storage/storage.types.ts';
+export {
+  DEFAULT_UPLOAD_TTL_MS,
+  FilaUploadService,
+  generateStorageKey,
+  INVALID_FILE_KEY_MESSAGE,
+  isStorageKey,
+  STORAGE_KEY_PATTERN,
+  type UploadWriteHandle,
+} from './storage/upload.service.ts';

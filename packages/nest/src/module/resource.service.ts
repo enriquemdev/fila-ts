@@ -32,6 +32,7 @@ import {
   Inject,
   Injectable,
   type OnModuleInit,
+  Optional,
 } from '@nestjs/common';
 import type {
   FilaModuleOptions,
@@ -62,6 +63,7 @@ import {
   toOption,
   uniqueWhere,
 } from '../query/compile.ts';
+import { FilaUploadService, type UploadWriteHandle } from '../storage/upload.service.ts';
 import { FILA_REGISTRY } from './constants.ts';
 import type { FilaRegistry, ResourceRuntime } from './registry.ts';
 import { type FilaRequest, filaHttpError, rawQuery, requestUser } from './request.ts';
@@ -90,6 +92,7 @@ export class FilaResourceService implements OnModuleInit {
   constructor(
     @Inject(FILA_REGISTRY) private readonly registry: FilaRegistry,
     @Inject(FILA_MODULE_OPTIONS) private readonly moduleOptions: FilaModuleOptions,
+    @Optional() private readonly uploads?: FilaUploadService,
   ) {}
 
   /** The Prisma client must have a delegate for every registered model (checked at startup). */
@@ -213,19 +216,28 @@ export class FilaResourceService implements OnModuleInit {
     await authorize(runtime, subject, 'create');
     const data = await this.validateWrite(runtime, subject, body);
     const scope = await this.scope(runtime, call, 'create');
-    return this.transaction(async (tx) => {
-      const context = this.hookContext(runtime, call, 'create', tx);
-      await this.checkForeignKeys(runtime, data, call, tx);
-      const toWrite = await this.before(runtime, 'beforeCreate', data, context);
-      const created = (await delegateOf(tx, runtime).create({
-        data: toWrite,
-        select: ID_SELECT,
-      })) as Row;
-      const record = await this.readWritten(runtime, tx, idOf(created), scope);
-      await this.after(runtime, 'afterSave', record, context);
-      // Inside the transaction: a rule that throws aborts the write too.
-      return this.withRecordAbilities(runtime, subject, record);
-    });
+    const uploadHandle = this.uploads?.reserveForWrite(runtime, data, subject.user);
+    let result: JsonRecord;
+    try {
+      result = await this.transaction(async (tx) => {
+        const context = this.hookContext(runtime, call, 'create', tx);
+        await this.checkForeignKeys(runtime, data, call, tx);
+        const toWrite = await this.before(runtime, 'beforeCreate', data, context);
+        const created = (await delegateOf(tx, runtime).create({
+          data: toWrite,
+          select: ID_SELECT,
+        })) as Row;
+        const record = await this.readWritten(runtime, tx, idOf(created), scope);
+        await this.after(runtime, 'afterSave', record, context);
+        // Inside the transaction: a rule that throws aborts the write too.
+        return this.withRecordAbilities(runtime, subject, record);
+      });
+    } catch (error) {
+      uploadHandle?.rollback();
+      throw error;
+    }
+    await uploadHandle?.commit();
+    return result;
   }
 
   /**
@@ -239,32 +251,42 @@ export class FilaResourceService implements OnModuleInit {
     const scope = await this.scope(runtime, call, 'update');
     // Writes to a trashed record are 404 (docs/protocol.md §18.5).
     const activeScope = andWhere(scope, activeWhere(runtime.whitelist));
-    return this.transaction(async (tx) => {
-      const delegate = delegateOf(tx, runtime);
-      const current = await delegate.findFirst({
-        where: andWhere(activeScope, { id }),
-        select: runtime.compiler.select,
-      });
-      if (!current) throw notFound(runtime);
-      const stored = runtime.serialize(current);
-      await authorize(runtime, subject, 'update', stored);
-      const data = await this.validateWrite(runtime, subject, body, stored);
-      const context = this.hookContext(runtime, call, 'update', tx);
-      await this.checkForeignKeys(runtime, data, call, tx);
-      const toWrite = await this.before(runtime, 'beforeUpdate', data, {
-        ...context,
-        record: stored,
-      });
-      // `{ id, AND: [activeScope] }`: a record that left the scope or was trashed is P2025 → 404 (I1).
-      await delegate.update({
-        where: uniqueWhere(activeScope, id),
-        data: toWrite,
-        select: ID_SELECT,
-      });
-      const record = await this.readWritten(runtime, tx, id, scope);
-      await this.after(runtime, 'afterSave', record, context);
-      return this.withRecordAbilities(runtime, subject, record);
-    }, RECORD_ISOLATION);
+    let uploadHandle: UploadWriteHandle | undefined;
+    let result: JsonRecord;
+    try {
+      result = await this.transaction(async (tx) => {
+        const delegate = delegateOf(tx, runtime);
+        const current = await delegate.findFirst({
+          where: andWhere(activeScope, { id }),
+          select: runtime.compiler.select,
+        });
+        if (!current) throw notFound(runtime);
+        const stored = runtime.serialize(current);
+        await authorize(runtime, subject, 'update', stored);
+        const data = await this.validateWrite(runtime, subject, body, stored);
+        uploadHandle = this.uploads?.reserveForWrite(runtime, data, subject.user, stored);
+        const context = this.hookContext(runtime, call, 'update', tx);
+        await this.checkForeignKeys(runtime, data, call, tx);
+        const toWrite = await this.before(runtime, 'beforeUpdate', data, {
+          ...context,
+          record: stored,
+        });
+        // `{ id, AND: [activeScope] }`: a record that left the scope or was trashed is P2025 → 404 (I1).
+        await delegate.update({
+          where: uniqueWhere(activeScope, id),
+          data: toWrite,
+          select: ID_SELECT,
+        });
+        const record = await this.readWritten(runtime, tx, id, scope);
+        await this.after(runtime, 'afterSave', record, context);
+        return this.withRecordAbilities(runtime, subject, record);
+      }, RECORD_ISOLATION);
+    } catch (error) {
+      uploadHandle?.rollback();
+      throw error;
+    }
+    await uploadHandle?.commit();
+    return result;
   }
 
   async remove(name: string, rawId: string, call: FilaCall): Promise<JsonRecord> {
@@ -274,7 +296,7 @@ export class FilaResourceService implements OnModuleInit {
     // Soft-delete resources only delete active rows; a trashed row is 404 (docs/protocol.md §18.3).
     const softDeleteField = runtime.whitelist.softDeletes?.field;
     const activeScope = andWhere(scope, activeWhere(runtime.whitelist));
-    return this.transaction(async (tx) => {
+    const removed = await this.transaction(async (tx) => {
       const delegate = delegateOf(tx, runtime);
       const current = await delegate.findFirst({
         where: andWhere(activeScope, { id }),
@@ -299,6 +321,10 @@ export class FilaResourceService implements OnModuleInit {
       await this.after(runtime, 'afterDelete', record, context);
       return record;
     }, RECORD_ISOLATION);
+    if (softDeleteField === undefined) {
+      await this.uploads?.deleteKeysForRecord(runtime, removed);
+    }
+    return removed;
   }
 
   /**

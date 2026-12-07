@@ -70,6 +70,11 @@ export {
 } from './data/relation-options.ts';
 // ── Form (WP1.6): ResourceForm generated from core resource definitions ─────────────────────────
 export { BelongsToFieldControl, type BelongsToFieldProps } from './form/belongs-to-field.tsx';
+export {
+  FileFieldControl,
+  type FileFieldProps,
+  formatByteSize,
+} from './form/file-field.tsx';
 export { FormFieldRenderer, type FormFieldRendererProps } from './form/form-field-renderer.tsx';
 export {
   createDefaultValues,

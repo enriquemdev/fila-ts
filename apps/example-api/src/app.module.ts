@@ -1,13 +1,22 @@
 import { FilaExceptionFilter, FilaModule } from '@fila-ts/nest';
-import { Module } from '@nestjs/common';
+import { Global, Module } from '@nestjs/common';
 import { APP_FILTER } from '@nestjs/core';
 import { filaOptions } from './fila/fila.config.js';
+import { LocalFilaStorage } from './fila/local-storage.js';
+import { UploadsController } from './fila/uploads.controller.js';
 import { HealthController } from './health/health.controller.js';
 import { PrismaModule } from './prisma/prisma.module.js';
 
+@Global()
 @Module({
-  imports: [PrismaModule, FilaModule.forRootAsync(filaOptions)],
-  controllers: [HealthController],
+  providers: [LocalFilaStorage],
+  exports: [LocalFilaStorage],
+})
+class LocalStorageModule {}
+
+@Module({
+  imports: [PrismaModule, LocalStorageModule, FilaModule.forRootAsync(filaOptions)],
+  controllers: [HealthController, UploadsController],
   providers: [
     // Registered as a provider (not in main.ts) so the e2e tests get it through AppModule too.
     // Generated controllers apply FilaExceptionFilter themselves; the global one answers the rest

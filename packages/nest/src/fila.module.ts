@@ -14,6 +14,7 @@ import { FilaResourceService } from './module/resource.service.ts';
 import { FilaRelationsService } from './relations/relations.service.ts';
 import { createSearchController } from './search/search.controller.ts';
 import { FilaSearchService } from './search/search.service.ts';
+import { FilaUploadService } from './storage/upload.service.ts';
 
 export type FilaModuleForRootOptions = FilaModuleOptions & FilaModuleExtras;
 export type FilaModuleForRootAsyncOptions = ConfigurableModuleAsyncOptions<FilaModuleOptions> &
@@ -47,6 +48,7 @@ export type FilaModuleForRootAsyncOptions = ConfigurableModuleAsyncOptions<FilaM
     FilaActionsService,
     FilaRelationsService,
     FilaSearchService,
+    FilaUploadService,
     FilaGuard,
     FilaExceptionFilter,
     FilaAuthMiddleware,
@@ -57,6 +59,7 @@ export type FilaModuleForRootAsyncOptions = ConfigurableModuleAsyncOptions<FilaM
     FilaActionsService,
     FilaRelationsService,
     FilaSearchService,
+    FilaUploadService,
     FilaExceptionFilter,
     FilaAuthMiddleware,
     FILA_REGISTRY,
