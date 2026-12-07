@@ -1,0 +1,232 @@
+# Revisión WP2.4 · Reactividad de forms y reglas de form en el servidor
+
+- **Alcance**: el código de WP2.4 tal como está en `main` (`47f3bd6`; merge `500b750`, commits `181a100`,
+  `8e6d977`, `892f88e`, `530d1aa`, `fdc5eca`, `9c9718d`, `6ba7b6d`): `packages/core/src/resource/form-rules.ts`
+  (`applyFormRules`, `resolveFormState`), sus llamadas en `packages/nest` (`resource.service.ts`
+  `validateWrite`, `actions/actions.service.ts` `validateData`), el cliente (`packages/react/src/form/**`,
+  `schema/form-state.ts` y el modal de actions `actions/action-dialog.tsx`, que consume las mismas reglas),
+  `apps/example-resources/src/products.ts` y sus tests.
+- **Revisor**: revisión independiente (lane de revisión, sin contexto de la implementación). Fecha: 2026-12-07.
+- **Rama**: `review/wp2.4-form-rules` (solo tests de revisión y este documento; nada de código de producción).
+- **Veredicto**: **LISTO CON CONDICIONES**. Ningún bloqueante: con el API tipado y los resources del
+  ejemplo, un cliente no consigue escribir un campo oculto, deshabilitado o denegado, ni saltarse un
+  `required` o unas `options`. Pero hay tres hallazgos **serios** que deben corregirse antes de que D2D
+  confíe en las reglas de form como autorización: F1 (el punto fijo no es el que describe el protocolo:
+  pierde valores en silencio), F2 (una closure puede leer una clave falsificada que el schema de escritura
+  descarta después) y F3 (el modal de actions repite el I3 de WP2.3).
+
+---
+
+## 1. Verificación
+
+| Comprobación | Resultado |
+|---|---|
+| `pnpm i` | ✅ Sin cambios de lockfile. |
+| `pnpm turbo build typecheck lint test` (rama; `TEST_DATABASE_URL` → `fila_test_rv24`) | ✅ **27/27**. Unit: core **572 + 4 expected fail**, nest **353**, react **578 + 1 expected fail**, example-resources **31**, contract-tests **4**, example-api **1**. |
+| `pnpm e2e` (DBngin :5432, BD `fila_test_rv24`, `E2E_API_PORT=4825`, `E2E_WEB_PORT=3825`, `E2E_NEXT_DIST_DIR=.next-e2e-rv24`) | Ver §6 (resultado final). |
+| API manual (`fila_dev_rv24`, puerto 4835) | **34 ataques HTTP** (ver §5). |
+| Tests adversariales nuevos | **15** (core 8, API e2e 5, react 2), de los que **7** son `it.fails` que reproducen F1–F3. |
+| Mutaciones (revertidas) | **13**: core 6 (todas detectadas), nest 3 (todas detectadas), react 4 (**2 sobreviven**, ver M1). |
+
+Al ejecutar solo `packages/react/src/form` con vitest, dos tests de `resource-form.test.tsx` ("validates on
+the client… POSTs a created record" y "bounds belongsTo search terms…") fallan sin ninguna mutación y pasan
+solos y en la suite completa: son sensibles a la carga (timeouts). No es de WP2.4; queda anotado como N3.
+
+---
+
+## 2. Lo revisado y correcto
+
+- **Orden 401 → 404 → 403 → 422** en `POST`/`PATCH` y actions: viewer con cuerpo inválido → 403
+  (`PATCH /products/1`, `POST /products`, `POST /orders/actions/cancel`); id inexistente o mal formado → 404
+  antes que las reglas; los tests existentes cubren el 401.
+- **Campos ocultos, deshabilitados y denegados** no se escriben y no desbloquean dependientes cuando el
+  controlador es un campo del form (tests existentes de `fila-form-rules.e2e-spec.ts` y ataques sobre
+  `products`: `stock` oculto con precio 0 en create → default `0`, en update → valor guardado).
+- **`required` y `options` dinámicas no se saltan omitiendo claves**: `PATCH /products/1 {"price":"0"}` →
+  422 `active: Invalid option` (el `true` guardado cuenta); `POST` sin `active` en un producto gratis → 422
+  (el `.default(true)` del schema cuenta). `active: "false"` (string) → 422 de regla y de schema en un solo
+  cuerpo. Un default de schema fuera de las `options` estáticas también se comprueba en create.
+- **Closures que lanzan**: fallan cerrado sin 500 (`options` → ninguna, `Invalid option`; `required` → 422
+  `Required`; `visible` → campo descartado). `can()` que lanza → `false`.
+- **Terminación**: cada campo cambia como mucho una vez (se descarta y se revierte a un valor fijo), así que
+  `leaves + 1` pasadas bastan siempre; probado con una cadena falsificada de 60 campos (≤ n·(n+1)
+  evaluaciones). El coste depende del tamaño del form, no del cuerpo: 3 000 claves extra → 201 en 19 ms;
+  20 000 → 413 antes de las reglas.
+- **Independencia del orden de declaración**: cada pasada evalúa todos los campos sobre la misma
+  instantánea de valores; invertir el form da el mismo `data` y los mismos errores.
+- **Claves de prototipo** (`__proto__`, `constructor`, `toString`, `hasOwnProperty`): copias con
+  `defineProperty`/`Object.hasOwn`; sin contaminación, 201 normal.
+- **Field policy**: las claves denegadas se quitan **antes** de evaluar (también las que no son campos del
+  form, 530d1aa); `canWriteField` las marca deshabilitadas, así que tampoco cuentan para `required`.
+- **Actions**: `applyFormRules` con `schema: action.form` y `operation: 'action'`; los errores van en
+  `data.<campo>` y se unen con los del schema (`data.reason: Required` para `{}`, `"   "` y `null`).
+- **Cliente (`ResourceForm`)**: el resolver evalúa `resolveClientFormState` con los mismos valores que verá
+  el servidor (`{ ...record, ...values }` en edit), quita del envío los campos no escribibles y descarta sus
+  errores (cierra el I3 de WP2.3), comprueba `Required`/`Invalid option` como el servidor y el wizard valida
+  el paso por el mismo resolver; el envío final vuelve a validar todo. `set()` usa `setValue`, que no
+  dispara `afterStateUpdated` del campo destino: no hay bucles. Reset al cambiar de registro y
+  `pickDirtyPatch` tras el resolver: correctos.
+- **Tests de calidad**: las 6 mutaciones del motor (cota de pasadas, `options` dinámicas en PATCH,
+  `required`, defaults aplicados, revertir a default, revertir al valor guardado) y las 3 del servidor
+  (sin defaults del form en actions, actions sin reglas, `can` siempre `true`) rompen algún test.
+
+---
+
+## 3. Hallazgos
+
+| Id | Severidad | Dónde | Resumen |
+|---|---|---|---|
+| F1 | **Serious** | `packages/core/src/resource/form-rules.ts:259-330` | El punto fijo descarta para siempre un valor que solo fue no escribible en una pasada intermedia y luego informa el campo como escribible: pérdida silenciosa (200/201) o `Required` falso; la rama "inestables fallan cerrado" es código muerto. |
+| F2 | **Serious** | `packages/nest/src/module/resource.service.ts:506-508` | Las closures leen `{ ...stored, ...body }` sin filtrar: una clave que el schema de escritura descarta (campo del form fuera de `update`, o cualquier clave no tipada) se falsifica en el cuerpo y desbloquea otro campo. |
+| F3 | **Serious** | `packages/react/src/actions/action-dialog.tsx:296-301,367-399` | El modal de actions valida con zod todos los valores, ocultos incluidos: un valor inválido en un campo que vuelve a ocultarse bloquea el envío sin ningún error visible (I3 de WP2.3 en actions). |
+| M1 | Minor | `packages/react/src/form/resource-form.tsx:323-357` | Dos ramas del resolver sin test: el merge con `record` en edit y la comprobación de `options` estáticas solo si el valor cambió (las mutaciones sobreviven). |
+| M2 | Minor | `docs/protocol.md` §14.2–§14.3 | El protocolo promete "los campos inestables fallan cerrado" y no dice que `get()` en el servidor devuelve claves que el schema de escritura no acepta. |
+| N1 | Nit | `form-rules.ts:94-108` | `extractSchemaDefaults` toma por default lo que devuelva `safeParse(undefined)`: incluye `.catch()`, defaults transformados y defaults dinámicos (`() => new Date()`), que difieren entre cliente y servidor. |
+| N2 | Nit | `action-dialog.tsx:367-385` | El modal comprueba `Required` en cliente pero no `Invalid option`: un valor fuera de unas `options` dinámicas solo se detecta con el 422 (que sí se pinta bajo el campo). |
+| N3 | Nit | `packages/react/src/form/resource-form.test.tsx` | Dos tests sensibles a la carga (fallan al ejecutar solo `src/form` en paralelo). |
+
+### F1 · El punto fijo pierde valores (Serious)
+
+`applyFormRules` (`form-rules.ts:259-318`) descarta la clave de cualquier campo no escribible en **cualquier**
+pasada y no la restaura nunca. Si un campo W solo era no escribible por el valor de otro campo Z que en una
+pasada posterior se revierte (Z oculto o deshabilitado), en la pasada final W es visible y habilitado
+(`writable: true`), pero su valor ya no está en `data` ni en `effectiveValues`. Esto contradice §14.2 (solo
+se quitan las claves de campos no escribibles; si no converge, los inestables fallan cerrado) y hace muerta
+la rama `if (!converged)` (`:320`): como cada campo cambia una sola vez, siempre "converge", pero a un
+estado que no es punto fijo de los valores enviados.
+
+Consecuencias:
+1. **Servidor, pérdida silenciosa**: `PATCH /orders/3 {"status":"shipped","notes":"Updated"}` sobre un
+   pedido cancelado (`status` deshabilitado, `notes` visible si el estado es processing/cancelled) → **200**
+   y `notes` no se guarda: el `status` falsificado oculta `notes` en la pasada 1, `status` vuelve a
+   `cancelled` y `notes` vuelve a ser escribible, ya sin valor. Un cliente de API que envíe el objeto entero
+   con un dato viejo (la app móvil de D2D, un script) pierde datos sin error. Si el campo es `required`, el
+   resultado es un 422 `Required` para un valor que el cuerpo trae.
+2. **Cliente, estado erróneo de los dependientes**: `resolveFormState` usa el mismo motor. Con
+   `kind → shipping (visible si physical) → address (visible si shipping ≠ pickup) → addressNotes (visible si
+   hay address)`: el usuario elige physical + pickup y luego digital. `shipping` queda oculto con `pickup` en
+   el estado, `address` aparece (escribible) y el usuario lo rellena, pero `addressNotes` **no aparece
+   nunca**, porque para el motor `address` está vacío. El servidor sí lo aceptaría (el cliente no envía
+   `shipping`).
+3. **Oscilación**: A visible si `b ≠ 'x'`, B visible si `a ≠ 'y'`, cuerpo `{a:'y', b:'x'}` → los dos se
+   informan escribibles y los dos valores se descartan (201 sin guardarlos, o dos `Required`).
+
+Reproducción: `packages/core/src/resource/form-rules.review-wp2.4.test.ts` (4 `it.fails` "F1: …") y
+`apps/example-api/test/fila-form-rules.review-wp2.4.e2e-spec.ts` ("a disabled stale status does not make the
+server drop a writable note").
+
+Arreglo: calcular el conjunto bloqueado sin perder valores. En cada pasada, `effective = valoresBase` con
+los campos de `blocked_k` revertidos (registro guardado / default del schema / ausente) y
+`blocked_{k+1} = noEscribibles(effective)`; parar cuando `blocked_{k+1} = blocked_k`. Un campo que vuelve a
+ser escribible recupera su valor del cuerpo. Con cota (`2·n + 1`, por ejemplo) y, si no converge, fallar
+cerrado con la unión de los conjuntos del ciclo, reevaluando una última vez con esa unión revertida para
+que el estado devuelto sea coherente. Invariante a testear: todo campo informado `writable` cuya clave venía
+en el cuerpo sigue en `data`, y todo campo descartado se informa `writable: false`.
+
+### F2 · Claves falsificadas fuera del schema de escritura (Serious)
+
+`validateWrite` (`resource.service.ts:506-508`) evalúa las reglas sobre `{ ...stored, ...sanitizedBody }`
+(edit) o el cuerpo (create) **sin filtrar las claves que el schema de escritura no acepta**; zod las quita
+después (los `z.object` del ejemplo descartan claves desconocidas sin error), pero las closures ya las
+leyeron con `get()`. §14.2 promete que "un cliente nunca puede falsificar un campo bloqueado para
+desbloquear o suprimir reglas de otro campo"; una clave que el schema descarta es, en la práctica, un campo
+nunca escribible.
+
+- *Caso tipado (sin casts)*: `customerId` es campo del form y está en `input`, pero no en `update` (se elige
+  al crear). `notes` visible en edit solo si `get('customerId') === 1`. En el cliente `customerId` está
+  deshabilitado (`!meta.updatable`) y `get` devuelve el del registro. En el servidor, `PATCH /orders/2
+  {"customerId":1,"notes":"forged"}` sobre un pedido del cliente 2 → **200 y `notes` = "forged"**.
+- *Caso con cast*: `get` está tipado a las claves de `input` (por eso el primer intento de este test no
+  compilaba, lo que reduce el riesgo), pero en runtime devuelve cualquier clave del cuerpo: una closure que
+  lea una columna de solo lectura (`(get as …)('status')`) o el `id` se falsifica igual, en create y en edit.
+- `FieldState` no marca como no escribible un campo del form que no está en `update`, así que tampoco se
+  revierte en el punto fijo.
+
+Reproducción: `apps/example-api/test/fila-form-rules.review-wp2.4.e2e-spec.ts` ("a forged key that the write
+schema does not accept cannot unlock a field"), con dos controles.
+
+Arreglo: antes de `applyFormRules`, quitar del cuerpo toda clave que no esté en la `shape` del schema de
+escritura (`input` en create, `update` en edit), igual que ya se hace con las denegadas: en edit, esas
+claves salen siempre del registro guardado. Además, en edit, `canWriteField` (o un `disabled` implícito)
+debe devolver `false` para los campos del form que no están en `update`, como ya hace la UI. Test: los dos
+casos de arriba más una clave no tipada en create.
+
+### F3 · El modal de actions bloquea el envío sin error visible (Serious)
+
+`action-dialog.tsx:296-301` usa `zodResolver(definition.form)` sobre todos los valores; `handleSubmit`
+(`:367`) no llega al código que envía solo los escribibles (`:371-375`) si zod falla en un campo oculto, y
+`onInvalid` (`:397-399`) hace reveal/focus de un campo que no está montado. Es el I3 de WP2.3, que
+`ResourceForm` ya resolvió en WP2.4 (resolver que descarta los errores de campos no escribibles), pero no
+en el modal, que es el otro consumidor de las reglas en cliente.
+
+Reproducción: `packages/react/src/actions/action-dialog.review-wp2.4.test.tsx` ("a stale invalid value in a
+hidden field does not block the submit"): `reason: z.string().min(5).nullish()` visible si `escalate`; se
+activa, se escribe "ab", se desactiva y se pulsa el botón: no hay POST ni error. Control: con el campo
+visible sí se ve "At least 5 characters".
+
+Arreglo: el mismo resolver que `ResourceForm` (evaluar `resolveClientFormState`, validar con zod solo los
+escribibles, descartar errores de los no escribibles y añadir `Required`/`Invalid option`), extraído a un
+helper compartido de `schema/` o `form/` para que no diverjan. Dueño: 2.2 (`actions/**`), pero es la
+superficie de §14 en actions.
+
+### M1 · Ramas del resolver de `ResourceForm` sin test (Minor)
+
+Sobreviven dos mutaciones de `resource-form.tsx`: (a) `ruleValues = values` (sin `{ ...rules.record, ... }`
+en edit, `:323`): una closure de edit que lea una clave del registro que no es campo del form deja de ver su
+valor; (b) `checkOptions` siempre `true` (`:357`): el cliente bloquearía guardar un registro cuyo valor
+guardado ya no está en unas `options` estáticas, que el servidor acepta si la clave no viene. *Arreglo*: un
+test por rama (edit con closure sobre `record`/clave no editable; edit con valor guardado fuera de `options`
+estáticas que guarda otro campo).
+
+### M2 · El protocolo describe otro punto fijo y no avisa de `get()` (Minor)
+
+§14.2 dice que los campos inestables fallan cerrado (no ocurre, F1) y §14.3 dice que `get()` en el servidor
+es "el cuerpo crudo", sin advertir de que incluye claves que el schema de escritura descarta (F2). *Arreglo*:
+actualizar §14.2–§14.3 con el algoritmo corregido de F1 y la regla de F2 ("las closures solo ven claves del
+schema de escritura; el resto sale del registro") y recomendar `record` para el estado guardado.
+
+### N1–N3
+
+- **N1**: `extractSchemaDefaults` usa `safeParse(undefined)`: un `.catch(v)` cuenta como default, un
+  `.default('abc').transform(toUpperCase)` da el valor de salida (las closures comparan valores de entrada)
+  y un default dinámico (`() => new Date()`) se calcula distinto en cliente y servidor. *Arreglo*: leer
+  `def.defaultValue` como hace `form-values.ts:extractZodDefault`, o documentar la limitación.
+- **N2**: el modal no comprueba `Invalid option` en cliente; se resuelve con el resolver compartido de F3.
+- **N3**: `resource-form.test.tsx` tiene dos tests sensibles a la carga; subir su timeout o esperar con
+  `findBy…` en vez de tiempos fijos.
+
+---
+
+## 4. Tests de revisión (`it.fails` → la lane de arreglo los pasa a `it`)
+
+| Archivo | Tests | Hallazgo |
+|---|---|---|
+| `packages/core/src/resource/form-rules.review-wp2.4.test.ts` | 4 `it.fails` (F1: valor conservado, invariante `writable` ⇒ en `data`, dependiente en cliente, oscilación) + 4 controles (cota de pasadas, orden, closures que lanzan, default fuera de `options`) | F1 |
+| `apps/example-api/test/fila-form-rules.review-wp2.4.e2e-spec.ts` | 2 `it.fails` (F1 por HTTP, F2 por HTTP) + 3 controles | F1, F2 |
+| `packages/react/src/actions/action-dialog.review-wp2.4.test.tsx` | 1 `it.fails` (F3) + 1 control | F3 |
+
+El archivo de API se llama `*.review-wp2.4.e2e-spec.ts` (no `.spec.ts`) porque `vitest.config.e2e.ts` solo
+incluye `test/**/*.e2e-spec.ts`. Cada `it.fails` se comprobó también como `it` normal: falla por la
+aserción esperada (no por un error de setup).
+
+---
+
+## 5. Ataques ejecutados
+
+- **HTTP contra el API de ejemplo (34)**: products POST (precio `0`, `0` número, `0.001`, `" 0 "`, `active`
+  string/`null`, clave desconocida, `__proto__`, `constructor`/`toString`/`hasOwnProperty`), products PATCH
+  (precio 0 con `active` guardado `true`, `stock` oculto falsificado, `active` fuera de opciones, `price:
+  null`, cuerpo array/string/`null`), orden de errores (viewer con cuerpo inválido en PATCH/POST/action,
+  id inexistente, id mal formado), actions (`data` vacío, solo espacios, `null`, array, clave extra, viewer,
+  `markDelivered` con clave falsificada), cuerpos grandes (3 000 y 20 000 claves).
+- **Unit/e2e adversariales (15)**: §4.
+- **Mutaciones (13)**: §1.
+
+---
+
+## 6. Resultado de `pnpm e2e`
+
+(se completa al terminar la ejecución)
+
+Limpieza: el API manual (PID propio) se paró; `apps/example-api/.env` es local e ignorado por git; las BD
+`fila_dev_rv24` y `fila_test_rv24` se conservan para la lane de arreglo.
