@@ -808,8 +808,9 @@ En `POST`, `PATCH` y en el `data` de una action, **después** de la policy (§12
   `evaluateFormState`, que evalúa una sola pasada sobre los valores crudos y puede mostrar un campo que el
   servidor descarta (re-check R-I2). El `default` de un campo no escribible en create es solo visual: el
   servidor usa el `.default()` del schema.
-- Hasta WP2.4, `visible`, `disabled`, `required` y `options` son **solo visuales** (Gate F1, Gemini I5) y
-  `defineResource` avisa en desarrollo de los campos `disabled` que siguen siendo escribibles.
+- Desde WP2.4, `visible`, `disabled`, `required` y `options` se **imponen** en el servidor mediante
+  `applyFormRules` (cierra la condición Gate F1 Gemini I5), y `defineResource` avisa en desarrollo si
+  un campo ocultable o deshabilitable en `create` es obligatorio en `input`.
 
 ### 14.3 Closures
 
