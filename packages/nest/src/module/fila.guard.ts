@@ -2,7 +2,7 @@ import { filaError } from '@fila-ts/core';
 import { type CanActivate, type ExecutionContext, Inject, Injectable } from '@nestjs/common';
 import type { FilaModuleOptions } from '../contracts.ts';
 import { FILA_MODULE_OPTIONS } from '../fila.module-definition.ts';
-import { FILA_RESOURCE } from './constants.ts';
+import { FILA_MULTIPART, FILA_RESOURCE } from './constants.ts';
 import {
   type FilaRequest,
   filaHttpError,
@@ -40,7 +40,14 @@ export class FilaGuard implements CanActivate {
     }
     setRequestUser(request, user);
     const method = request.method?.toUpperCase() ?? '';
-    if (METHODS_WITH_BODY.has(method) && !JSON_TYPE.test(header(request, 'content-type') ?? '')) {
+    const handler = typeof context.getHandler === 'function' ? context.getHandler() : undefined;
+    const isMultipart =
+      handler !== undefined && Reflect.getMetadata(FILA_MULTIPART, handler) === true;
+    if (
+      !isMultipart &&
+      METHODS_WITH_BODY.has(method) &&
+      !JSON_TYPE.test(header(request, 'content-type') ?? '')
+    ) {
       throw filaHttpError(
         filaError('unsupported_media_type', 'The request body must be JSON (application/json)'),
       );

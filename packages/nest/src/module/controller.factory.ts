@@ -26,7 +26,7 @@ import {
 import { FilaActionsService } from '../actions/actions.service.ts';
 import { FilaRelationsService } from '../relations/relations.service.ts';
 import { FilaUploadService } from '../storage/upload.service.ts';
-import { FILA_RESOURCE } from './constants.ts';
+import { FILA_MULTIPART, FILA_RESOURCE } from './constants.ts';
 import { FilaExceptionFilter } from './exception.filter.ts';
 import { FilaGuard } from './fila.guard.ts';
 import type { ResourceRuntime } from './registry.ts';
@@ -138,6 +138,11 @@ export function createResourceController(runtime: ResourceRuntime, path: string)
   // Multipart upload (WP2.7): no body parser or multer interceptor; `FilaUploadService` checks
   // field existence (404) and policy (403) before reading the multipart stream.
   route('upload', Post('uploads/:field'), [Param('field')]);
+  SetMetadata(FILA_MULTIPART, true)(
+    proto,
+    'upload',
+    Object.getOwnPropertyDescriptor(proto, 'upload') ?? {},
+  );
   route('bulkDelete', Post('bulk/delete'), [Body()]);
   HttpCode(200)(proto, 'bulkDelete', Object.getOwnPropertyDescriptor(proto, 'bulkDelete') ?? {});
   // Custom actions (WP2.2, docs/protocol.md §13): the body says which records (`{}`, `{ id }`,
