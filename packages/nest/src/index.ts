@@ -19,6 +19,8 @@ export type {
   GetUser,
   PrismaClientLike,
   PrismaDelegateLike,
+  RelationScopeContext,
+  RelationServerOptions,
   ResourceContext,
   ResourceHookContext,
   ResourceHooks,
@@ -26,6 +28,7 @@ export type {
   ResourceScope,
   ResourceServer,
   ResourceServerOptions,
+  ResourceWriteContext,
 } from './contracts.ts';
 export {
   FilaModule,

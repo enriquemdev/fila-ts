@@ -376,11 +376,16 @@ export type {
   FormFieldType,
   FormNode,
   GlobalSearchDefinition,
+  InferCreateColumns,
   InferCreateData,
   InferId,
   InferInput,
   InferRecord,
+  InferUpdateColumns,
   InferUpdateData,
+  InferVirtualCreateData,
+  InferVirtualKeys,
+  InferVirtualUpdateData,
   KeysOf,
   MoneyColumn,
   NavigationDefinition,
@@ -388,6 +393,7 @@ export type {
   NumberColumn,
   NumberField,
   ObjectSchema,
+  PasswordField,
   PathsOf,
   RecordOf,
   RecordType,
@@ -422,6 +428,16 @@ export type {
   TextFilter,
   ToggleField,
 } from './resource/types.ts';
+// Virtual (non-column) inputs and password confirmations (WP2.9, docs/protocol.md §19).
+export {
+  checkPasswordConfirmations,
+  confirmationKey,
+  omitKeys,
+  PASSWORD_MISMATCH_MESSAGE,
+  type PasswordConfirmation,
+  passwordConfirmations,
+  splitVirtual,
+} from './resource/virtual.ts';
 export { deriveWhitelist } from './resource/whitelist.ts';
 export { err, ok, type Result } from './result.ts';
 export { fieldLabel, titleCase } from './strings.ts';

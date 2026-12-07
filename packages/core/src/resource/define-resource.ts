@@ -43,6 +43,7 @@ import type {
   StringKeysOf,
   TableDefinition,
 } from './types.ts';
+import { checkPasswordFields, checkVirtual } from './virtual.ts';
 
 /** A resource definition that cannot work. Thrown at startup, listing every problem found. */
 export class ResourceDefinitionError extends Error {
@@ -229,10 +230,12 @@ export function defineResource<
   > = Readonly<
     Record<string, ActionDefinition<ActionKind, ObjectSchema | undefined, RecordType<S, Rel>>>
   >,
+  // Virtual (non-column) input keys (WP2.9): literals from `virtual`, checked against `input`.
+  const V extends Extract<keyof I['shape'], string> = never,
 >(
   name: Name,
-  definition: ResourceDefinition<S, I, Rel, Id, U, Act>,
-): Resource<Name, S, I, Rel, Id, U, NormalizeActions<Act>> {
+  definition: ResourceDefinition<S, I, Rel, Id, U, Act, V>,
+): Resource<Name, S, I, Rel, Id, U, NormalizeActions<Act>, V> {
   const issues: string[] = [];
   const relations = (definition.relations ?? {}) as Rel;
   const softDeletes = resolveSoftDeletes(definition.softDeletes);
@@ -260,6 +263,19 @@ export function defineResource<
       issues.push((error as Error).message);
     }
   }
+  const formNodes: readonly unknown[] = definition.form?.schema ?? definition.form?.fields ?? [];
+  issues.push(
+    ...checkVirtual({
+      virtual: definition.virtual,
+      schema: definition.schema,
+      input: definition.input,
+      update,
+      relations,
+      formFields: walkSchema(formNodes as readonly FormRootNode<FormField, unknown>[]).map(
+        ({ leaf }) => leaf,
+      ),
+    }),
+  );
   if (issues.length > 0 || !update) throw new ResourceDefinitionError(name, issues);
 
   const table = definition.table;
@@ -274,7 +290,7 @@ export function defineResource<
   const formFields = walkSchema(formSchema as readonly FormRootNode<FormField, unknown>[]).map(
     ({ leaf }) => leaf,
   );
-  type Out = Resource<Name, S, I, Rel, Id, U, NormalizeActions<Act>>;
+  type Out = Resource<Name, S, I, Rel, Id, U, NormalizeActions<Act>, V>;
 
   const resource: Out = {
     name,
@@ -286,6 +302,7 @@ export function defineResource<
     schema: definition.schema,
     input: definition.input,
     update,
+    virtual: Object.freeze([...(definition.virtual ?? [])]),
     relations: Object.freeze({ ...relations }),
     table: Object.freeze({
       columns: Object.freeze([...table.columns]),
@@ -682,6 +699,14 @@ function checkForm(
       }
     }
   });
+  const leaves = walkSchema(nodes).map(({ leaf }) => leaf);
+  issues.push(
+    ...checkPasswordFields(leaves, (index) =>
+      form.schema === undefined
+        ? `form.fields[${index}]`
+        : `form field ${index} (${JSON.stringify(leaves[index]?.name)})`,
+    ),
+  );
 }
 
 /** Table keys added in WP2.0 (`queryBuilder`; the action lists are checked by `checkActions`). */

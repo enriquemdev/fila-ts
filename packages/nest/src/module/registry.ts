@@ -17,6 +17,7 @@ import type { AnyResourceServer, FilaModuleExtras } from '../contracts.ts';
 import { checkPolicy } from '../policy/policy.ts';
 import { createRecordSerializer, type RecordSerializer } from '../prisma/serialize.ts';
 import { createListQueryCompiler, type ListQueryCompiler } from '../query/compile.ts';
+import { checkRelationServers } from '../relations/relation-scope.ts';
 import { isResourceServer } from './define-resource-server.ts';
 
 const HOOK_NAMES: ReadonlySet<string> = new Set([
@@ -114,6 +115,10 @@ export function buildRegistry(extras: Partial<FilaModuleExtras>): FilaRegistry {
       }
     }
     for (const issue of checkPolicy(server.resource, server.policy)) report(name, issue);
+    // Per-relation options scopes (WP2.9, docs/protocol.md §19.3).
+    for (const issue of checkRelationServers(server.resource, server.relations)) {
+      report(name, issue);
+    }
     // One handler per custom action (WP2.2, docs/protocol.md §13.4), also with `controller: false`
     // (a handler without its route would be dead code the host believes is wired).
     for (const issue of checkActionHandlers(server.resource, server.actions)) report(name, issue);
