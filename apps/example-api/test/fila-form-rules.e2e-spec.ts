@@ -11,7 +11,12 @@
  * - `products` (the shared example): a free item (price 0) is never on sale and tracks no stock.
  */
 import { belongsTo, decimalString, defineResource, type SelectOption } from '@fila-ts/core';
-import { customers, ORDER_STATUSES, type OrderStatus, products } from '@fila-ts/example-resources';
+import {
+  customerInput,
+  ORDER_STATUSES,
+  type OrderStatus,
+  products,
+} from '@fila-ts/example-resources';
 import { defineResourceServer, FilaModule } from '@fila-ts/nest';
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
@@ -40,6 +45,19 @@ const NEXT: Readonly<Record<OrderStatus, readonly OrderStatus[]>> = {
 };
 const statusOptions = (statuses: readonly OrderStatus[]): SelectOption[] =>
   statuses.map((value) => ({ value, label: value }));
+
+const customers = defineResource('customers', {
+  model: 'Customer',
+  recordTitle: 'name',
+  schema: z.object({
+    id: z.number().int(),
+    name: z.string(),
+    email: z.string(),
+    phone: z.string().nullable(),
+  }),
+  input: customerInput,
+  table: { columns: [{ type: 'text', field: 'name' }] },
+});
 
 const orders = defineResource('orders', {
   model: 'Order',

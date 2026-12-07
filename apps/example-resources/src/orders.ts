@@ -1,4 +1,4 @@
-import { belongsTo, decimalString, defineResource } from '@fila-ts/core';
+import { belongsTo, decimalString, defineResource, intId } from '@fila-ts/core';
 import { z } from 'zod';
 import { customers } from './customers.ts';
 
@@ -50,8 +50,9 @@ export const orders = defineResource('orders', {
       .min(3, 'Reference must have at least 3 characters')
       .max(50, 'Reference must have at most 50 characters'),
     status: z.enum(ORDER_STATUSES).default('pending'),
-    // The customer's id codec: a positive int32, never a numeric string.
-    customerId: customers.id.schema,
+    // Matches customers' default `intId()` without touching `customers` at top level in the
+    // `customers ↔ orders` module cycle (WP2.5).
+    customerId: intId().schema,
     total: decimalString().regex(TOTAL, 'Enter an amount such as 120.50'),
     notes: z
       .string()

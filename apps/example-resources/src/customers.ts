@@ -1,5 +1,6 @@
-import { defineResource } from '@fila-ts/core';
+import { type AnyResource, defineResource, hasMany } from '@fila-ts/core';
 import { z } from 'zod';
+import { orders } from './orders.ts';
 
 /**
  * Input rules of `customers` (the same ones the hand-made WP0.2 CRUD had). NUL characters are
@@ -62,6 +63,9 @@ export const customers = defineResource('customers', {
       { type: 'email', name: 'email', autoComplete: 'email' },
       { type: 'text', name: 'phone', autoComplete: 'tel', helperText: 'Optional' },
     ],
+  },
+  relationManagers: {
+    orders: hasMany((): AnyResource => orders, { inverse: 'customer' }),
   },
   navigation: { group: 'Shop', sort: 1, icon: 'users' },
 });
