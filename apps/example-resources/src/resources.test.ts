@@ -133,7 +133,7 @@ describe('example resources against the real schema', () => {
       phone: 'string nullable filter search',
       createdAt: 'datetime filter sort',
     });
-    expect(whitelist.perPage).toEqual({ default: 25, options: [10, 25, 50, 100] });
+    expect(whitelist.perPage).toEqual({ default: 25, options: [10, 25, 50, 100], max: 100 });
     expect(whitelist.select).toEqual([
       'id',
       'name',
