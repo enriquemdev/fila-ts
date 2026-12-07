@@ -50,6 +50,8 @@ export interface ActionEnvelopeOptions {
    * `data` (docs/protocol.md §13.2).
    */
   readonly hasForm?: boolean;
+  /** Most ids of a bulk envelope: the resource's page cap (§20.10). Default `MAX_ACTION_IDS`. */
+  readonly maxIds?: number;
 }
 
 /**
@@ -62,6 +64,7 @@ export function actionEnvelopeSchema<T extends RecordId>(
   options: ActionEnvelopeOptions = {},
 ): z.ZodType<ParsedActionEnvelope<T>> {
   const data = options.hasForm === true ? dataSchema : emptyDataSchema;
+  const maxIds = options.maxIds ?? MAX_ACTION_IDS;
   switch (kind) {
     case 'header':
       return z
@@ -81,7 +84,7 @@ export function actionEnvelopeSchema<T extends RecordId>(
           ids: z
             .array(codec.itemSchema)
             .min(1, { error: 'Select at least one record' })
-            .max(MAX_ACTION_IDS, { error: `At most ${MAX_ACTION_IDS} records per action` })
+            .max(maxIds, { error: `At most ${maxIds} records per action` })
             .transform((ids) => [...new Set(ids)]),
           data,
         })

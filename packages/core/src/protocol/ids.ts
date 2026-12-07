@@ -159,16 +159,21 @@ export function stringId(options: StringIdOptions = {}): IdCodec<'string', strin
 }
 
 /**
- * Body of `POST /:resource/bulk/:action`: `{ ids }` with 1–`MAX_BULK_IDS` ids in the resource's
+ * Body of `POST /:resource/bulk/:action`: `{ ids }` with 1–`maxIds` (default `MAX_BULK_IDS`) ids in the resource's
  * codec. Unknown keys are rejected (`data` is reserved for custom bulk actions, Fase 2); repeated
  * ids are removed. A `null` element is a format error (`itemSchema`), not `Required`.
  */
-export function bulkRequestSchema<T extends RecordId>(codec: IdCodec<IdKind, T>) {
+export function bulkRequestSchema<T extends RecordId>(
+  codec: IdCodec<IdKind, T>,
+  options: { readonly maxIds?: number } = {},
+) {
+  // The resource's page cap when configured (a selection is one page at most, §20.10).
+  const maxIds = options.maxIds ?? MAX_BULK_IDS;
   return z.strictObject({
     ids: z
       .array(codec.itemSchema)
       .min(1, { error: 'Select at least one record' })
-      .max(MAX_BULK_IDS, { error: `At most ${MAX_BULK_IDS} records per bulk action` })
+      .max(maxIds, { error: `At most ${maxIds} records per bulk action` })
       .transform((ids) => [...new Set(ids)]),
   });
 }

@@ -131,7 +131,7 @@ describe('deriveWhitelist · without metadata', () => {
   it('carries search, sort and pagination settings, and the selected columns', () => {
     expect(whitelist.search).toEqual({ fields: ['name', 'email', 'phone'], splitTerms: true });
     expect(whitelist.defaultSort).toEqual([{ field: 'createdAt', order: 'desc' }]);
-    expect(whitelist.perPage).toEqual({ default: 10, options: [10, 25, 50, 100] });
+    expect(whitelist.perPage).toEqual({ default: 10, options: [10, 25, 50, 100], max: 100 });
     expect(whitelist.select).toEqual(Object.keys(people.schema.shape));
     expect(whitelist.relations.size).toBe(0);
     expect(Object.isFrozen(whitelist)).toBe(true);
