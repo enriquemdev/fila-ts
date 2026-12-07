@@ -29,6 +29,10 @@ export const readOnlyForViewers = {
   update: isAdmin,
   delete: isAdmin,
   deleteAny: isAdmin,
+  restore: isAdmin,
+  restoreAny: isAdmin,
+  forceDelete: isAdmin,
+  forceDeleteAny: isAdmin,
 } satisfies ResourcePolicy<never, DemoUser>;
 
 /** Shipped and delivered orders cannot be deleted, not even by an admin (also in bulk). */

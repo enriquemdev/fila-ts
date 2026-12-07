@@ -240,19 +240,40 @@ test('bulk delete removes the selected rows and reports the count', async ({ pag
   await expect(page.getByRole('link', { name: `${TAG} Widget 01` })).toHaveCount(0);
 });
 
-test('bulk delete of a record in use: 409, nothing deleted', async ({ page }) => {
+test('bulk force delete of a soft-deleted record in use: 409, nothing permanently deleted', async ({
+  page,
+}) => {
   await page.goto(`/admin/customers?search=${TAG}`);
   await expect(pagination(page)).toContainText('of 2');
+  // Soft delete both customers first (succeeds even when orders reference one of them, §18.3).
   await page.getByRole('checkbox', { name: 'Select all rows on this page' }).click();
   await page
     .getByRole('region', { name: 'Bulk actions' })
     .getByRole('button', { name: 'Delete selected' })
     .click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Delete 2 customers' }).click();
-  await expect(
-    page.getByText(/Nothing was deleted: at least one of the selected customers is in use/),
-  ).toBeVisible();
+  await expect(page.getByText('Deleted 2 customers')).toBeVisible();
+
+  // Switch to Only trashed and try bulk Force delete → 409 (in use), both remain in trash.
+  await page.getByRole('combobox', { name: /Trash/i }).click();
+  await page.getByRole('option', { name: 'Only trashed' }).click();
   await expect(pagination(page)).toContainText('of 2');
+  await page.getByRole('checkbox', { name: 'Select all rows on this page' }).click();
+  await page
+    .getByRole('region', { name: 'Bulk actions' })
+    .getByRole('button', { name: 'Force delete' })
+    .click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Delete permanently' }).click();
+  await expect(page.getByText(/Could not run "Force delete"/)).toBeVisible();
+  await expect(pagination(page)).toContainText('of 2');
+
+  // Restore both so the following filter tests see them active again.
+  await page
+    .getByRole('region', { name: 'Bulk actions' })
+    .getByRole('button', { name: 'Restore' })
+    .click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Restore' }).click();
+  await expect(page.getByText('Restore: done')).toBeVisible();
 });
 
 test('date range and relation filters', async ({ page }) => {

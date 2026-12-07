@@ -71,7 +71,7 @@ describe('Example policies: admin and viewer (fila_test)', () => {
       expect(res.body).toEqual({
         user: { id: 'demo', name: 'Demo admin' },
         resources: {
-          customers: all,
+          customers: { ...all, restoreAny: true, forceDeleteAny: true },
           products: all,
           orders: { ...all, actions: { exportSummary: true, cancel: true } },
           users: all,
@@ -84,7 +84,7 @@ describe('Example policies: admin and viewer (fila_test)', () => {
       const expected = {
         user: { id: 'demo', name: 'Demo viewer' },
         resources: {
-          customers: read,
+          customers: { ...read, restoreAny: false, forceDeleteAny: false },
           products: read,
           orders: { ...read, actions: { exportSummary: true, cancel: false } },
           users: { ...read, viewAny: false },
@@ -105,7 +105,12 @@ describe('Example policies: admin and viewer (fila_test)', () => {
       expect(list.body.data).toHaveLength(4);
       for (const row of list.body.data) expect(row.$abilities).toEqual(ORDER_READ_ONLY);
       const one = await viewer().get(`${CUSTOMERS}/1`).expect(200);
-      expect(one.body.$abilities).toEqual({ ...READ_ONLY, fields: {} });
+      expect(one.body.$abilities).toEqual({
+        ...READ_ONLY,
+        restore: false,
+        forceDelete: false,
+        fields: {},
+      });
       // Picking a customer in an order form: the parent's viewAny and the target's viewAny.
       await viewer().get(`${ORDERS}/options/customer`).expect(200);
     });

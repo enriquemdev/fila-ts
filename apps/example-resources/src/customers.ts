@@ -37,10 +37,13 @@ export const customers = defineResource('customers', {
     name: z.string(),
     email: z.string(),
     phone: z.string().nullable(),
+    deletedAt: z.iso.datetime().nullable(),
     createdAt: z.iso.datetime(),
     updatedAt: z.iso.datetime(),
   }),
   input: customerInput,
+  softDeletes: true,
+  globalSearch: { details: ['email', 'phone'] },
   table: {
     columns: [
       { type: 'text', field: 'name', sortable: true },

@@ -134,7 +134,22 @@ describe('example resources against the real schema', () => {
       createdAt: 'datetime filter sort',
     });
     expect(whitelist.perPage).toEqual({ default: 25, options: [10, 25, 50, 100] });
-    expect(whitelist.select).toEqual(['id', 'name', 'email', 'phone', 'createdAt', 'updatedAt']);
+    expect(whitelist.select).toEqual([
+      'id',
+      'name',
+      'email',
+      'phone',
+      'deletedAt',
+      'createdAt',
+      'updatedAt',
+    ]);
+    expect(whitelist.softDeletes).toEqual({ field: 'deletedAt' });
+    expect(whitelist.globalSearch).toEqual({
+      fields: ['name', 'email', 'phone'],
+      details: ['email', 'phone'],
+      limit: 5,
+      titleAttribute: 'name',
+    });
     expect(whitelist.relationManagers?.get('orders')).toEqual({
       name: 'orders',
       resource: 'orders',
