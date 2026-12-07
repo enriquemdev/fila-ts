@@ -97,21 +97,72 @@ export function resolveSelectOptions(
 export interface CreateDefaultValuesOptions {
   /** `can` of the `default` closures (the user's abilities). Default: every check fails. */
   readonly can?: (ability: Ability) => boolean;
+  /** Validated foreign-key prefill values from the URL (`?<foreignKey>=<id>`, WP2.5). */
+  readonly prefill?: FormValues;
 }
 
 /**
- * Initial form values for `create`: each field's `default` (static, or a closure over the values
- * computed so far, in document order), else the zod `.default()` of `resource.input`, else an empty
- * value for the control. A `default` is UI only (docs/protocol.md §14.3): the server never sees it
- * unless the form sends it. A closure that throws or returns `undefined` keeps the fallback.
+ * Reads foreign-key prefill values from URL query parameters (`?<foreignKey>=<id>`,
+ * docs/protocol.md §16) for a `create` form. Only `belongsTo` form fields are read, and each value
+ * is parsed with the target resource's id codec (malformed or unknown parameters are ignored).
+ */
+export function readCreatePrefill(
+  resource: AnyResource,
+  params: URLSearchParams | Readonly<Record<string, unknown>> | undefined,
+): FormValues {
+  const prefill: FormValues = {};
+  if (!params) return prefill;
+  const read = (key: string): unknown =>
+    params instanceof URLSearchParams
+      ? (params.get(key) ?? undefined)
+      : Object.hasOwn(params, key)
+        ? params[key]
+        : undefined;
+  for (const field of resource.form.fields) {
+    if (field.type !== 'belongsTo') continue;
+    const raw = read(field.name);
+    if (typeof raw !== 'string' || raw === '') continue;
+    const relation = Object.hasOwn(resource.relations, field.relation)
+      ? resource.relations[field.relation]
+      : undefined;
+    if (!relation) continue;
+    let target: AnyResource | undefined;
+    try {
+      target = relation.resource();
+    } catch {
+      continue;
+    }
+    const parsed = target.id.parse(raw);
+    if (parsed.ok) prefill[field.name] = parsed.value;
+  }
+  return prefill;
+}
+
+/**
+ * Initial form values for `create`: validated URL foreign-key prefills (`options.prefill`), else
+ * each field's `default` (static, or a closure over the values computed so far, in document order),
+ * else the zod `.default()` of `resource.input`, else an empty value for the control. A `default`
+ * is UI only (docs/protocol.md §14.3): the server never sees it unless the form sends it. A
+ * closure that throws or returns `undefined` keeps the fallback.
  */
 export function createDefaultValues(
   resource: AnyResource,
   options: CreateDefaultValuesOptions = {},
 ): FormValues {
   const values = baseDefaultValues(resource);
+  const prefill = options.prefill;
+  if (prefill) {
+    for (const field of resource.form.fields) {
+      if (Object.hasOwn(prefill, field.name) && prefill[field.name] !== undefined) {
+        values[field.name] = prefill[field.name];
+      }
+    }
+  }
   const context = formContext({ operation: 'create', values, can: options.can });
   for (const field of resource.form.fields) {
+    if (prefill && Object.hasOwn(prefill, field.name) && prefill[field.name] !== undefined) {
+      continue;
+    }
     const initial: unknown = field.default;
     if (initial === undefined) continue;
     let value: unknown = initial;

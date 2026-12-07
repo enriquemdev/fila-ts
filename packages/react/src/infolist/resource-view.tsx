@@ -15,6 +15,7 @@ import { useFilaPageHeader } from '../panel/page-header.ts';
 import { FilaPageHeaderActions } from '../panel/page-header-actions.tsx';
 import { PanelLink } from '../panel/panel-link.tsx';
 import type { FilaRecordViewProps } from '../panel/views.ts';
+import { ResourceRelationManagers } from '../relation-managers/relation-managers.tsx';
 import { DEFAULT_TABLE_LOCALE } from '../table/format.ts';
 import { buttonVariants } from '../ui/button-variants.ts';
 import { Card, CardContent } from '../ui/card.tsx';
@@ -36,7 +37,9 @@ export interface ResourceViewProps extends FilaRecordViewProps {
   readonly topBarActions?: ReactNode;
   /** Optional icon registry override for section/tab icons. */
   readonly icons?: FilaIconRegistry;
-  /** Extra content below the infolist (e.g. relation managers in WP2.5). */
+  /** Mount the resource's relation managers configured for `'view'`. Default `true`. */
+  readonly relationManagers?: boolean;
+  /** Extra content below the infolist and relation managers. */
   readonly children?: ReactNode;
   readonly className?: string;
 }
@@ -55,6 +58,7 @@ export function ResourceView({
   headerActions,
   topBarActions,
   icons,
+  relationManagers = true,
   children,
   className,
 }: ResourceViewProps) {
@@ -148,6 +152,9 @@ export function ResourceView({
           can={can}
           icons={icons}
         />
+      )}
+      {!isLoading && relationManagers && (
+        <ResourceRelationManagers resource={resource} id={id} page="view" locale={locale} />
       )}
       {children}
       <div>

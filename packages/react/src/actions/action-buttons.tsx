@@ -80,7 +80,14 @@ export function ActionButton({
 }
 
 /** The list page header: "New …" (with `create`) and the custom header actions. */
-export function ResourceListActions({ resource }: { readonly resource: AnyResource }) {
+export function ResourceListActions({
+  resource,
+  createHref,
+}: {
+  readonly resource: AnyResource;
+  /** Optional override for the "New …" link (e.g. relation manager prefill `?<fk>=<id>`). */
+  readonly createHref?: string;
+}) {
   const urls = useFilaUrls();
   const abilities = useAbilities().forResource(resource.name);
   const host = useActionHost(resource);
@@ -96,7 +103,11 @@ export function ResourceListActions({ resource }: { readonly resource: AnyResour
     <div className="flex flex-wrap items-center gap-2">
       {descriptors.map((descriptor) =>
         descriptor.builtin === 'create' ? (
-          <PanelLink key="create" href={urls.create(resource)} className={buttonVariants()}>
+          <PanelLink
+            key="create"
+            href={createHref ?? urls.create(resource)}
+            className={buttonVariants()}
+          >
             <PlusIcon data-icon="inline-start" aria-hidden />
             New {resource.label.toLowerCase()}
           </PanelLink>

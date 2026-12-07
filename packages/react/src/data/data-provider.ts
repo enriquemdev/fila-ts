@@ -135,11 +135,41 @@ function withoutAbilities(variables: unknown): unknown {
   return rest;
 }
 
+/**
+ * Internal symbol carrying a caller-supplied alternative list endpoint (e.g. a relation manager's
+ * `customers/12/relations/orders`, WP2.5) through Refine's `meta`. Using a symbol ensures a URL
+ * query parameter (which Refine merges into `meta`) can never override the list endpoint.
+ */
+export const FILA_LIST_PATH = Symbol('fila.listPath');
+
+/** Builds the `meta` fragment for `useTable`/`useList` targeting an alternative list endpoint. */
+export function listPathMeta(listPath: string): {
+  readonly listPath: string;
+  readonly [FILA_LIST_PATH]: string;
+} {
+  return { listPath, [FILA_LIST_PATH]: listPath };
+}
+
 /** Creates the data provider. One instance per panel (it holds no state besides its options). */
 export function createFilaDataProvider(options: FilaDataProviderOptions): FilaDataProvider {
   const base = options.apiUrl.replace(/\/+$/, '');
   const fetcher = options.fetch ?? ((input, init) => fetch(input, init));
-  const resources = new Map((options.resources ?? []).map((r) => [r.name, r]));
+  const resources = new Map<string, AnyResource>();
+  for (const resource of options.resources ?? []) {
+    resources.set(resource.name, resource);
+  }
+  // Also index relation manager targets (including `controller: false` ones not listed in the
+  // panel's top-level resources) so `toListQuery` and dev validation see their whitelist/settings.
+  for (const resource of options.resources ?? []) {
+    for (const manager of Object.values(resource.relationManagers)) {
+      try {
+        const target = manager.resource();
+        if (target && !resources.has(target.name)) resources.set(target.name, target);
+      } catch {
+        // Broken thunks are reported by `deriveWhitelist`, never crash provider creation.
+      }
+    }
+  }
   const whitelists = new Map<string, ResourceWhitelist>();
   const warnQueries = options.validateQueries ?? isDevEnvironment();
   const warned = new Set<string>();
@@ -268,6 +298,21 @@ export function createFilaDataProvider(options: FilaDataProviderOptions): FilaDa
   async function list<T>(resource: string, params: URLSearchParams, meta?: MetaQuery) {
     validate(resource, params);
     const query = params.size ? `?${params}` : '';
+    const customPath = (meta as { [FILA_LIST_PATH]?: unknown } | undefined)?.[FILA_LIST_PATH];
+    if (customPath !== undefined) {
+      if (typeof customPath !== 'string' || customPath.trim() === '') {
+        throw clientError('invalid_request', 'Invalid listPath');
+      }
+      const resolved = resolveCustomUrl(base, customPath);
+      const target = new URL(resolved, RELATIVE_ORIGIN);
+      if (target.search || target.hash) {
+        throw clientError(
+          'invalid_request',
+          `listPath "${customPath}" must not include a query string or hash`,
+        );
+      }
+      return expectList<T>(await request(`${resolved}${query}`, { meta }));
+    }
     return expectList<T>(await request(`${resourceUrl(resource)}${query}`, { meta }));
   }
 

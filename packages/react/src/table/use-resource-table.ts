@@ -12,10 +12,12 @@ import {
 } from '@fila-ts/core';
 import { type BaseRecord, type CrudFilter, useParsed, useTable } from '@refinedev/core';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { listPathMeta } from '../data/data-provider.ts';
 import type { FilaHttpError } from '../data/errors.ts';
 import { useFilaUrls } from '../panel/context.ts';
 import { splitTableAndQueryBuilderFilters } from './query-builder-model.ts';
 import {
+  defaultTableQuery,
   readTableQuery,
   TABLE_QUERY_PARAMS,
   type TableQueryState,
@@ -88,15 +90,30 @@ function currentState(
   };
 }
 
+export interface UseResourceTableOptions {
+  /**
+   * Alternative API list endpoint relative to the panel API (e.g. `customers/12/relations/orders`,
+   * WP2.5). Disables URL query syncing by default so embedded tables keep independent state.
+   */
+  readonly listPath?: string;
+  /**
+   * Sync pagination, sort, search and filters with the page's URL query string. Defaults to `true`
+   * for standalone tables and `false` when `listPath` is set.
+   */
+  readonly syncWithUrl?: boolean;
+}
+
 /**
  * State and data of a resource table: Refine's `useTable` (with the resource named explicitly,
- * never `useResourceParams()`), synced with the URL in the protocol's query format, and the row
- * selection, which is reset whenever the query changes (docs/protocol.md §10.3, F0 gate I5).
+ * never `useResourceParams()`), synced with the URL in the protocol's query format (unless
+ * `syncWithUrl` is `false` / `listPath` is set), and the row selection, which is reset whenever
+ * the query changes (docs/protocol.md §10.3, F0 gate I5).
  */
-export function useResourceTable(resource: AnyResource) {
+export function useResourceTable(resource: AnyResource, options: UseResourceTableOptions = {}) {
+  const { listPath, syncWithUrl = listPath === undefined } = options;
   const whitelist = clientWhitelist(resource);
   const urls = useFilaUrls();
-  const listPath = urls.list(resource);
+  const routeListPath = urls.list(resource);
 
   // The URL's table state. In a page that Next keeps mounted but hidden, the router reports
   // another page's URL: it is only used on mount and by effects, which do not run while hidden.
@@ -111,20 +128,31 @@ export function useResourceTable(resource: AnyResource) {
     [rawUrlKey, resource, whitelist],
   );
   const urlKey = tableQueryKey(urlState, resource);
+  const initialState = useMemo(
+    () => (syncWithUrl ? urlState : defaultTableQuery(resource)),
+    [syncWithUrl, urlState, resource],
+  );
+  const meta = useMemo(
+    () =>
+      listPath !== undefined
+        ? { ...NEUTRAL_META, ...listPathMeta(listPath) }
+        : { ...NEUTRAL_META, listPath: undefined },
+    [listPath],
+  );
 
   const table = useTable<BaseRecord, FilaHttpError>({
     resource: resource.name,
     // The URL is synced below (protocol format, `history.replaceState`); Refine's own sync writes
     // values unencoded (`&` in a search breaks the URL) and navigates on every change.
     syncWithLocation: false,
-    pagination: { currentPage: urlState.page, pageSize: urlState.perPage, mode: 'server' },
-    sorters: { initial: toCrudSorters(urlState.sort), mode: 'server' },
+    pagination: { currentPage: initialState.page, pageSize: initialState.perPage, mode: 'server' },
+    sorters: { initial: toCrudSorters(initialState.sort), mode: 'server' },
     filters: {
-      initial: toCrudFilters(urlState, resource),
+      initial: toCrudFilters(initialState, resource),
       defaultBehavior: 'replace',
       mode: 'server',
     },
-    meta: NEUTRAL_META,
+    meta,
     errorNotification: false,
   });
   const {
@@ -159,10 +187,10 @@ export function useResourceTable(resource: AnyResource) {
   const synced = useRef<string | null>(null);
   const writeUrl = useCallback(
     (next: TableQueryState) => {
-      if (typeof window === 'undefined') return;
+      if (!syncWithUrl || typeof window === 'undefined') return;
       const { location, history } = window;
       // Never rewrite another page's URL.
-      if (!sameListPath(location.pathname, listPath)) return;
+      if (!sameListPath(location.pathname, routeListPath)) return;
       const query = new URLSearchParams(location.search);
       for (const name of TABLE_QUERY_PARAMS) query.delete(name);
       for (const [name, value] of writeTableQuery(next, resource)) query.set(name, value);
@@ -174,9 +202,10 @@ export function useResourceTable(resource: AnyResource) {
         history.replaceState(history.state, '', target);
       }
     },
-    [listPath, resource],
+    [syncWithUrl, routeListPath, resource],
   );
   useEffect(() => {
+    if (!syncWithUrl) return;
     if (synced.current === null || stateKey !== synced.current) {
       // Mount (canonicalizes a hand-edited URL: clamped page size, dropped filters) or a change
       // made in the table.
@@ -188,7 +217,7 @@ export function useResourceTable(resource: AnyResource) {
       if (typeof window !== 'undefined') {
         // Another page's query parameters (a table reused outside its own route, or one that
         // is not hidden) are not this table's state (review WP1.5 I6).
-        if (!sameListPath(window.location.pathname, listPath)) return;
+        if (!sameListPath(window.location.pathname, routeListPath)) return;
         const live = readTableQuery(
           new URLSearchParams(window.location.search),
           resource,
@@ -201,7 +230,18 @@ export function useResourceTable(resource: AnyResource) {
       // A dirty link (page size past the maximum, unknown sort) shows the clamped state: rewrite it.
       writeUrl(urlState);
     }
-  }, [stateKey, urlKey, state, urlState, writeUrl, setState, resource, whitelist, listPath]);
+  }, [
+    syncWithUrl,
+    stateKey,
+    urlKey,
+    state,
+    urlState,
+    writeUrl,
+    setState,
+    resource,
+    whitelist,
+    routeListPath,
+  ]);
 
   // Selection: valid only for the query it was made in (page, size, sort, search, filters).
   const [selection, setSelectionState] = useState<{ key: string; rows: RowSelection }>({
