@@ -25,6 +25,7 @@ import {
   ResourceDefinitionError,
   validationError,
   walkSchema,
+  writeSchemaKeys,
 } from '@fila-ts/core';
 import {
   type ExecutionContext,
@@ -480,7 +481,9 @@ export class FilaResourceService implements OnModuleInit {
    * The body of a `POST` (no `stored`) or `PATCH` (the record read in the transaction), after the
    * policy (docs/protocol.md §14.2):
    * 1. the field policy (`policy.fields`, with the record on update);
-   * 2. `applyFormRules` over the form: a hidden, disabled or denied field is not writable (its key is
+   * 2. `applyFormRules` over the form, on the keys the write schema accepts only (any other key never
+   *    reaches a closure; on update a form field outside `update` is not writable, WP2.4 review F2):
+   *    a hidden, disabled or denied field is not writable (its key is
    *    dropped, and its value reverted for the rules that depend on it, at the fixed point);
    *    `required` and select `options` are checked on the resulting values (`{ ...stored, ...body }`
    *    on update, so omitting a key skips nothing; the input schema's defaults on create);
@@ -502,16 +505,33 @@ export class FilaResourceService implements OnModuleInit {
     // must not influence dependent closures through `get(...)` either (WP2.1 review N4, §14.2).
     const sanitizedBody: Row = { ...body };
     for (const field of denied) delete sanitizedBody[field];
+    // The rules only see keys the write schema accepts (WP2.4 review F2): any other key is stripped
+    // by the schema afterwards, so a forged value must not unlock or suppress a rule. On edit those
+    // keys come from the stored record, and a form field outside `update` is not writable (as in
+    // the UI). The other keys still go to the schema (a strict schema keeps rejecting them).
+    const accepted = writeSchemaKeys(schema);
+    const ruleBody: Row = {};
+    const outside: Row = {};
+    for (const key of Object.keys(sanitizedBody)) {
+      const target = accepted === undefined || accepted.has(key) ? ruleBody : outside;
+      Object.defineProperty(target, key, {
+        value: sanitizedBody[key],
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
     const nodes = runtime.resource.form.schema as FormRuleNodes;
-    const rules = applyFormRules(nodes, sanitizedBody, {
+    const rules = applyFormRules(nodes, ruleBody, {
       operation: stored ? 'edit' : 'create',
-      values: stored ? { ...stored, ...sanitizedBody } : sanitizedBody,
+      values: stored ? { ...stored, ...ruleBody } : ruleBody,
       record: stored,
       schema: stored ? undefined : runtime.resource.input,
       can: hasClosures(nodes) ? await this.formAbilities(runtime, subject, stored) : undefined,
-      canWriteField: (field) => !denied.has(field),
+      canWriteField: (field) =>
+        !denied.has(field) && (!stored || accepted === undefined || accepted.has(field)),
     });
-    return this.validateBody(schema, rules.data, rules.errors);
+    return this.validateBody(schema, { ...outside, ...rules.data }, rules.errors);
   }
 
   /** Fields the field policy denies to this user (on this record, on update). */

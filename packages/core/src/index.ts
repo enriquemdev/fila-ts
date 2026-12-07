@@ -286,6 +286,7 @@ export {
   isEmptyFormValue,
   REQUIRED_MESSAGE,
   resolveFormState,
+  writeSchemaKeys,
 } from './resource/form-rules.ts';
 // Infolists / view page (WP2.0, docs/protocol.md §15).
 export {

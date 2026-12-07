@@ -140,6 +140,24 @@ function extractSchemaDefaults(schema: ObjectSchema | undefined): Record<string,
   return defaults;
 }
 
+/**
+ * The keys a write schema accepts (`resource.input` on create, `resource.update` on edit), or
+ * `undefined` when it is not a plain object schema or accepts unknown keys (`z.looseObject`, a
+ * `catchall`). The server evaluates the form rules only on these keys (docs/protocol.md §14.2,
+ * WP2.4 review F2): a key the schema would strip afterwards is a field that is never writable, so a
+ * closure must never read a forged value for it.
+ */
+export function writeSchemaKeys(schema: unknown): ReadonlySet<string> | undefined {
+  if (typeof schema !== 'object' || schema === null || !('shape' in schema)) return undefined;
+  const shape = (schema as { shape: unknown }).shape;
+  if (!isPlainRecord(shape)) return undefined;
+  const catchall = (
+    schema as { _zod?: { def?: { catchall?: { _zod?: { def?: { type?: string } } } } } }
+  )._zod?.def?.catchall;
+  if (catchall !== undefined && catchall._zod?.def?.type !== 'never') return undefined;
+  return new Set(Object.keys(shape));
+}
+
 function sanitizeOptions(evaluated: unknown): readonly SelectOption[] {
   if (!Array.isArray(evaluated)) return [];
   return evaluated.filter(

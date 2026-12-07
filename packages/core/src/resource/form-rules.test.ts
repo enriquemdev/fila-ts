@@ -7,6 +7,7 @@ import {
   type FormRuleNodes,
   isEmptyFormValue,
   resolveFormState,
+  writeSchemaKeys,
 } from './form-rules.ts';
 
 const nodes = issues.form.schema as FormRuleNodes;
@@ -516,5 +517,22 @@ describe('schema defaults for the rules (WP2.4 review N1)', () => {
     const schema = z.object({ tier: z.string().prefault('z').nullable().optional() });
     const result = applyFormRules(nodes, {}, { operation: 'create', values: {}, schema });
     expect(result.errors).toEqual({ tier: ['Invalid option'] });
+  });
+});
+
+describe('writeSchemaKeys (WP2.4 review F2)', () => {
+  it('lists the keys of a plain or strict object schema', () => {
+    expect([...(writeSchemaKeys(z.object({ a: z.string(), b: z.number() })) ?? [])]).toEqual([
+      'a',
+      'b',
+    ]);
+    expect([...(writeSchemaKeys(z.strictObject({ a: z.string() })) ?? [])]).toEqual(['a']);
+  });
+
+  it('is undefined when the schema accepts unknown keys or is not an object', () => {
+    expect(writeSchemaKeys(z.looseObject({ a: z.string() }))).toBeUndefined();
+    expect(writeSchemaKeys(z.object({ a: z.string() }).catchall(z.string()))).toBeUndefined();
+    expect(writeSchemaKeys(z.string())).toBeUndefined();
+    expect(writeSchemaKeys(undefined)).toBeUndefined();
   });
 });
