@@ -4,10 +4,13 @@
  * (no React, no DOM).
  */
 import {
+  type Ability,
   type AnyResource,
   describeZodField,
+  type FieldState,
   type FormField,
   fieldLabel,
+  formContext,
   type RelationOption,
   type SelectField,
   type SelectOption,
@@ -72,13 +75,16 @@ export function resolveFieldMeta(resource: AnyResource, field: FormField): Resol
 }
 
 /**
- * Options of a `select` field: explicit `field.options` or the input field's enum values. Computed
- * options (a closure, WP2.0) are evaluated by the form-rule engine from WP2.4; until then none.
+ * Options of a `select` field: the options the form rules resolved (`state.options`, from
+ * `resolveFormState`: static or computed from other fields), explicit static `field.options`, or
+ * the input field's enum values. Computed options need `state` (without it, none).
  */
 export function resolveSelectOptions(
   resource: AnyResource,
   field: SelectField,
+  state?: Pick<FieldState, 'options'>,
 ): readonly SelectOption[] {
+  if (state?.options !== undefined) return state.options;
   if (typeof field.options === 'function') return [];
   if (field.options) return field.options;
   const { info } = resolveFieldMeta(resource, field);
@@ -88,8 +94,40 @@ export function resolveSelectOptions(
   return [];
 }
 
-/** Initial form values for `create`, honouring zod `.default()` values on `resource.input`. */
-export function createDefaultValues(resource: AnyResource): FormValues {
+export interface CreateDefaultValuesOptions {
+  /** `can` of the `default` closures (the user's abilities). Default: every check fails. */
+  readonly can?: (ability: Ability) => boolean;
+}
+
+/**
+ * Initial form values for `create`: each field's `default` (static, or a closure over the values
+ * computed so far, in document order), else the zod `.default()` of `resource.input`, else an empty
+ * value for the control. A `default` is UI only (docs/protocol.md §14.3): the server never sees it
+ * unless the form sends it. A closure that throws or returns `undefined` keeps the fallback.
+ */
+export function createDefaultValues(
+  resource: AnyResource,
+  options: CreateDefaultValuesOptions = {},
+): FormValues {
+  const values = baseDefaultValues(resource);
+  const context = formContext({ operation: 'create', values, can: options.can });
+  for (const field of resource.form.fields) {
+    const initial: unknown = field.default;
+    if (initial === undefined) continue;
+    let value: unknown = initial;
+    if (typeof initial === 'function') {
+      try {
+        value = (initial as (ctx: typeof context) => unknown)(context);
+      } catch {
+        continue;
+      }
+    }
+    if (value !== undefined) values[field.name] = value;
+  }
+  return values;
+}
+
+function baseDefaultValues(resource: AnyResource): FormValues {
   const values: FormValues = {};
   for (const field of resource.form.fields) {
     const meta = resolveFieldMeta(resource, field);

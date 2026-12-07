@@ -175,7 +175,59 @@ describe('form-values helpers', () => {
     expect(customerField && resolveFieldMeta(invoices, customerField).label).toBe('Customer');
   });
 
-  it('resolveSelectOptions reads enum values via fieldLabel or explicit options', () => {
+  it('createDefaultValues evaluates static and dynamic field defaults in order and ignores throwing closures', () => {
+    const reactive = defineResource('reactive', {
+      model: 'Reactive',
+      recordTitle: 'name',
+      schema: z.object({
+        id: z.number().int(),
+        name: z.string(),
+        kind: z.enum(['free', 'paid']),
+        code: z.string(),
+        note: z.string().nullable(),
+      }),
+      input: z.object({
+        name: z.string().default('SchemaName'),
+        kind: z.enum(['free', 'paid']).default('paid'),
+        code: z.string().default('FALLBACK'),
+        note: z.string().nullish(),
+      }),
+      table: { columns: [{ type: 'text', field: 'name' }] },
+      form: {
+        fields: [
+          { type: 'text', name: 'name', default: ({ can }) => (can('delete') ? 'Admin' : 'Guest') },
+          { type: 'select', name: 'kind', default: 'free' },
+          {
+            type: 'text',
+            name: 'code',
+            default: ({ get }) => `${String(get('kind')).toUpperCase()}-${String(get('name'))}`,
+          },
+          {
+            type: 'text',
+            name: 'note',
+            default: () => {
+              throw new Error('boom');
+            },
+          },
+        ],
+      },
+    });
+
+    expect(createDefaultValues(reactive, { can: (ability) => ability === 'delete' })).toEqual({
+      name: 'Admin',
+      kind: 'free',
+      code: 'FREE-Admin',
+      note: null,
+    });
+    expect(createDefaultValues(reactive)).toEqual({
+      name: 'Guest',
+      kind: 'free',
+      code: 'FREE-Guest',
+      note: null,
+    });
+  });
+
+  it('resolveSelectOptions reads enum values, static options, or resolved dynamic state.options', () => {
     expect(resolveSelectOptions(invoices, { type: 'select', name: 'status' })).toEqual([
       { value: 'draft', label: 'Draft' },
       { value: 'in_review', label: 'In review' },
@@ -185,6 +237,17 @@ describe('form-values helpers', () => {
     expect(
       resolveSelectOptions(invoices, { type: 'select', name: 'status', options: explicit }),
     ).toEqual(explicit);
+    const dynamicField = {
+      type: 'select' as const,
+      name: 'status',
+      options: () => [{ value: 'published', label: 'Live' }],
+    };
+    expect(resolveSelectOptions(invoices, dynamicField)).toEqual([]);
+    expect(
+      resolveSelectOptions(invoices, dynamicField, {
+        options: [{ value: 'published', label: 'Live' }],
+      }),
+    ).toEqual([{ value: 'published', label: 'Live' }]);
   });
 
   it('extractEmbeddedRelationOption reads titleAttribute or falls back to #<id>', () => {

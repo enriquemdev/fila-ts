@@ -314,7 +314,11 @@ export function defineResource<
     softDeletes,
     navigation: Object.freeze({ ...definition.navigation }),
   };
-  warnDisabledWritable(name, formFields, definition.input, update);
+  warnRequiredButHideable(
+    name,
+    formSchema as readonly FormRootNode<FormField, unknown>[],
+    definition.input,
+  );
   return Object.freeze(resource);
 }
 
@@ -349,31 +353,76 @@ type DevGlobal = {
 };
 
 /**
- * `FormField.disabled` only disables the control in the browser; the server still accepts the key
- * in `POST`/`PATCH` as long as `input`/`update` has it (Gate F1, Gemini I5). In development, warn
- * about each disabled field that is still writable, so it is not mistaken for a read-only column.
- * To make a field read-only, leave it out of `input`/`update` (or reject it in a hook).
- * WP2.4 (form rules on the server) makes `disabled` enforced and removes this warning.
+ * Whether a field's `visible` (or a container's) may hide it, or its `disabled` may disable it, on
+ * **create**: a static `false`/`true`, or a closure that reads the form values or abilities, throws,
+ * or does not answer the permissive value for `operation: 'create'`. Closures are pure (§14.3), so
+ * probing them here is safe; `({ operation }) => operation === 'edit'` is not reported.
  */
-function warnDisabledWritable(
+function mayBlockOnCreate(value: unknown, permissive: boolean): boolean {
+  if (value === undefined || value === permissive) return false;
+  if (typeof value !== 'function') return true;
+  let dynamic = false;
+  const context = Object.freeze({
+    operation: 'create',
+    get: () => {
+      dynamic = true;
+      return undefined;
+    },
+    record: undefined,
+    can: () => {
+      dynamic = true;
+      return false;
+    },
+  });
+  try {
+    const result = (value as (context: unknown) => unknown)(context);
+    return dynamic || result !== permissive;
+  } catch {
+    return true;
+  }
+}
+
+function isRequiredIn(schema: z.core.$ZodType | undefined): boolean {
+  if (!schema) return false;
+  try {
+    return !(schema as z.ZodType).safeParse(undefined).success;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The server drops a field that is not writable (hidden by itself or a container, or disabled)
+ * before validating (docs/protocol.md §14.2), so a create where it is not writable sends no value
+ * for it. If `input` requires that key (no `.default()`, not optional), such a create always fails
+ * with 422 on a field the user cannot see or change. In development, warn about each one: the key
+ * belongs in `input` as optional (`.nullish()` or a `.default()`), with the condition in `required`.
+ */
+function warnRequiredButHideable(
   name: string,
-  fields: readonly { readonly name: string; readonly disabled?: unknown }[],
+  nodes: readonly FormRootNode<FormField, unknown>[],
   input: ObjectSchema,
-  update: ObjectSchema,
 ): void {
   const env = globalThis as DevGlobal;
   if (env.process?.env?.NODE_ENV === 'production') return;
-  for (const field of fields) {
-    if (!field.disabled) continue;
-    const where = [
-      Object.hasOwn(input.shape, field.name) ? 'input' : undefined,
-      Object.hasOwn(update.shape, field.name) ? 'update' : undefined,
-    ].filter(Boolean);
-    if (where.length === 0) continue;
+  for (const { leaf, containers } of walkSchema(nodes)) {
+    const field = leaf as {
+      readonly name: string;
+      readonly visible?: unknown;
+      readonly disabled?: unknown;
+    };
+    const hideable =
+      mayBlockOnCreate(field.visible, true) ||
+      containers.some((container) => mayBlockOnCreate(container.visible, true));
+    const disableable = mayBlockOnCreate(field.disabled, false);
+    if (!hideable && !disableable) continue;
+    const shape = input.shape as Readonly<Record<string, z.core.$ZodType | undefined>>;
+    if (!Object.hasOwn(shape, field.name) || !isRequiredIn(shape[field.name])) continue;
+    const how = hideable ? 'can be hidden' : 'can be disabled';
     env.console?.warn?.(
-      `[fila-ts] resource "${name}": form field "${field.name}" is \`disabled\`, which is visual only: ` +
-        `the server still accepts it (it is in ${where.join(' and ')}). To make it read-only, remove it from ` +
-        `${where.join('/')} or reject it in a beforeCreate/beforeUpdate hook.`,
+      `[fila-ts] resource "${name}": form field "${field.name}" ${how} on create, but input requires it: ` +
+        'the server drops a field that is not writable (docs/protocol.md §14.2), so that create fails with 422. ' +
+        'Make it optional in input (.nullish() or a .default()) and use `required` for the condition.',
     );
   }
 }

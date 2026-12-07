@@ -33,6 +33,7 @@ export interface BelongsToFieldProps {
   inputRef?: Ref<HTMLInputElement>;
   disabled?: boolean;
   invalid?: boolean;
+  required?: boolean;
   describedBy?: string;
   /** Option pre-derived from the loaded record's embedded relation while `?ids=` confirms it. */
   initialOption?: RelationOption | null;
@@ -59,6 +60,7 @@ export function BelongsToFieldControl({
   inputRef,
   disabled = false,
   invalid = false,
+  required = false,
   describedBy,
   initialOption = null,
   debounceMs = 200,
@@ -205,6 +207,7 @@ export function BelongsToFieldControl({
         disabled={disabled}
         showClear={value !== null && !disabled}
         aria-invalid={invalid || undefined}
+        aria-required={required || undefined}
         aria-describedby={describedBy}
       />
       <ComboboxContent>

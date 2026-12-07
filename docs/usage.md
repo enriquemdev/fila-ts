@@ -279,10 +279,12 @@ What each part buys:
 - Declaring a filter, a sortable column or a search field is what puts the field in the server
   whitelist; anything else in the query string is a 400. `id` is always filterable.
 - Unique constraints come from the metadata: a duplicate email is a 422 under `email`.
-- A form field's `disabled: true` is **visual only**: the server still accepts that key in
-  `POST`/`PATCH` while it is in `input`/`update`. For a read-only field, leave it out of `input` (and
-  `update`) or reject it in a hook; `defineResource` warns in development about a `disabled` field that
-  is still writable.
+- Form rules (`visible`, `disabled`, `required`, `options`) are enforced on both the browser and the
+  server (`applyFormRules`, [protocol §14.2](protocol.md#142-reglas-en-el-servidor-wp24)): a hidden,
+  disabled, or policy-denied field is omitted from payloads and dropped before validation, so a field
+  that can be hidden or disabled on create should be optional in `input` (`.nullish()` or a
+  `.default()`) with `required` for conditional rules; `defineResource` warns in development if `input`
+  requires a hideable/disableable field.
 - `select` fields on an enum take their options from `z.enum`; `belongsTo` fields
   (`belongsTo(() => customers, { foreignKey, titleAttribute, searchable })`, see `orders.ts`) get a
   searchable combobox backed by `GET /:resource/options/:relation`.
@@ -352,11 +354,13 @@ form: {
   On **edit** every step is reachable and Save is on each one (the record is already complete). The
   request always carries the whole form and the server validates all of it.
 - `visible`, `disabled`, `required` and `options` closures (`({ get, operation, record, can }) => …`)
-  are evaluated in the browser with `resolveFormState`, the same fixed point the server uses: a hidden
-  or disabled field's value never counts for the fields that depend on it. A layout node is hidden when
-  none of its fields is visible. Until WP2.4 the server does not enforce them (see `disabled` above),
-  so a field that can be hidden must be optional in `input` (`.nullish()`); a client-side `required`
-  closure only blocks the form in the browser.
+  are evaluated in the browser with `resolveFormState` and enforced on the server with
+  `applyFormRules`, using the same bounded fixed point: a hidden, disabled, or policy-denied field is
+  not writable, its key is dropped before validation, and its value never counts for the fields that
+  depend on it. A layout node is hidden when none of its fields is visible. A field that can be hidden
+  or disabled on create must be optional in `input` (`.nullish()` or `.default()`); express conditional
+  requirement with `required`. `default` and `afterStateUpdated` (`({ state, old, get, set }) => …`)
+  are client-only helpers (see `products.ts` for a complete reactive form example).
 
 #### View page and infolist
 

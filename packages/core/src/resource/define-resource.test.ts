@@ -175,40 +175,65 @@ describe('deriveUpdateSchema', () => {
   });
 });
 
-describe('defineResource · disabled form fields are visual only (Gate F1, Gemini I5)', () => {
+describe('defineResource · a field that can stop being writable must be optional in input (§14.2)', () => {
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
   });
-  const define = (
-    fields: readonly Record<string, unknown>[],
-    extra: Record<string, unknown> = {},
-  ) => defineResource('things', { ...minimal, form: { fields }, ...extra } as never);
-
-  it('warns in development about a disabled field that is still writable', () => {
+  /** The closures' context, loosely typed (the definitions are cast: only runtime matters here). */
+  type Context = {
+    readonly operation: string;
+    get(name: string): unknown;
+    can(ability: string): boolean;
+  };
+  const define = (schema: readonly Record<string, unknown>[]) =>
+    defineResource('things', { ...minimal, form: { schema } } as never);
+  const warnings = () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    define([{ type: 'text', name: 'name', disabled: true }]);
-    expect(warn).toHaveBeenCalledTimes(1);
-    expect(warn.mock.calls[0]?.[0]).toMatch(
-      /resource "things": form field "name" is `disabled`, which is visual only.*in input and update/,
+    return () => warn.mock.calls.map((call) => String(call[0]));
+  };
+
+  it('warns about a field required in input that a value can hide or disable on create', () => {
+    const calls = warnings();
+    define([{ type: 'text', name: 'name', visible: ({ get }: Context) => get('count') === 1 }]);
+    define([{ type: 'text', name: 'name', disabled: ({ get }: Context) => get('count') === 1 }]);
+    define([{ type: 'text', name: 'name', visible: false }]);
+    // A container hides it too (here: one that reads an ability).
+    define([
+      {
+        type: 'section',
+        visible: ({ can }: Context) => can('create'),
+        schema: [{ type: 'text', name: 'name' }],
+      },
+    ]);
+    expect(calls()).toHaveLength(4);
+    expect(calls()[0]).toMatch(
+      /resource "things": form field "name" can be hidden on create, but input requires it/,
     );
+    expect(calls()[1]).toMatch(/form field "name" can be disabled on create/);
   });
 
-  it('says which schemas accept it', () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    // Create-only: left out of `update`, so a PATCH cannot change it (`disabled` is honest there).
-    define([{ type: 'text', name: 'name', disabled: true }], {
-      update: z.object({ count: z.number().int() }),
-    });
-    expect(warn.mock.calls[0]?.[0]).toMatch(/\(it is in input\)/);
-  });
-
-  it('is quiet when the field is not writable, not disabled, or in production', () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    define([{ type: 'text', name: 'name' }]);
+  it('is quiet when the key is optional or defaulted, when only edit hides it, or in production', () => {
+    const calls = warnings();
+    // `count` has a `.default(0)`: hiding it on create just keeps the default.
+    define([
+      { type: 'text', name: 'name' },
+      { type: 'number', name: 'count', visible: ({ get }: Context) => get('name') === 'x' },
+    ]);
+    define([
+      { type: 'text', name: 'name', visible: ({ operation }: Context) => operation === 'create' },
+      { type: 'text', name: 'count', disabled: ({ operation }: Context) => operation === 'edit' },
+    ]);
+    define([{ type: 'text', name: 'name', visible: true, disabled: false }]);
     vi.stubEnv('NODE_ENV', 'production');
-    define([{ type: 'text', name: 'name', disabled: true }]);
-    expect(warn).not.toHaveBeenCalled();
+    define([{ type: 'text', name: 'name', visible: false }]);
+    expect(calls()).toEqual([]);
+  });
+
+  it('no longer warns about disabled fields being visual only (enforced since WP2.4)', () => {
+    const calls = warnings();
+    define([{ type: 'text', name: 'count', disabled: true }]);
+    expect(calls()).toEqual([]);
   });
 });
 
