@@ -23,7 +23,7 @@
 |---|---|
 | `pnpm i` | ✅ Sin cambios de lockfile. |
 | `pnpm turbo build typecheck lint test` (rama; `TEST_DATABASE_URL` → `fila_test_rv24`) | ✅ **27/27**. Unit: core **572 + 4 expected fail**, nest **353**, react **578 + 1 expected fail**, example-resources **31**, contract-tests **4**, example-api **1**. |
-| `pnpm e2e` (DBngin :5432, BD `fila_test_rv24`, `E2E_API_PORT=4825`, `E2E_WEB_PORT=3825`, `E2E_NEXT_DIST_DIR=.next-e2e-rv24`) | Ver §6 (resultado final). |
+| `pnpm e2e` (DBngin :5432, BD `fila_test_rv24`, `E2E_API_PORT=4825`, `E2E_WEB_PORT=3825`, `E2E_NEXT_DIST_DIR=.next-e2e-rv24`) | ✅ nest **68/68**, API **268 + 2 expected fail** (18 archivos), Playwright **56/56**. |
 | API manual (`fila_dev_rv24`, puerto 4835) | **34 ataques HTTP** (ver §5). |
 | Tests adversariales nuevos | **15** (core 8, API e2e 5, react 2), de los que **7** son `it.fails` que reproducen F1–F3. |
 | Mutaciones (revertidas) | **13**: core 6 (todas detectadas), nest 3 (todas detectadas), react 4 (**2 sobreviven**, ver M1). |
@@ -226,7 +226,8 @@ aserción esperada (no por un error de setup).
 
 ## 6. Resultado de `pnpm e2e`
 
-(se completa al terminar la ejecución)
+✅ `pnpm e2e` 7/7 tareas: nest **68/68**, API **268 passed + 2 expected fail** (los `it.fails` de F1 y F2),
+Playwright **56/56**. La reescritura e2e de `apps/example-web/tsconfig.json` se revirtió sin commitear.
 
 Limpieza: el API manual (PID propio) se paró; `apps/example-api/.env` es local e ignorado por git; las BD
 `fila_dev_rv24` y `fila_test_rv24` se conservan para la lane de arreglo.
