@@ -86,11 +86,13 @@ describe('FilaModule.forRoot', () => {
           Reflect.getMetadata(PATH_METADATA, handler as object),
         ];
       });
-    // RequestMethod: 0 GET, 1 POST, 3 DELETE, 4 PATCH.
+    // RequestMethod: 0 GET, 1 POST, 3 DELETE, 4 PATCH, 7 HEAD.
     expect(routes).toEqual([
       [0, '/'],
       [0, 'options/:relation'],
       [0, 'uploads/:field'],
+      [7, 'export/csv'],
+      [0, 'export/csv'],
       [0, ':id/relations/:relation'],
       [0, ':id'],
       [1, '/'],

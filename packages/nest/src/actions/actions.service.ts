@@ -431,7 +431,10 @@ export class FilaActionsService {
     if (!kind) {
       throw filaHttpError(validationError({ [FORM_ERROR_KEY]: ['Expected either "id" or "ids"'] }));
     }
-    const schema = actionEnvelopeSchema(kind, runtime.resource.id, { hasForm: false });
+    const schema = actionEnvelopeSchema(kind, runtime.resource.id, {
+      hasForm: false,
+      maxIds: runtime.maxPerPage,
+    });
     const parsed = schema.safeParse(body);
     if (!parsed.success) {
       throw filaHttpError(validationError(issuesToFieldErrors(parsed.error.issues)));
@@ -451,6 +454,7 @@ export class FilaActionsService {
     }
     const schema = actionEnvelopeSchema(definition.kind as ActionKind, runtime.resource.id, {
       hasForm: definition.form !== undefined,
+      maxIds: runtime.maxPerPage,
     });
     const parsed = schema.safeParse(body ?? {});
     if (!parsed.success) {

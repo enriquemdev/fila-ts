@@ -4,7 +4,7 @@
  * Decorators are applied as functions; the constructor injection is explicit (`@Inject`), because a
  * class built at runtime has no `design:paramtypes`.
  */
-import { notFoundError } from '@fila-ts/core';
+import { EXPORT_CSV_PATH, notFoundError } from '@fila-ts/core';
 import {
   All,
   Body,
@@ -12,18 +12,21 @@ import {
   Delete,
   type ExecutionContext,
   Get,
+  Head,
   HttpCode,
   Inject,
   Param,
   Patch,
   Post,
   Req,
+  Res,
   SetMetadata,
   type Type,
   UseFilters,
   UseGuards,
 } from '@nestjs/common';
 import { FilaActionsService } from '../actions/actions.service.ts';
+import { FilaExportService } from '../export/export.service.ts';
 import { FilaRelationsService } from '../relations/relations.service.ts';
 import { FilaUploadService } from '../storage/upload.service.ts';
 import { FILA_MULTIPART, FILA_RESOURCE } from './constants.ts';
@@ -58,6 +61,7 @@ export function createResourceController(runtime: ResourceRuntime, path: string)
       readonly actions: FilaActionsService,
       readonly relations: FilaRelationsService,
       readonly uploads: FilaUploadService,
+      readonly exports: FilaExportService,
     ) {}
 
     list(request: Request, execution: ExecutionContext) {
@@ -70,6 +74,14 @@ export function createResourceController(runtime: ResourceRuntime, path: string)
 
     uploadUrl(request: Request, execution: ExecutionContext, field: string) {
       return this.uploads.resolveUrl(name, field, call(request, execution));
+    }
+
+    exportHead(request: Request, execution: ExecutionContext, response: never) {
+      return this.exports.head(name, call(request, execution), response);
+    }
+
+    exportCsv(request: Request, execution: ExecutionContext, response: never) {
+      return this.exports.csv(name, call(request, execution), response);
     }
 
     relation(request: Request, execution: ExecutionContext, id: string, relation: string) {
@@ -109,9 +121,13 @@ export function createResourceController(runtime: ResourceRuntime, path: string)
   Inject(FilaActionsService)(ResourceController, undefined, 1);
   Inject(FilaRelationsService)(ResourceController, undefined, 2);
   Inject(FilaUploadService)(ResourceController, undefined, 3);
+  Inject(FilaExportService)(ResourceController, undefined, 4);
 
   const proto = ResourceController.prototype;
-  type Method = Exclude<keyof ResourceController, 'service' | 'actions' | 'relations' | 'uploads'>;
+  type Method = Exclude<
+    keyof ResourceController,
+    'service' | 'actions' | 'relations' | 'uploads' | 'exports'
+  >;
   const route = (
     method: Method,
     decorator: MethodDecorator,
@@ -132,6 +148,10 @@ export function createResourceController(runtime: ResourceRuntime, path: string)
   route('options', Get('options/:relation'), [Param('relation')]);
   // File upload URL lookup (WP2.7) — registered before `:id`.
   route('uploadUrl', Get('uploads/:field'), [Param('field')]);
+  // CSV export (WP2.10, docs/protocol.md §20): two segments, so it never shadows `:id`. `HEAD` is
+  // declared before `GET` (Express would answer a HEAD with the GET handler: a full export).
+  route('exportHead', Head(EXPORT_CSV_PATH), [Res()]);
+  route('exportCsv', Get(EXPORT_CSV_PATH), [Res()]);
   route('relation', Get(':id/relations/:relation'), [Param('id'), Param('relation')]);
   route('get', Get(':id'), [Param('id')]);
   route('create', Post(), [Body()]);

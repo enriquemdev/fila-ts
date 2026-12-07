@@ -1,6 +1,7 @@
 import { type ConfigurableModuleAsyncOptions, type DynamicModule, Module } from '@nestjs/common';
 import { FilaActionsService } from './actions/actions.service.ts';
 import type { FilaModuleExtras, FilaModuleOptions } from './contracts.ts';
+import { FilaExportService } from './export/export.service.ts';
 import { FilaConfigurableModule } from './fila.module-definition.ts';
 import { FilaService } from './fila.service.ts';
 import { FilaAuthMiddleware } from './module/auth.middleware.ts';
@@ -49,6 +50,7 @@ export type FilaModuleForRootAsyncOptions = ConfigurableModuleAsyncOptions<FilaM
     FilaRelationsService,
     FilaSearchService,
     FilaUploadService,
+    FilaExportService,
     FilaGuard,
     FilaExceptionFilter,
     FilaAuthMiddleware,
@@ -60,6 +62,7 @@ export type FilaModuleForRootAsyncOptions = ConfigurableModuleAsyncOptions<FilaM
     FilaRelationsService,
     FilaSearchService,
     FilaUploadService,
+    FilaExportService,
     FilaExceptionFilter,
     FilaAuthMiddleware,
     FILA_REGISTRY,
