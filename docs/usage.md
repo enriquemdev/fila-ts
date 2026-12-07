@@ -284,7 +284,12 @@ What each part buys:
   disabled, or policy-denied field is omitted from payloads and dropped before validation, so a field
   that can be hidden or disabled on create should be optional in `input` (`.nullish()` or a
   `.default()`) with `required` for conditional rules; `defineResource` warns in development if `input`
-  requires a hideable/disableable field.
+  requires a hideable/disableable field. On the server, closures only see keys the write schema accepts
+  (`input` on create, `update` on edit): `get('x')` for any other key is the stored value on edit (or
+  `undefined` on create), never what the body sent, and a form field outside `update` is read-only on
+  edit. Use `record` when a rule depends on what is stored rather than on what the user is editing. A
+  value hidden only because of another stale value counts again once that value is reverted; rules that
+  hide each other in a cycle fail closed (both fields read-only).
 - `select` fields on an enum take their options from `z.enum`; `belongsTo` fields
   (`belongsTo(() => customers, { foreignKey, titleAttribute, searchable })`, see `orders.ts`) get a
   searchable combobox backed by `GET /:resource/options/:relation`.
@@ -437,18 +442,54 @@ is a 500.
 
 ```ts
 // apps/example-api/src/fila/order-actions.ts
-export const orderActions: ActionHandlers<typeof orders, DemoUser> = {
+export const orderActions: ActionHandlers<typeof orders, DemoUser, Prisma.OrderWhereInput> = {
+  // `record` was read through the scope in this same RepeatableRead transaction, so writing it by
+  // id is safe (a concurrent change is a 409).
   markDelivered: async ({ tx, record, data }) => {
     await tx.order.update({ where: { id: record.id }, data: { status: 'delivered' } });
   },
-  exportSummary: async ({ tx }) => ({
-    notification: { status: 'info', title: `${await tx.order.count()} orders` },
+  // A header action reads no record: filter by `scope` yourself, or it counts other tenants' rows.
+  exportSummary: async ({ tx, scope }) => ({
+    notification: { status: 'info', title: `${await tx.order.count({ where: scope ?? {} })} orders` },
   }),
-  cancel: async ({ tx, records, data }) => { /* records: the allowed ones only */ },
+  cancel: async ({ tx, records, data, afterCommit }) => {
+    /* records: the allowed ones only */
+    afterCommit(() => mailer.send(/* … */)); // only once the cancellation is committed
+  },
 };
 
 defineResourceServer(orders, { policy: orderPolicy, actions: orderActions });
 ```
+
+What a handler gets besides `data` and `record`/`records`:
+
+- **`scope`** — the resource's scope for this user (the same `where` lists and `GET /:id` use;
+  `undefined` without one), in every kind of action. `record`/`records` were already read through it;
+  **every other read or write of the resource must apply it** (`where: { ...scope, … }` or
+  `where: scope ?? {}`). It does not exclude soft-deleted rows. A scope that throws refuses the action
+  (header actions included). Type it with the third parameter of `ActionHandlers` (`TWhere`).
+- **`afterCommit(effect)`** — queues an external effect (email, webhook, job) to run after the
+  transaction commits, in order, before the response. Nothing runs if the action rolls back (a thrown
+  error, an invalid result, a 409 at commit); an effect that throws is logged and the response stays
+  successful. Anything done outside `tx` without `afterCommit` happens even when the action rolls back.
+
+What a handler's writes **do not** get (they go straight to Prisma through `tx`, unlike `POST`/`PATCH`/
+`DELETE`):
+
+- **Hooks**: no `beforeCreate`/`beforeUpdate`/`afterSave`/`beforeDelete`/`afterDelete`. If your audit
+  trail lives in hooks, call the same function from the handler (e.g. a shared `audit(tx, …)` helper),
+  or write the audit row in the handler.
+- **Field policy** (`policy.fields`): an action "Change role" is not stopped by `fields.role`. Check it
+  in the action's `visible`/policy rule, or in the handler (throw a `ForbiddenException`).
+- **Foreign keys against the target's scope**: an id from `data` must be checked by the handler
+  (`tx.customer.findFirst({ where: { id, ...customerScope } })`), as `action.fields` has no
+  `belongsTo` (protocol §13.1).
+- **"Still in the scope" after the write**: a row action that moves its record out of the user's scope
+  is not a 403; the response just has no `record`. Re-check in the handler if that must be refused.
+- **The resource's form rules**: only the action's own `form`/`fields` are validated.
+
+The response of a row action carries the record again (read through the scope, with `$abilities`)
+only when the user may `view` it; otherwise `record` is omitted.
 
 **3. Who may run it** (`policy.actions`): `(user)` for a header action,
 `(user, record)` for a row action, `{ any: (user) => …, record: (user, record) => … }` for a bulk action
@@ -460,9 +501,12 @@ panel hides what is denied; the server answers 403 regardless.
 In the panel nothing else is needed: the list header, each row, the bulk bar and the view and edit
 headers show the actions that apply. After a run, the resource's lists and record pages read again,
 the notification is shown as plain text, and a `redirect` (`{ resource, view, id? }`) goes to that
-panel page. A row action whose record left the user's scope sends the page back to the list. A bulk
-run with skipped records says how many were skipped. A role without bulk actions sees no selection
-column.
+panel page. A row action whose record left the user's scope (or that the user may not view) sends the
+page back to the list. A bulk run with skipped records says how many were skipped. A role without bulk
+actions sees no selection column. A button stays busy while its action runs on its target (no double
+submit); a failure that means the page is stale (403, 404, 409) refreshes the lists too; focus returns
+to the button, or to its row when the action removed it. An action modal validates like a resource
+form: a hidden field never blocks the submit.
 
 ### 3. Register it — one line
 

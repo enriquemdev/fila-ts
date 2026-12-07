@@ -570,7 +570,10 @@ Las reglas PUEDEN ser async. Se llaman con el usuario de `getUser` y, si hay reg
 
 **Orden de pipeline en escrituras (`POST`/`PATCH`/`POST /bulk/delete`)**:
 `FilaAuthMiddleware` / `FilaGuard` (401) → ruta / `id` / `scope` (404) → policy (403) → `applyFormRules`
-+ validación de schema (422). Un usuario sin permiso recibe 403 aunque envíe un cuerpo inválido.
++ validación de schema (422). Un usuario sin permiso recibe 403 aunque envíe un cuerpo inválido. En las
+actions (§13.3) el envelope (`id`/`ids`/forma de `data`) se valida antes, como la ruta: un cuerpo con un
+envelope mal formado es 422 antes del 404/403 (sin fuga: no depende del registro ni del usuario); el
+contenido de `data` sí va después de la policy.
 
 | Operación | Ability |
 |---|---|
@@ -709,7 +712,11 @@ entonces `defineResourceServer` rechaza `actions`).
 1. `getUser` (401) y resolución de la action (404).
 2. Envelope (`actionEnvelopeSchema(kind, codec, { hasForm })`) y comprobación `findNulPath` sobre el cuerpo
    (`data` sin `\u0000`, como §2) → 422 `validation` con `errors` en `id`, `ids`, `data` o `_form`.
-3. Dentro de **una** transacción interactiva (`RepeatableRead` en bulk, como §11.3):
+3. El `scope` del resource (`operation: 'action'`) en **todos** los kinds, header incluido (desde wp/2.12,
+   revisión WP2.2 S1): si lanza, la petición se aborta (como §11.2).
+4. Dentro de **una** transacción interactiva (`RepeatableRead` en fila y bulk, como §11.3; header con el
+   aislamiento por defecto de la base de datos, READ COMMITTED en Postgres: un handler de header que lee y
+   luego escribe según lo leído no tiene snapshot):
    - fila: el registro por id dentro del scope (404 si no está; con soft deletes, una custom sobre un registro
      en la papelera también es 404, §18.5); bulk: los registros de `ids` dentro del scope (los que faltan no
      cuentan, como §10.3);
@@ -723,21 +730,40 @@ entonces `defineResourceServer` rechaza `actions`).
      (`prefixErrors`) → 422;
    - handler (§13.4), con los registros que pasaron. En bulk, si no queda ninguno no se llama: respuesta
      `{ count: 0, skipped }`.
-4. Respuesta 200 `ActionResponse`.
+5. Tras el commit, los efectos encolados con `afterCommit` (§13.4).
+6. Respuesta 200 `ActionResponse`.
 
 ### 13.4 Handler y respuesta
 
-- `ActionHandlers<R, TUser>` exige un handler por action custom (falta uno → error al arrancar). Recibe el
-  contexto de hook (`user`, `tx`, `operation: 'action'`, …) más `action`, `data` (`z.output` del form) y
-  `record` (fila) o `records` (bulk). Corre dentro de la transacción; una `HttpException` aborta con su
-  status.
+- `ActionHandlers<R, TUser, TWhere?>` exige un handler por action custom (falta uno → error al arrancar).
+  Recibe el contexto de hook (`user`, `tx`, `operation: 'action'`, …) más `action`, `data` (`z.output` del
+  form), `scope`, `afterCommit` y `record` (fila) o `records` (bulk). Corre dentro de la transacción; una
+  `HttpException` aborta con su status.
+- `scope` (todos los kinds; `TWhere`, `undefined` sin scope) es el `where` del scope del usuario. `record` y
+  `records` ya se leyeron con él; el handler **DEBE** aplicarlo a cualquier otra lectura o escritura del
+  resource (`where: scope ?? {}`): una action de header no lee ningún registro por el scope y, sin él, ve filas
+  de otros tenants. No excluye los registros en la papelera (añadir el filtro de soft deletes si aplica).
+- `afterCommit(efecto)` encola un efecto externo (email, webhook, cola) que se ejecuta **después del
+  commit**, en orden y antes de la respuesta; si la transacción hace rollback (una excepción del handler, un
+  resultado inválido, P2034 al commit) no se ejecuta ninguno. Un efecto que lanza se registra en el log y no
+  cambia la respuesta (la action ya está confirmada). Todo lo que el handler hace fuera de `tx` sin
+  `afterCommit` ocurre aunque luego haya rollback.
+- Lo que el handler escribe con `tx` **no** pasa por las garantías de escritura de `POST`/`PATCH`/`DELETE`:
+  ni hooks (`beforeCreate`/`beforeUpdate`/`afterSave`/`beforeDelete`…), ni `policy.fields`, ni la
+  comprobación de FKs contra el scope del destino (§11.2), ni "el registro escrito sigue en el scope" (en
+  fila, salir del scope es `record: undefined`, no 403), ni las reglas de form del resource. La policy y
+  `visible` de la action son su autorización; lo demás es responsabilidad del handler (`docs/usage.md`,
+  §Custom actions, explica cómo mantenerlo).
 - Devuelve opcionalmente `{ notification?, redirect? }`. `redirect` es una página del panel
   (`{ resource, view, id? }`), nunca una URL (sin open redirects); `redirect.id` debe ser un string no vacío
   (≤ `MAX_ID_LENGTH`, sin `/`, `?`, `#`, `\`, caracteres de control ni `.`/`..`) o un número finito, y el
   cliente DEBE validarlo con el `id.codec` del resource destino y codificar el segmento en la URL. En una
   action de fila, el servidor vuelve a leer el registro por el scope y lo devuelve serializado (§2) con
-  `$abilities` (incluyendo `fields`, §12.4); si la action borró el registro, lo movió a la papelera o lo
-  sacó del scope del usuario, responde `200` con `record: undefined` (permitiendo `redirect` a `list`).
+  `$abilities` (incluyendo `fields`, §12.4) **solo si el usuario puede `view` ese registro** (revisión WP2.2
+  S2: la policy puede dejar ejecutar la action y no ver el registro); si la action borró el registro, lo
+  movió a la papelera, lo sacó del scope del usuario o el usuario no puede verlo, responde `200` sin
+  `record` (permitiendo `redirect` a `list`; en la página del registro, el cliente vuelve a la lista). Lo
+  mismo vale para `restore` de fila (§18.4).
 - `ActionResponse`: `{ count, skipped, notification?, redirect?, record? }` (`actionResponseSchema`).
   `notification` es texto plano (`status: success|info|warning|danger`, `title`, `body?`): el cliente NUNCA
   la renderiza como HTML. Sin notificación, el cliente usa la `successNotification` de la definición o una
@@ -750,8 +776,16 @@ entonces `defineResourceServer` rechaza `actions`).
 - Botones de `resolveActions`; cada uno se muestra si su ability lo permite (`_me` para header/bulk,
   `$abilities.actions` para fila — o fallback optimista de §12.4 si `listRecordAbilities: false` omitió
   `$abilities` en la lista) y, con soft deletes, según `appliesTo` (`active`/`trashed`).
-- Confirmación y modal con el form (`fields`, reglas de §14, `fillForm` para los valores iniciales).
-- Tras el éxito: notificación, invalidar la lista (y el registro), seguir `redirect`.
+- Confirmación y modal con el form (`fields`, reglas de §14, `fillForm` para los valores iniciales). El
+  modal valida con el mismo resolver que `ResourceForm` (§14.2): zod solo sobre los campos escribibles,
+  `Required` e `Invalid option` como el servidor.
+- Una action sin diálogo no se envía dos veces sobre el mismo destino mientras corre (el botón queda
+  ocupado: spinner, deshabilitado; `useActionHost().isRunning(name, target)`), y cada fila va por su cuenta.
+- Tras el éxito: notificación, invalidar la lista (y el registro), seguir `redirect`. Tras un 403, 404 o 409
+  (la página está obsoleta: la action ya no aplica, el registro ya no existe, un cambio concurrente) también
+  se invalida la caché; un 422 no (el usuario corrige y reintenta).
+- El foco vuelve al disparador al cerrar el diálogo o terminar la action; si la action lo quitó (ya no
+  aplica), al enlace de su fila, o a la tabla.
 
 ## 14. Schemas de form y reactividad
 
@@ -778,19 +812,35 @@ En `POST`, `PATCH` y en el `data` de una action, **después** de la policy (§12
 `input`/`update`/`form`:
 1. `values`: el cuerpo (create, action) o `{ ...registroGuardado, ...cuerpo }` (update: una clave ausente
    conserva su valor, y las reglas DEBEN verlo; si no, omitir una clave saltaría un `required` o unas
-   `options` dinámicas). En `create` y `action`, pasar `schema: resource.input` / `action.form` para que los
+   `options` dinámicas). En `POST`/`PATCH`, **solo las claves que acepta el schema de escritura** (`input` en
+   create, `update` en update; `writeSchemaKeys`) llegan a las reglas (desde wp/2.12, revisión WP2.4 F2):
+   cualquier otra clave la descartaría el schema después, así que es un campo nunca escribible y una closure
+   nunca debe leer un valor falsificado de ella; en update esas claves salen del registro guardado. Un
+   campo del form que no está en `update` no es escribible en update (como en la UI, que lo deshabilita).
+   Las demás claves siguen yendo al schema (un `z.strictObject` las sigue rechazando con 422). Un schema
+   que acepta claves desconocidas (`looseObject`, `catchall`) no se filtra. En una action, `action.form`
+   es estricto o descarta claves (§13.1). En `create` y `action`, pasar `schema: resource.input` / `action.form` para que los
    valores `.default()` / `.prefault()` del schema rellenen claves ausentes en `values` antes de evaluar las
    reglas (así omitir un campo con default no salta `visible`, `required` ni `options`).
 2. Policy de campos: `field.<campo>` por cada regla declarada en `policy.fields` (sin registro en create,
    con él en update).
 3. `applyFormRules(form.schema, cuerpo, { operation, values, record, schema, can, canWriteField })`:
-   - **Evaluación a punto fijo acotado**: un campo oculto (él o un contenedor: section, grid, fieldset, tab,
-     step), deshabilitado o denegado por la policy de campos **no es escribible**: su clave se quita del
-     cuerpo y su valor en `effectiveValues` se revierte (al valor guardado de `record` en `edit`, o al
-     default del schema / ausente en `create` y `action`), reevaluando las reglas dependientes hasta
-     converger (si no converge en el límite de pasadas, los campos inestables fallan cerrado como no
-     escribibles). Así un cliente nunca puede falsificar un campo bloqueado para desbloquear o suprimir
-     reglas de otro campo.
+   - Un campo oculto (él o un contenedor: section, grid, fieldset, tab, step), deshabilitado o denegado por
+     la policy de campos **no es escribible**: su clave se quita del cuerpo y, para las reglas, su valor se
+     revierte (al valor guardado de `record` en `edit`, o al default del schema / ausente en `create` y
+     `action`). Así un cliente nunca puede falsificar un campo bloqueado para desbloquear o suprimir reglas
+     de otro campo.
+   - **Punto fijo sobre el conjunto bloqueado** (desde wp/2.12, revisión WP2.4 F1): `bloqueados₀ = ∅`; en
+     cada pasada los valores efectivos son `values` (con los defaults del schema) con los campos de
+     `bloqueados_k` revertidos, y `bloqueados_{k+1}` = los campos no escribibles con esos valores. Para cuando
+     `bloqueados_{k+1} = bloqueados_k`. Un campo que vuelve a ser escribible recupera el valor del cuerpo
+     (ningún valor se pierde por haber estado bloqueado en una pasada intermedia).
+   - Si los conjuntos entran en un ciclo (A oculta a B y B oculta a A) o se alcanza la cota de
+     `2·campos + 2` pasadas, **falla cerrado**: se bloquea la unión de los conjuntos del ciclo (o de todas las
+     pasadas), se amplía mientras quede un campo no escribible fuera de ella, y todos sus campos se informan
+     `disabled` y no escribibles.
+   - Invariantes: todo campo informado `writable` cuya clave venía en el cuerpo sigue en `data`; toda clave
+     quitada de `data` es de un campo informado no escribible.
    - un campo escribible con `required` y valor resultante vacío (`undefined`, `null`, `''` o solo espacios,
      `[]`) → `Required`;
    - un `select` escribible con `options` explícitas rechaza cualquier otro valor (`===`) → `Invalid option`.
@@ -807,7 +857,10 @@ En `POST`, `PATCH` y en el `data` de una action, **después** de la policy (§12
   que `applyFormRules`; un valor no escribible no cuenta para sus dependientes), no con
   `evaluateFormState`, que evalúa una sola pasada sobre los valores crudos y puede mostrar un campo que el
   servidor descarta (re-check R-I2). El `default` de un campo no escribible en create es solo visual: el
-  servidor usa el `.default()` del schema.
+  servidor usa el `.default()` del schema. `ResourceForm` y el modal de actions validan con el mismo
+  resolver (`createFormRulesResolver`, `@fila-ts/react`): zod solo sobre los campos escribibles (los errores
+  de un campo no escribible se descartan) y `Required`/`Invalid option` como el servidor; en edit, un campo
+  fuera de `update` tampoco es escribible para las reglas.
 - Desde WP2.4, `visible`, `disabled`, `required` y `options` se **imponen** en el servidor mediante
   `applyFormRules` (cierra la condición Gate F1 Gemini I5), y `defineResource` avisa en desarrollo si
   un campo ocultable o deshabilitable en `create` es obligatorio en `input`.
@@ -815,8 +868,16 @@ En `POST`, `PATCH` y en el `data` de una action, **después** de la policy (§12
 ### 14.3 Closures
 
 - Contexto (`FormContext`): `operation` (`create` | `edit` | `action`), `get(campo)` (valor actual, **sin
-  validar**: en el servidor es el cuerpo crudo, cualquier JSON), `record` (edit, action de fila) y
-  `can(ability)` (cliente: `_me`/`$abilities`; servidor: la policy ya evaluada). `afterStateUpdated` añade
+  validar**: en el servidor, el valor crudo del cuerpo para las claves del schema de escritura — cualquier
+  JSON —, el valor guardado para el resto de claves en edit, y el valor revertido para un campo no
+  escribible; nunca una clave que el schema descartaría), `record` (edit, action de fila: el estado
+  **guardado**, la fuente recomendada cuando la regla depende de lo que hay en la base de datos y no de lo
+  que el usuario está editando) y `can(ability)` (cliente: `_me`/`$abilities`; servidor: la policy ya
+  evaluada).
+- Los defaults que cuentan para las reglas son los de `.default()`/`.prefault()` del schema leídos de su
+  definición (el valor de **entrada**: un `.default('a').transform(...)` cuenta como `'a'`; un `.catch()` no
+  es un default). Un default dado como función se calcula en cada extremo (p. ej. `() => new Date()` difiere
+  entre cliente y servidor): los defaults de los que dependa una regla deben ser estáticos. `afterStateUpdated` añade
   `state`, `old` y `set` y solo corre en el cliente.
 - Las closures son **puras y síncronas** (sin I/O, DOM, globals ni mutaciones): el mismo código corre en los
   dos extremos. Una closure que lanza **falla cerrado** (oculta, deshabilitada, requerida, sin opciones);
