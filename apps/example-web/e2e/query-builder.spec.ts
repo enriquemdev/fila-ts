@@ -90,7 +90,7 @@ test('builds a nested and/or filter, keeps it in the URL and changes the group l
 
   // AND (Stock < 5 OR Price >= 20)
   await dialog.getByRole('button', { name: 'Add group' }).click();
-  const group = dialog.getByRole('group', { name: 'Filter group' });
+  const group = dialog.getByRole('group', { name: 'Group 2' });
   const stockRow = group.getByRole('listitem').first();
   await pick(page, stockRow, /^Field/, 'Stock');
   await pick(page, stockRow, /^Operator/, 'is less than');
@@ -128,7 +128,7 @@ test('builds a nested and/or filter, keeps it in the URL and changes the group l
   await expect(pagination(page)).toContainText('Showing 1–3 of 3');
   await expect(page.getByRole('button', { name: /^Filters\s*3\s*active/ })).toBeVisible();
   const reopened = await openBuilder(page);
-  const reopenedGroup = reopened.getByRole('group', { name: 'Filter group' });
+  const reopenedGroup = reopened.getByRole('group', { name: 'Group 2' });
   await expect(reopenedGroup.getByRole('combobox', { name: /^Group match/ })).toContainText(
     'Any (OR)',
   );

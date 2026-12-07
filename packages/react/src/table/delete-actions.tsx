@@ -3,7 +3,7 @@
 import type { AnyResource, RecordId } from '@fila-ts/core';
 import { useDelete, useDeleteMany } from '@refinedev/core';
 import { Trash2Icon } from 'lucide-react';
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import type { FilaDeleteManyResponse } from '../data/data-provider.ts';
 import { type FilaHttpError, isFilaHttpError } from '../data/errors.ts';
 import {
@@ -141,14 +141,25 @@ export interface BulkActionsBarProps {
   ids: readonly RecordId[];
   onClear: () => void;
   onDeleted: () => void;
+  /** Offer "Delete selected" (the `delete` bulk built-in, allowed by `deleteAny`). Default `true`. */
+  canDelete?: boolean;
+  /** Custom bulk action buttons (WP2.2), before "Delete selected". */
+  children?: ReactNode;
 }
 
 /**
- * Shown while rows are selected: the count, "Clear selection" and "Delete selected"
- * (`POST /:resource/bulk/delete`). The server answers with how many it deleted, which may be fewer
+ * Shown while rows are selected: the count, "Clear selection", the custom bulk actions and "Delete
+ * selected" (`POST /:resource/bulk/delete`). The server answers with how many it deleted, which may be fewer
  * than selected (already gone, out of scope); a 409 means one is in use and none was deleted.
  */
-export function BulkActionsBar({ resource, ids, onClear, onDeleted }: BulkActionsBarProps) {
+export function BulkActionsBar({
+  resource,
+  ids,
+  onClear,
+  onDeleted,
+  canDelete = true,
+  children,
+}: BulkActionsBarProps) {
   const [open, setOpen] = useState(false);
   const { mutate, mutation } = useDeleteMany<Record<string, unknown>, FilaHttpError>();
   const pending = mutation.isPending;
@@ -195,33 +206,33 @@ export function BulkActionsBar({ resource, ids, onClear, onDeleted }: BulkAction
       <Button variant="ghost" size="sm" onClick={onClear}>
         Clear selection
       </Button>
-      <AlertDialog open={open} onOpenChange={(next) => !pending && setOpen(next)}>
-        <Button
-          variant="destructive"
-          size="sm"
-          className="sm:ml-auto"
-          onClick={() => setOpen(true)}
-        >
-          <Trash2Icon data-icon="inline-start" aria-hidden />
-          Delete selected
-        </Button>
-        <AlertDialogContent size="sm">
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete {what}?</AlertDialogTitle>
-            <AlertDialogDescription>
-              The selected {plural(resource, count)} will be permanently deleted. If any of them is
-              in use, none will be deleted.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={pending}>Cancel</AlertDialogCancel>
-            <Button variant="destructive" disabled={pending} onClick={confirm}>
-              {pending && <Spinner data-icon="inline-start" aria-hidden />}
-              Delete {what}
+      <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
+        {children}
+        {canDelete && (
+          <AlertDialog open={open} onOpenChange={(next) => !pending && setOpen(next)}>
+            <Button variant="destructive" size="sm" onClick={() => setOpen(true)}>
+              <Trash2Icon data-icon="inline-start" aria-hidden />
+              Delete selected
             </Button>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+            <AlertDialogContent size="sm">
+              <AlertDialogHeader>
+                <AlertDialogTitle>Delete {what}?</AlertDialogTitle>
+                <AlertDialogDescription>
+                  The selected {plural(resource, count)} will be permanently deleted. If any of them
+                  is in use, none will be deleted.
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel disabled={pending}>Cancel</AlertDialogCancel>
+                <Button variant="destructive" disabled={pending} onClick={confirm}>
+                  {pending && <Spinner data-icon="inline-start" aria-hidden />}
+                  Delete {what}
+                </Button>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+        )}
+      </div>
     </section>
   );
 }

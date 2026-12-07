@@ -1,6 +1,13 @@
 'use client';
 
-import type { Column, ConditionalFilter, RecordId } from '@fila-ts/core';
+import {
+  type ActionDescriptor,
+  type Column,
+  type ConditionalFilter,
+  getRecordAbilities,
+  type RecordId,
+  resolveActions,
+} from '@fila-ts/core';
 import type { BaseRecord } from '@refinedev/core';
 import {
   type ColumnDef,
@@ -11,11 +18,22 @@ import {
   useReactTable,
 } from '@tanstack/react-table';
 import { cn } from 'cn';
-import { ArrowDownIcon, ArrowUpDownIcon, ArrowUpIcon, PencilIcon, PlusIcon } from 'lucide-react';
+import {
+  ArrowDownIcon,
+  ArrowUpDownIcon,
+  ArrowUpIcon,
+  EyeIcon,
+  PencilIcon,
+  PlusIcon,
+} from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { isBulkActionAllowed, isRecordActionAllowed } from '../actions/action-access.ts';
+import { ActionButton, ResourceListActions, useCanCreate } from '../actions/action-buttons.tsx';
+import { useActionHost } from '../actions/action-dialog.tsx';
 import { isFilaHttpError } from '../data/errors.ts';
 import { PageHeader } from '../layout/page-header.tsx';
 import { EmptyState, ErrorState } from '../layout/states.tsx';
+import { useAbilities } from '../panel/abilities.tsx';
 import { recordTitleOf } from '../panel/breadcrumbs.ts';
 import { useFilaUrls } from '../panel/context.ts';
 import { PanelLink } from '../panel/panel-link.tsx';
@@ -45,7 +63,10 @@ export interface ResourceTableProps extends FilaResourceViewProps {
    * sees the same format; dates and times are shown in the viewer's time zone.
    */
   locale?: string;
-  /** Rendered instead of the default page header (title + "New …" button); `null` for none. */
+  /**
+   * Rendered instead of the default page header (title, "New …" and the custom header actions);
+   * `null` for none.
+   */
   header?: ReactNode;
 }
 
@@ -92,8 +113,9 @@ function errorDescription(error: unknown): string {
 
 /**
  * The list page of a resource, generated from `resource.table`: columns, search, sort, filters,
- * pagination, row actions (edit, delete) and bulk delete, with the state in the URL. Registered as
- * the default `list` view of `FilaPanel`.
+ * pagination, and the actions of `resolveActions` (header, row and bulk; built-in and custom,
+ * WP2.2), each shown only when the user's abilities allow it (`_me`, `$abilities`), with the state
+ * in the URL. Registered as the default `list` view of `FilaPanel`.
  */
 export function ResourceTable({
   resource,
@@ -132,6 +154,28 @@ export function ResourceTable({
     [setState],
   );
   const [deleting, setDeleting] = useState<DeleteTarget | null>(null);
+  const abilities = useAbilities().forResource(resource.name);
+  const canCreate = useCanCreate(resource);
+  // One action host for the whole table (dialogs are not mounted per row, review WP1.5 I7).
+  const host = useActionHost(resource, {
+    onSuccess: (_result, request) => {
+      if (request.target.kind === 'bulk') controller.clearSelection();
+    },
+  });
+  const requestRef = useRef(host.request);
+  requestRef.current = host.request;
+  const rowActions = useMemo(() => resolveActions(resource, 'table'), [resource]);
+  const bulkActions = useMemo(
+    () =>
+      resolveActions(resource, 'bulk').filter((descriptor) =>
+        isBulkActionAllowed(descriptor, abilities),
+      ),
+    [resource, abilities],
+  );
+  const canBulkDelete = bulkActions.some((descriptor) => descriptor.builtin === 'delete');
+  const customBulkActions = bulkActions.filter((descriptor) => descriptor.builtin === undefined);
+  // Without any bulk action there is nothing to select for (e.g. a read-only role).
+  const selectable = bulkActions.length > 0;
   const setFilter = useCallback(
     (key: string, value: TableFilterValue | undefined) => {
       const filters = { ...stateRef.current.filters };
@@ -184,7 +228,9 @@ export function ResourceTable({
         cell: ({ row }) => {
           const content = <ColumnCell column={column} record={row.original} locale={locale} />;
           const id = row.original.id as RecordId | undefined;
-          return column === titleColumn && id !== undefined ? (
+          // A row the policy does not let the user view links nowhere (§12.5).
+          const viewable = getRecordAbilities(row.original)?.view !== false;
+          return column === titleColumn && id !== undefined && viewable ? (
             <PanelLink
               href={urls.show(resource, id)}
               className="font-medium text-foreground underline-offset-4 hover:underline"
@@ -198,27 +244,82 @@ export function ResourceTable({
         meta: { align, sortOrder: column.sortable ? (order ?? 'none') : undefined },
       };
     });
+    const selectColumn: ColumnDef<BaseRecord>[] = selectable
+      ? [
+          {
+            id: '$select',
+            header: ({ table: t }) => (
+              <Checkbox
+                aria-label="Select all rows on this page"
+                checked={t.getIsAllPageRowsSelected()}
+                indeterminate={t.getIsSomePageRowsSelected()}
+                disabled={t.getRowModel().rows.length === 0}
+                onCheckedChange={(checked) => t.toggleAllPageRowsSelected(checked === true)}
+              />
+            ),
+            cell: ({ row }) => (
+              <Checkbox
+                aria-label={`Select ${titleOf(row.original)}`}
+                checked={row.getIsSelected()}
+                onCheckedChange={(checked) => row.toggleSelected(checked === true)}
+              />
+            ),
+            meta: { align: 'start' },
+          },
+        ]
+      : [];
+    const rowButton = (descriptor: ActionDescriptor, record: BaseRecord, id: RecordId) => {
+      const title = titleOf(record);
+      switch (descriptor.builtin) {
+        case 'view':
+          return (
+            <PanelLink
+              key="view"
+              href={urls.show(resource, id)}
+              aria-label={`View ${title}`}
+              className={buttonVariants({ variant: 'ghost', size: 'sm' })}
+            >
+              <EyeIcon data-icon="inline-start" aria-hidden />
+              View
+            </PanelLink>
+          );
+        case 'edit':
+          return (
+            <PanelLink
+              key="edit"
+              href={urls.edit(resource, id)}
+              aria-label={`Edit ${title}`}
+              className={buttonVariants({ variant: 'ghost', size: 'sm' })}
+            >
+              <PencilIcon data-icon="inline-start" aria-hidden />
+              Edit
+            </PanelLink>
+          );
+        case 'delete':
+          return (
+            <DeleteRowButton
+              key="delete"
+              title={title}
+              onRequest={() => setDeleting({ id, title })}
+            />
+          );
+        case undefined:
+          return (
+            <ActionButton
+              key={descriptor.name}
+              descriptor={descriptor}
+              variant="ghost"
+              ariaLabel={`${descriptor.label} ${title}`}
+              onClick={() => requestRef.current(descriptor, { kind: 'row', id, record: record })}
+            />
+          );
+        default:
+          // restore / forceDelete arrive with soft deletes (WP2.6).
+          return null;
+      }
+    };
     return [
-      {
-        id: '$select',
-        header: ({ table: t }) => (
-          <Checkbox
-            aria-label="Select all rows on this page"
-            checked={t.getIsAllPageRowsSelected()}
-            indeterminate={t.getIsSomePageRowsSelected()}
-            disabled={t.getRowModel().rows.length === 0}
-            onCheckedChange={(checked) => t.toggleAllPageRowsSelected(checked === true)}
-          />
-        ),
-        cell: ({ row }) => (
-          <Checkbox
-            aria-label={`Select ${titleOf(row.original)}`}
-            checked={row.getIsSelected()}
-            onCheckedChange={(checked) => row.toggleSelected(checked === true)}
-          />
-        ),
-        meta: { align: 'start' },
-      },
+      ...selectColumn,
       ...dataColumns,
       {
         id: '$actions',
@@ -226,25 +327,30 @@ export function ResourceTable({
         cell: ({ row }) => {
           const id = row.original.id as RecordId | undefined;
           if (id === undefined) return null;
-          const title = titleOf(row.original);
           return (
             <div className="flex justify-end gap-1">
-              <PanelLink
-                href={urls.edit(resource, id)}
-                aria-label={`Edit ${title}`}
-                className={buttonVariants({ variant: 'ghost', size: 'sm' })}
-              >
-                <PencilIcon data-icon="inline-start" aria-hidden />
-                Edit
-              </PanelLink>
-              <DeleteRowButton title={title} onRequest={() => setDeleting({ id, title })} />
+              {rowActions
+                .filter((descriptor) =>
+                  isRecordActionAllowed(descriptor, resource, row.original, abilities),
+                )
+                .map((descriptor) => rowButton(descriptor, row.original, id))}
             </div>
           );
         },
         meta: { align: 'end' },
       },
     ];
-  }, [resource, effectiveSort, update, locale, titleColumn, urls]);
+  }, [
+    resource,
+    effectiveSort,
+    update,
+    locale,
+    titleColumn,
+    urls,
+    selectable,
+    rowActions,
+    abilities,
+  ]);
 
   const onRowSelectionChange = useCallback(
     (updater: Updater<RowSelectionState>) =>
@@ -261,18 +367,18 @@ export function ResourceTable({
     manualPagination: true,
     manualSorting: true,
     manualFiltering: true,
-    enableRowSelection: true,
+    enableRowSelection: selectable,
     rowCount: total,
     state: { rowSelection: rowSelection as RowSelectionState },
     onRowSelectionChange,
   });
 
-  const createButton = (
+  const createButton = canCreate ? (
     <PanelLink href={urls.create(resource)} className={buttonVariants()}>
       <PlusIcon data-icon="inline-start" aria-hidden />
       New {resource.label.toLowerCase()}
     </PanelLink>
-  );
+  ) : undefined;
 
   const columnCount = columns.length;
   const initialLoading = query.isLoading && rows.length === 0;
@@ -314,7 +420,10 @@ export function ResourceTable({
   return (
     <div className="flex flex-col gap-4">
       {header === undefined ? (
-        <PageHeader title={resource.pluralLabel} actions={createButton} />
+        <PageHeader
+          title={resource.pluralLabel}
+          actions={<ResourceListActions resource={resource} />}
+        />
       ) : (
         header
       )}
@@ -330,14 +439,25 @@ export function ResourceTable({
         onReset={reset}
         locale={locale}
       />
-      {selectedIds.length > 0 && (
+      {selectable && selectedIds.length > 0 && (
         <BulkActionsBar
           resource={resource}
           ids={selectedIds}
           onClear={controller.clearSelection}
           onDeleted={controller.clearSelection}
-        />
+          canDelete={canBulkDelete}
+        >
+          {customBulkActions.map((descriptor) => (
+            <ActionButton
+              key={descriptor.name}
+              descriptor={descriptor}
+              busy={host.running === descriptor.name}
+              onClick={() => host.request(descriptor, { kind: 'bulk', ids: selectedIds })}
+            />
+          ))}
+        </BulkActionsBar>
       )}
+      {host.dialog}
       <DeleteRecordDialog
         resource={resource}
         target={deleting}

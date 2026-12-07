@@ -1,6 +1,6 @@
 /**
- * fila-ts wiring of the example API: the shared resources, their server halves (policies, WP2.1)
- * and the generated Prisma metadata. Every resource gets its generated controller under
+ * fila-ts wiring of the example API: the shared resources, their server halves (policies, WP2.1;
+ * action handlers, WP2.2) and the generated Prisma metadata. Every resource gets its generated controller under
  * `/api/admin/<name>`, plus `GET /api/admin/_me`.
  */
 import { customers, orders, products, users } from '@fila-ts/example-resources';
@@ -9,6 +9,7 @@ import { filaMetadata } from '../generated/fila/metadata.js';
 import type { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { type DemoUser, getDemoUser } from './demo-user.js';
+import { orderActions } from './order-actions.js';
 import { adminOnly, orderPolicy, readOnlyForViewers } from './policies.js';
 
 export { DEMO_USER, type DemoUser } from './demo-user.js';
@@ -26,7 +27,7 @@ declare module '@fila-ts/nest' {
 export const exampleServers = [
   defineResourceServer(customers, { policy: readOnlyForViewers }),
   defineResourceServer(products, { policy: readOnlyForViewers }),
-  defineResourceServer(orders, { policy: orderPolicy }),
+  defineResourceServer(orders, { policy: orderPolicy, actions: orderActions }),
   defineResourceServer(users, { policy: adminOnly }),
 ] as const;
 

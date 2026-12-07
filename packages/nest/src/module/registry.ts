@@ -12,6 +12,7 @@ import {
   ResourceDefinitionError,
   type ResourceWhitelist,
 } from '@fila-ts/core';
+import { checkActionHandlers } from '../actions/actions.service.ts';
 import type { AnyResourceServer, FilaModuleExtras } from '../contracts.ts';
 import { checkPolicy } from '../policy/policy.ts';
 import { createRecordSerializer, type RecordSerializer } from '../prisma/serialize.ts';
@@ -111,6 +112,9 @@ export function buildRegistry(extras: Partial<FilaModuleExtras>): FilaRegistry {
       }
     }
     for (const issue of checkPolicy(server.resource, server.policy)) report(name, issue);
+    // One handler per custom action (WP2.2, docs/protocol.md §13.4), also with `controller: false`
+    // (a handler without its route would be dead code the host believes is wired).
+    for (const issue of checkActionHandlers(server.resource, server.actions)) report(name, issue);
     if (
       server.listRecordAbilities !== undefined &&
       typeof server.listRecordAbilities !== 'boolean'

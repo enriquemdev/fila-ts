@@ -109,6 +109,8 @@ const orderServer = defineResourceServer<typeof orders, User>(orders, {
     },
     fields: { notes: (user) => id(user) === 'root' },
   },
+  // Handlers are mandatory (WP2.2); this suite only reads abilities.
+  actions: { exportSummary: () => {}, markDelivered: () => {}, cancel: () => {} },
 });
 
 const customerServer = defineResourceServer<typeof customers, User>(customers, {

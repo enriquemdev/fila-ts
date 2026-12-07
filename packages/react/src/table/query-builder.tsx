@@ -32,6 +32,7 @@ import { DatePicker } from '../ui/date-picker.tsx';
 import { Input } from '../ui/input.tsx';
 import { InputGroup, InputGroupAddon, InputGroupInput } from '../ui/input-group.tsx';
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover.tsx';
+import { RadioGroup, RadioGroupItem } from '../ui/radio-group.tsx';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select.tsx';
 import { Spinner } from '../ui/spinner.tsx';
 import { boundSearchInput } from './bound-input.ts';
@@ -65,9 +66,6 @@ const MATCH_ITEMS: readonly { value: LogicalOperator; label: string }[] = [
   { value: 'and', label: 'All (AND)' },
   { value: 'or', label: 'Any (OR)' },
 ];
-
-const matchLabel = (operator: LogicalOperator) =>
-  MATCH_ITEMS.find((item) => item.value === operator)?.label ?? operator;
 
 const BOOLEAN_ITEMS: readonly { value: string; label: string }[] = [
   { value: 'true', label: 'True' },
@@ -120,6 +118,22 @@ export function QueryBuilder({
   const draftRef = useRef(draft);
   draftRef.current = draft;
   const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  // Keyboard focus after adding or removing a node (WP2.8 review N3): `<target>:<node id>` of a
+  // `data-qb-focus` control, focused once the draft that renders it is committed.
+  const panelRef = useRef<HTMLDivElement>(null);
+  const pendingFocusRef = useRef<string | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs after each committed `draft`.
+  useEffect(() => {
+    const key = pendingFocusRef.current;
+    if (key === null || !panelRef.current) return;
+    pendingFocusRef.current = null;
+    for (const element of panelRef.current.querySelectorAll<HTMLElement>('[data-qb-focus]')) {
+      if (element.dataset.qbFocus === key) {
+        element.focus();
+        return;
+      }
+    }
+  }, [draft]);
 
   const clearPendingCommit = useCallback(() => {
     if (timerRef.current !== undefined) {
@@ -191,6 +205,11 @@ export function QueryBuilder({
     ],
   );
 
+  // The debounce timer commits with the latest `commitDraft` (current quick filters and value),
+  // not the one of the render that started it (WP2.8 review N6).
+  const commitDraftRef = useRef(commitDraft);
+  commitDraftRef.current = commitDraft;
+
   const updateDraftImmediate = useCallback(
     (updater: (current: QueryBuilderGroupDraft) => QueryBuilderGroupDraft) => {
       const previous = draftRef.current;
@@ -208,10 +227,10 @@ export function QueryBuilder({
       clearPendingCommit();
       timerRef.current = setTimeout(() => {
         timerRef.current = undefined;
-        commitDraft(draftRef.current);
+        commitDraftRef.current(draftRef.current);
       }, TEXT_COMMIT_DELAY_MS);
     },
-    [clearPendingCommit, commitDraft],
+    [clearPendingCommit],
   );
 
   const flushDebounced = useCallback(() => {
@@ -233,7 +252,9 @@ export function QueryBuilder({
       return;
     }
     setLimitNotice(null);
-    setDraft((current) => appendChildToGroup(current, groupId, createConditionDraft(firstField)));
+    const condition = createConditionDraft(firstField);
+    pendingFocusRef.current = `field:${condition.id}`;
+    setDraft((current) => appendChildToGroup(current, groupId, condition));
   };
 
   const handleAddGroup = (groupId: string) => {
@@ -243,6 +264,7 @@ export function QueryBuilder({
     }
     setLimitNotice(null);
     const starter = createConditionDraft(firstField);
+    pendingFocusRef.current = `field:${starter.id}`;
     setDraft((current) => appendChildToGroup(current, groupId, createGroupDraft('or', [starter])));
   };
 
@@ -250,9 +272,22 @@ export function QueryBuilder({
     clearPendingCommit();
     setLimitNotice(null);
     const empty = createGroupDraft('and', []);
+    pendingFocusRef.current = `add:${empty.id}`;
     setDraft(empty);
     lastEmittedKeyRef.current = '';
     if (value !== undefined) onChange(undefined);
+  };
+
+  const handleRemoveNode = (nodeId: string) => {
+    // Focus does not fall to `body`: the previous sibling's remove button, else the next one's,
+    // else the parent group's "Add condition".
+    const place = findParent(draftRef.current, nodeId);
+    if (place) {
+      const { parent, index } = place;
+      const sibling = parent.children[index - 1] ?? parent.children[index + 1];
+      pendingFocusRef.current = sibling ? `remove:${sibling.id}` : `add:${parent.id}`;
+    }
+    updateDraftImmediate((current) => removeNode(current, nodeId));
   };
 
   return (
@@ -281,6 +316,7 @@ export function QueryBuilder({
         )}
       </PopoverTrigger>
       <PopoverContent
+        ref={panelRef}
         align="start"
         aria-labelledby={titleId}
         aria-describedby={descId}
@@ -309,10 +345,7 @@ export function QueryBuilder({
                   }
                 }}
               >
-                <SelectTrigger
-                  aria-label={`Match: ${matchLabel(draft.operator)}`}
-                  className="h-8 min-w-28 text-xs"
-                >
+                <SelectTrigger aria-label="Match" className="h-8 min-w-28 text-xs">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -334,6 +367,7 @@ export function QueryBuilder({
                 key={node.id}
                 node={node}
                 index={index}
+                path={String(index + 1)}
                 parentOperator={draft.operator}
                 depth={1}
                 resource={resource}
@@ -355,9 +389,7 @@ export function QueryBuilder({
                   updateDraftDebounced((current) => updateCondition(current, condId, updater))
                 }
                 onFlush={flushDebounced}
-                onRemoveNode={(nodeId) =>
-                  updateDraftImmediate((current) => removeNode(current, nodeId))
-                }
+                onRemoveNode={handleRemoveNode}
               />
             ))}
           </ul>
@@ -369,6 +401,7 @@ export function QueryBuilder({
             variant="outline"
             size="sm"
             disabled={!canAddCondition}
+            data-qb-focus={`add:${draft.id}`}
             onClick={() => handleAddCondition(draft.id)}
           >
             <PlusIcon data-icon="inline-start" aria-hidden />
@@ -453,6 +486,20 @@ function updateCondition(
   };
 }
 
+function findParent(
+  group: QueryBuilderGroupDraft,
+  targetId: string,
+): { parent: QueryBuilderGroupDraft; index: number } | undefined {
+  const index = group.children.findIndex((node) => node.id === targetId);
+  if (index >= 0) return { parent: group, index };
+  for (const node of group.children) {
+    if (node.kind !== 'group') continue;
+    const found = findParent(node, targetId);
+    if (found) return found;
+  }
+  return undefined;
+}
+
 function removeNode(group: QueryBuilderGroupDraft, targetId: string): QueryBuilderGroupDraft {
   return {
     ...group,
@@ -467,6 +514,8 @@ function removeNode(group: QueryBuilderGroupDraft, targetId: string): QueryBuild
 interface QueryBuilderNodeRowProps {
   node: QueryBuilderNodeDraft;
   index: number;
+  /** Position in the tree, for accessible names ("Condition 2.1", "Group 2"). */
+  path: string;
   parentOperator: LogicalOperator;
   /** Protocol depth of the parent group (root = 1). */
   depth: number;
@@ -493,14 +542,14 @@ interface QueryBuilderNodeRowProps {
 }
 
 function QueryBuilderNodeRow(props: QueryBuilderNodeRowProps) {
-  const { node, index, parentOperator, depth } = props;
+  const { node, index, path, parentOperator, depth } = props;
   const combinator = index === 0 ? 'Where' : parentOperator.toUpperCase();
 
   if (node.kind === 'group') {
     const groupDepth = depth + 1;
     return (
       <li className="flex flex-col gap-2 rounded-md border border-border bg-muted/30 p-3">
-        <fieldset aria-label="Filter group" className="flex min-w-0 flex-col gap-2">
+        <fieldset aria-label={`Group ${path}`} className="flex min-w-0 flex-col gap-2">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <span className="min-w-10 font-medium text-muted-foreground text-xs">
@@ -515,10 +564,7 @@ function QueryBuilderNodeRow(props: QueryBuilderNodeRowProps) {
                   }
                 }}
               >
-                <SelectTrigger
-                  aria-label={`Group match: ${matchLabel(node.operator)}`}
-                  className="h-8 min-w-28 text-xs"
-                >
+                <SelectTrigger aria-label="Group match" className="h-8 min-w-28 text-xs">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -534,7 +580,8 @@ function QueryBuilderNodeRow(props: QueryBuilderNodeRowProps) {
               type="button"
               variant="ghost"
               size="icon-sm"
-              aria-label="Remove group"
+              aria-label={`Remove group ${path}`}
+              data-qb-focus={`remove:${node.id}`}
               onClick={() => props.onRemoveNode(node.id)}
             >
               <Trash2Icon aria-hidden />
@@ -549,6 +596,7 @@ function QueryBuilderNodeRow(props: QueryBuilderNodeRowProps) {
                   {...props}
                   node={child}
                   index={childIndex}
+                  path={`${path}.${childIndex + 1}`}
                   parentOperator={node.operator}
                   depth={groupDepth}
                 />
@@ -562,6 +610,7 @@ function QueryBuilderNodeRow(props: QueryBuilderNodeRowProps) {
               variant="outline"
               size="sm"
               disabled={!props.canAddCondition}
+              data-qb-focus={`add:${node.id}`}
               onClick={() => props.onAddCondition(node.id)}
             >
               <PlusIcon data-icon="inline-start" aria-hidden />
@@ -588,6 +637,7 @@ function QueryBuilderNodeRow(props: QueryBuilderNodeRowProps) {
   return (
     <ConditionRow
       condition={node}
+      path={path}
       combinator={combinator}
       resource={props.resource}
       fields={props.fields}
@@ -606,6 +656,7 @@ function QueryBuilderNodeRow(props: QueryBuilderNodeRowProps) {
 
 function ConditionRow({
   condition,
+  path,
   combinator,
   resource,
   fields,
@@ -618,6 +669,7 @@ function ConditionRow({
   onRemove,
 }: {
   condition: QueryBuilderConditionDraft;
+  path: string;
   combinator: string;
   resource: AnyResource;
   fields: readonly QueryBuilderFieldSpec[];
@@ -634,6 +686,7 @@ function ConditionRow({
   onRemove: () => void;
 }) {
   const spec = fieldByPath.get(condition.field) ?? (fields[0] as QueryBuilderFieldSpec);
+  const errorId = useId();
   const fieldItems = useMemo(
     () => fields.map((field) => ({ value: field.path, label: field.label })),
     [fields],
@@ -679,11 +732,19 @@ function ConditionRow({
 
   return (
     <li className="flex flex-col gap-1">
-      <div className="flex flex-wrap items-center gap-2">
+      {/* Fixed names per control; the group tells rows apart (WP2.8 review N2). */}
+      <fieldset
+        aria-label={`Condition ${path}`}
+        className="flex min-w-0 flex-wrap items-center gap-2"
+      >
         <span className="min-w-10 font-medium text-muted-foreground text-xs">{combinator}</span>
 
         <Select items={fieldItems} value={spec.path} onValueChange={handleFieldChange}>
-          <SelectTrigger aria-label={`Field: ${spec.label}`} className="h-8 min-w-32 text-xs">
+          <SelectTrigger
+            aria-label="Field"
+            data-qb-focus={`field:${condition.id}`}
+            className="h-8 min-w-32 text-xs"
+          >
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -700,10 +761,7 @@ function ConditionRow({
           value={condition.operator}
           onValueChange={handleOperatorChange}
         >
-          <SelectTrigger
-            aria-label={`Operator: ${QUERY_BUILDER_OPERATOR_LABELS[condition.operator]}`}
-            className="h-8 min-w-32 text-xs"
-          >
+          <SelectTrigger aria-label="Operator" className="h-8 min-w-32 text-xs">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -721,6 +779,7 @@ function ConditionRow({
           operator={condition.operator}
           value={condition.value}
           invalid={Boolean(error)}
+          describedBy={error ? errorId : undefined}
           formatDate={formatDate}
           onChangeImmediate={(nextValue) =>
             onUpdateImmediate((current) => ({ ...current, value: nextValue }))
@@ -735,14 +794,15 @@ function ConditionRow({
           type="button"
           variant="ghost"
           size="icon-sm"
-          aria-label="Remove condition"
+          aria-label={`Remove condition ${path}`}
+          data-qb-focus={`remove:${condition.id}`}
           onClick={onRemove}
         >
           <Trash2Icon aria-hidden />
         </Button>
-      </div>
+      </fieldset>
       {error && (
-        <p role="alert" className="pl-12 text-destructive text-xs">
+        <p id={errorId} role="alert" className="pl-12 text-destructive text-xs">
           {error}
         </p>
       )}
@@ -758,6 +818,7 @@ function ConditionValueEditor({
   operator,
   value,
   invalid,
+  describedBy,
   formatDate,
   onChangeImmediate,
   onChangeDebounced,
@@ -768,6 +829,8 @@ function ConditionValueEditor({
   operator: FilterOperator;
   value: QueryBuilderDraftValue;
   invalid: boolean;
+  /** Id of the row's error message (`aria-describedby`). */
+  describedBy: string | undefined;
   formatDate: (value: DateOnly) => string;
   onChangeImmediate: (value: QueryBuilderDraftValue) => void;
   onChangeDebounced: (value: QueryBuilderDraftValue) => void;
@@ -787,7 +850,9 @@ function ConditionValueEditor({
         onValueChange={(next) => onChangeImmediate(typeof next === 'string' ? next : '')}
       >
         <SelectTrigger
-          aria-label={`Value: ${BOOLEAN_ITEMS.find((item) => item.value === current)?.label ?? 'Select…'}`}
+          aria-label="Value"
+          aria-invalid={invalid || undefined}
+          aria-describedby={describedBy}
           className="h-8 min-w-28 text-xs"
         >
           <SelectValue placeholder="Select…" />
@@ -825,7 +890,9 @@ function ConditionValueEditor({
         onValueChange={(next) => onChangeImmediate(typeof next === 'string' ? next : '')}
       >
         <SelectTrigger
-          aria-label={`Value: ${items.find((item) => item.value === current)?.label ?? 'Select…'}`}
+          aria-label="Value"
+          aria-invalid={invalid || undefined}
+          aria-describedby={describedBy}
           className="h-8 min-w-32 text-xs"
         >
           <SelectValue placeholder="Select…" />
@@ -850,6 +917,8 @@ function ConditionValueEditor({
             ariaPrefix="From date"
             placeholder="From"
             value={rawFrom}
+            invalid={invalid}
+            describedBy={describedBy}
             formatDate={formatDate}
             onChangeImmediate={(next) => onChangeImmediate([next, rawTo])}
             onChangeDebounced={(next) => onChangeDebounced([next, rawTo])}
@@ -862,6 +931,8 @@ function ConditionValueEditor({
             ariaPrefix="To date"
             placeholder="To"
             value={rawTo}
+            invalid={invalid}
+            describedBy={describedBy}
             formatDate={formatDate}
             onChangeImmediate={(next) => onChangeImmediate([rawFrom, next])}
             onChangeDebounced={(next) => onChangeDebounced([rawFrom, next])}
@@ -875,6 +946,8 @@ function ConditionValueEditor({
         ariaPrefix="Value"
         placeholder="Pick a date"
         value={typeof value === 'string' ? value : ''}
+        invalid={invalid}
+        describedBy={describedBy}
         formatDate={formatDate}
         onChangeImmediate={onChangeImmediate}
         onChangeDebounced={onChangeDebounced}
@@ -923,6 +996,7 @@ function ConditionValueEditor({
           inputMode={inputMode}
           aria-label="From value"
           aria-invalid={invalid || undefined}
+          aria-describedby={describedBy}
           placeholder="Min"
           className="h-8 w-24 text-xs"
           value={rawFrom}
@@ -940,6 +1014,7 @@ function ConditionValueEditor({
           inputMode={inputMode}
           aria-label="To value"
           aria-invalid={invalid || undefined}
+          aria-describedby={describedBy}
           placeholder="Max"
           className="h-8 w-24 text-xs"
           value={rawTo}
@@ -973,6 +1048,7 @@ function ConditionValueEditor({
       inputMode={inputMode}
       aria-label="Value"
       aria-invalid={invalid || undefined}
+      aria-describedby={describedBy}
       placeholder={placeholder}
       className="h-8 min-w-32 flex-1 text-xs"
       value={textValue}
@@ -992,6 +1068,8 @@ function DateScalarEditor({
   ariaPrefix,
   placeholder,
   value,
+  invalid,
+  describedBy,
   formatDate,
   onChangeImmediate,
   onChangeDebounced,
@@ -1000,6 +1078,8 @@ function DateScalarEditor({
   ariaPrefix: string;
   placeholder: string;
   value: string;
+  invalid: boolean;
+  describedBy: string | undefined;
   formatDate: (value: DateOnly) => string;
   onChangeImmediate: (next: string) => void;
   onChangeDebounced: (next: string) => void;
@@ -1010,6 +1090,8 @@ function DateScalarEditor({
       <Input
         type="text"
         aria-label={ariaPrefix}
+        aria-invalid={invalid || undefined}
+        aria-describedby={describedBy}
         placeholder={placeholder}
         className="h-8 w-44 text-xs"
         value={value}
@@ -1025,6 +1107,8 @@ function DateScalarEditor({
   return (
     <DatePicker
       aria-label={dateOnly ? `${ariaPrefix}: ${formatDate(dateOnly)}` : ariaPrefix}
+      aria-invalid={invalid || undefined}
+      aria-describedby={describedBy}
       placeholder={placeholder}
       calendarLabel={`${ariaPrefix}: choose a date`}
       className="h-8 w-auto min-w-32 text-xs"
@@ -1353,45 +1437,63 @@ function RelationValueEditor({
             <p role="status" className="px-1 py-2 text-muted-foreground text-xs">
               Loading…
             </p>
-          ) : (
+          ) : options.length === 0 ? (
+            <p className="px-1 py-2 text-muted-foreground text-xs">No options</p>
+          ) : multiple ? (
             <fieldset className="flex max-h-56 flex-col gap-0.5 overflow-y-auto">
               <legend className="sr-only">{label}</legend>
-              {options.length === 0 ? (
-                <p className="px-1 py-2 text-muted-foreground text-xs">No options</p>
-              ) : (
-                options.map((option) => {
-                  const key = String(option.value);
-                  const checked = value.includes(key);
-                  const disabled = !checked && atLimit;
-                  return (
-                    // biome-ignore lint/a11y/noLabelWithoutControl: Base UI Checkbox renders role="checkbox" inside the label.
-                    <label
-                      key={key}
-                      className={cn(
-                        'flex items-center gap-2 rounded-md px-1.5 py-1 text-xs',
-                        disabled
-                          ? 'cursor-not-allowed opacity-50'
-                          : 'cursor-pointer hover:bg-muted',
-                      )}
-                    >
-                      <Checkbox
-                        checked={checked}
-                        disabled={disabled}
-                        onCheckedChange={(next) => {
-                          if (next) {
-                            if (checked || atLimit) return;
-                            onChange(multiple ? [...value, key] : [key]);
-                          } else {
-                            onChange(value.filter((item) => item !== key));
-                          }
-                        }}
-                      />
-                      <span className="truncate">{option.label}</span>
-                    </label>
-                  );
-                })
-              )}
+              {options.map((option) => {
+                const key = String(option.value);
+                const checked = value.includes(key);
+                const disabled = !checked && atLimit;
+                return (
+                  // biome-ignore lint/a11y/noLabelWithoutControl: Base UI Checkbox renders role="checkbox" inside the label.
+                  <label
+                    key={key}
+                    className={cn(
+                      'flex items-center gap-2 rounded-md px-1.5 py-1 text-xs',
+                      disabled ? 'cursor-not-allowed opacity-50' : 'cursor-pointer hover:bg-muted',
+                    )}
+                  >
+                    <Checkbox
+                      checked={checked}
+                      disabled={disabled}
+                      onCheckedChange={(next) => {
+                        if (next) {
+                          if (checked || atLimit) return;
+                          onChange([...value, key]);
+                        } else {
+                          onChange(value.filter((item) => item !== key));
+                        }
+                      }}
+                    />
+                    <span className="truncate">{option.label}</span>
+                  </label>
+                );
+              })}
             </fieldset>
+          ) : (
+            // `eq` / `ne` pick one value: radio semantics, not checkboxes (WP2.8 review N4).
+            <RadioGroup
+              aria-label={label}
+              value={value[0] ?? null}
+              onValueChange={(next) => onChange(typeof next === 'string' ? [next] : [])}
+              className="flex max-h-56 flex-col gap-0.5 overflow-y-auto"
+            >
+              {options.map((option) => {
+                const key = String(option.value);
+                return (
+                  // biome-ignore lint/a11y/noLabelWithoutControl: Base UI Radio renders role="radio" inside the label.
+                  <label
+                    key={key}
+                    className="flex cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-xs hover:bg-muted"
+                  >
+                    <RadioGroupItem value={key} />
+                    <span className="truncate">{option.label}</span>
+                  </label>
+                );
+              })}
+            </RadioGroup>
           )}
           {value.length > 0 && (
             <Button type="button" variant="ghost" size="sm" onClick={() => onChange([])}>

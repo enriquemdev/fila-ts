@@ -1,4 +1,38 @@
 // Data provider (WP1.3): Refine data provider for the fila-ts protocol, errors, QueryClient.
+
+// ── Actions (WP2.2): header, row and bulk buttons, confirmation and form modals ───────────────────
+export {
+  isBulkActionAllowed,
+  isHeaderActionAllowed,
+  isRecordActionAllowed,
+  isTrashed,
+  optimisticChecker,
+} from './actions/action-access.ts';
+export {
+  ActionButton,
+  type ActionButtonProps,
+  RecordPageActions,
+  type RecordPageActionsProps,
+  ResourceListActions,
+  useCanCreate,
+} from './actions/action-buttons.tsx';
+export {
+  type ActionHost,
+  type ActionHostOptions,
+  type ActionRequest,
+  useActionHost,
+} from './actions/action-dialog.tsx';
+export {
+  type ActionRunResult,
+  type ActionTarget,
+  actionErrorMessage,
+  actionSuccessNotification,
+  type RunActionOptions,
+  redirectHref,
+  showActionNotification,
+  useActionRunner,
+} from './actions/use-action-runner.ts';
+export { useCachedRecord } from './actions/use-cached-record.ts';
 export {
   chunkIds,
   createFilaDataProvider,
@@ -110,7 +144,7 @@ export {
   useFilaRoute,
   useFilaUrls,
 } from './panel/context.ts';
-export { defaultViews } from './panel/default-views.ts';
+export { defaultViews, ResourceEditPage } from './panel/default-views.ts';
 export {
   FilaPanel,
   type FilaPanelDataOptions,

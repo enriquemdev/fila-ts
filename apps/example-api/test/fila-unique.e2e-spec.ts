@@ -13,6 +13,7 @@ import request from 'supertest';
 import type { App } from 'supertest/types.js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { configureApp } from '../src/configure-app.js';
+import { orderActions } from '../src/fila/order-actions.js';
 import { filaMetadata } from '../src/generated/fila/metadata.js';
 import { PrismaModule } from '../src/prisma/prisma.module.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
@@ -20,6 +21,7 @@ import { seedFila } from './fila-fixtures.js';
 
 // `beforeCreate` of an order also writes a customer with a taken email (a P2002 on Customer.email).
 const orderServer = defineResourceServer(orders, {
+  actions: orderActions,
   hooks: {
     beforeCreate: async (data, { tx }) => {
       if (data.reference === 'ORD-HOOK') {

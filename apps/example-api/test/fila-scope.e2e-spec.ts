@@ -20,6 +20,7 @@ import type { App } from 'supertest/types.js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { configureApp } from '../src/configure-app.js';
 import type { DemoUser } from '../src/fila/fila.config.js';
+import { orderActions } from '../src/fila/order-actions.js';
 import { filaMetadata } from '../src/generated/fila/metadata.js';
 import type { Prisma } from '../src/generated/prisma/client.js';
 import { PrismaModule } from '../src/prisma/prisma.module.js';
@@ -68,6 +69,7 @@ const productServer = defineResourceServer<typeof products, DemoUser, Prisma.Pro
 );
 
 const orderServer = defineResourceServer<typeof orders, DemoUser, Prisma.OrderWhereInput>(orders, {
+  actions: orderActions,
   scope: ({ user }) =>
     restricted(user) ? { customer: { email: { endsWith: '@example.com' } } } : undefined,
   hooks: {

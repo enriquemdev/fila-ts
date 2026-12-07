@@ -93,6 +93,7 @@ describe('FilaModule.forRoot', () => {
       [4, ':id'],
       [3, ':id'],
       [1, 'bulk/delete'],
+      [1, 'actions/:action'],
     ]);
 
     const ref = await Test.createTestingModule({ imports: [dynamic] }).compile();

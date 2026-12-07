@@ -2,7 +2,7 @@ import type { AnyResource } from '@fila-ts/core';
 import type { FilaUser, ResourceServer, ResourceServerOptions, WhereInput } from '../contracts.ts';
 
 /**
- * The server half of a resource: its `scope`, hooks, `policy` and whether `FilaModule` generates its
+ * The server half of a resource: its `scope`, hooks, `policy`, action handlers and whether `FilaModule` generates its
  * controller (docs/protocol.md §11, §12). Lives in the API, never in the shared resource package.
  *
  * ```ts
@@ -23,13 +23,6 @@ export function defineResourceServer<
   resource: R,
   options: ResourceServerOptions<R, NoInfer<TUser>, NoInfer<TWhere>> = {},
 ): ResourceServer<R, TUser, TWhere> {
-  // Fase 2 contract (WP2.0) without an implementation yet: fail loudly instead of ignoring
-  // handlers the host believes are wired.
-  if (options.actions !== undefined) {
-    throw new Error(
-      `defineResourceServer(${resource.name}): \`actions\` is not implemented yet (WP2.2); it would be ignored`,
-    );
-  }
   return Object.freeze({
     kind: 'resourceServer',
     resource,
@@ -45,6 +38,8 @@ export function defineResourceServer<
     // Kept as is (not copied): rules are called with the policy as `this`. Checked at startup
     // (`buildRegistry`), enforced on every request (docs/protocol.md §12).
     ...(options.policy === undefined ? {} : { policy: options.policy }),
+    // Handlers of the custom actions (WP2.2): one per action, checked at startup (`buildRegistry`).
+    ...(options.actions === undefined ? {} : { actions: Object.freeze({ ...options.actions }) }),
     ...(options.listRecordAbilities === undefined
       ? {}
       : { listRecordAbilities: options.listRecordAbilities }),
