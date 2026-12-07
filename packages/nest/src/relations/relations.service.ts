@@ -20,21 +20,22 @@ import {
   notFoundError,
   parseListQuery,
   type RecordAbilities,
-  type RecordId,
 } from '@fila-ts/core';
 import { Inject, Injectable } from '@nestjs/common';
-import type {
-  FilaModuleOptions,
-  PrismaDelegateLike,
-  ResourceContext,
-  ResourceOperation,
-  WhereInput,
-} from '../contracts.ts';
+import type { FilaModuleOptions, ResourceOperation, WhereInput } from '../contracts.ts';
 import { FILA_MODULE_OPTIONS } from '../fila.module-definition.ts';
 import { FILA_REGISTRY } from '../module/constants.ts';
 import type { FilaRegistry, ResourceRuntime } from '../module/registry.ts';
-import { filaHttpError, rawQuery, requestUser } from '../module/request.ts';
+import { filaHttpError, rawQuery } from '../module/request.ts';
 import type { FilaCall } from '../module/resource.service.ts';
+import {
+  delegateOf,
+  notFound,
+  parseId,
+  policySubject,
+  resolveScope,
+  runtimeOf,
+} from '../module/runtime-helpers.ts';
 import {
   authorize,
   customActionNames,
@@ -44,7 +45,7 @@ import {
   withAbilities,
 } from '../policy/policy.ts';
 import type { JsonRecord } from '../prisma/serialize.ts';
-import { andWhere, assertWhere } from '../query/compile.ts';
+import { andWhere } from '../query/compile.ts';
 
 @Injectable()
 export class FilaRelationsService {
@@ -127,29 +128,11 @@ export class FilaRelationsService {
   }
 
   private runtime(name: string): ResourceRuntime {
-    const runtime = this.registry.runtimes.get(name);
-    if (!runtime) throw new Error(`Unknown fila resource "${name}"`);
-    return runtime;
+    return runtimeOf(this.registry, name);
   }
 
   private subject(call: FilaCall): PolicySubject {
-    return {
-      user: requestUser(call.request),
-      strict: this.moduleOptions.strictPolicies === true,
-    };
-  }
-
-  private context(
-    runtime: ResourceRuntime,
-    call: FilaCall,
-    operation: ResourceOperation,
-  ): ResourceContext<unknown> {
-    return {
-      user: requestUser(call.request),
-      resource: runtime.name,
-      operation,
-      execution: call.execution,
-    };
+    return policySubject(call, this.moduleOptions);
   }
 
   private async scope(
@@ -157,39 +140,8 @@ export class FilaRelationsService {
     call: FilaCall,
     operation: ResourceOperation,
   ): Promise<WhereInput | undefined> {
-    const scope = runtime.server.scope as
-      | ((context: ResourceContext<unknown>) => unknown)
-      | undefined;
-    if (!scope) return undefined;
-    const where = await scope(this.context(runtime, call, operation));
-    if (where === undefined) return undefined;
-    assertWhere(where, `scope of "${runtime.name}"`);
-    return where;
+    return resolveScope(runtime, call, operation);
   }
-}
-
-function delegateOf(client: unknown, runtime: ResourceRuntime): PrismaDelegateLike {
-  const delegate =
-    typeof client === 'object' && client !== null
-      ? (client as Record<string, unknown>)[runtime.delegate]
-      : undefined;
-  const ok =
-    typeof delegate === 'object' &&
-    delegate !== null &&
-    typeof (delegate as { findMany?: unknown }).findMany === 'function';
-  if (!ok) throw new Error(`No Prisma delegate "${runtime.delegate}"`);
-  return delegate as PrismaDelegateLike;
-}
-
-/** A route id in the resource's codec; malformed → 404 (it cannot name a record, §8). */
-function parseId(runtime: ResourceRuntime, raw: string): RecordId {
-  const parsed = runtime.whitelist.id.codec.parse(raw);
-  if (!parsed.ok) throw notFound(runtime);
-  return parsed.value;
-}
-
-function notFound(runtime: ResourceRuntime) {
-  return filaHttpError(notFoundError(`${runtime.resource.label} not found`));
 }
 
 /** All-false record abilities for a `controller: false` target (docs/protocol.md §16). */

@@ -37,10 +37,7 @@ import {
 } from '@nestjs/common';
 import type {
   FilaModuleOptions,
-  FilaTransaction,
   FilaUser,
-  PrismaDelegateLike,
-  ResourceContext,
   ResourceHookContext,
   ResourceOperation,
   WhereInput,
@@ -59,7 +56,6 @@ import type { JsonRecord } from '../prisma/serialize.ts';
 import {
   activeWhere,
   andWhere,
-  assertWhere,
   compileOptionsQuery,
   toOption,
   uniqueWhere,
@@ -67,7 +63,18 @@ import {
 import { FilaUploadService, type UploadWriteHandle } from '../storage/upload.service.ts';
 import { FILA_REGISTRY } from './constants.ts';
 import type { FilaRegistry, ResourceRuntime } from './registry.ts';
-import { type FilaRequest, filaHttpError, rawQuery, requestUser } from './request.ts';
+import { type FilaRequest, filaHttpError, rawQuery } from './request.ts';
+import {
+  delegateOf,
+  hookContext,
+  notFound,
+  parseId,
+  policySubject,
+  resolveScope,
+  runRecordHook,
+  runTransaction,
+  runtimeOf,
+} from './runtime-helpers.ts';
 import { FilaValidationPipe, type StandardSchema } from './validation.pipe.ts';
 
 /** What a handler passes for each request. */
@@ -455,10 +462,7 @@ export class FilaResourceService implements OnModuleInit {
   // ── helpers ──
 
   private subject(call: FilaCall): PolicySubject {
-    return {
-      user: requestUser(call.request),
-      strict: this.moduleOptions.strictPolicies === true,
-    };
+    return policySubject(call, this.moduleOptions);
   }
 
   /** The record with `$abilities`, including `fields` (single-record responses, §12.4). */
@@ -600,22 +604,7 @@ export class FilaResourceService implements OnModuleInit {
   private readonly pipes = new WeakMap<object, FilaValidationPipe>();
 
   private runtime(name: string): ResourceRuntime {
-    const runtime = this.registry.runtimes.get(name);
-    if (!runtime) throw new Error(`Unknown fila resource "${name}"`);
-    return runtime;
-  }
-
-  private context(
-    runtime: ResourceRuntime,
-    call: FilaCall,
-    operation: ResourceOperation,
-  ): ResourceContext<unknown> {
-    return {
-      user: requestUser(call.request),
-      resource: runtime.name,
-      operation,
-      execution: call.execution,
-    };
+    return runtimeOf(this.registry, name);
   }
 
   private hookContext(
@@ -624,8 +613,7 @@ export class FilaResourceService implements OnModuleInit {
     operation: ResourceOperation,
     tx: unknown,
   ): ResourceHookContext<unknown> {
-    // The client Prisma passes to `$transaction`; its type is the one the host registered.
-    return { ...this.context(runtime, call, operation), tx: tx as FilaTransaction };
+    return hookContext(runtime, call, operation, tx);
   }
 
   /** The resource's scope for this request, checked to fail closed (`assertWhere`). */
@@ -634,26 +622,14 @@ export class FilaResourceService implements OnModuleInit {
     call: FilaCall,
     operation: ResourceOperation,
   ): Promise<WhereInput | undefined> {
-    const scope = runtime.server.scope as
-      | ((context: ResourceContext<unknown>) => unknown)
-      | undefined;
-    if (!scope) return undefined;
-    const where = await scope(this.context(runtime, call, operation));
-    if (where === undefined) return undefined;
-    assertWhere(where, `scope of "${runtime.name}"`);
-    return where;
+    return resolveScope(runtime, call, operation);
   }
 
   private transaction<T>(
     run: (tx: unknown) => Promise<T>,
     isolationLevel?: 'RepeatableRead',
   ): Promise<T> {
-    return Promise.resolve(
-      this.moduleOptions.prisma.$transaction(run, {
-        ...this.moduleOptions.transaction,
-        ...(isolationLevel ? { isolationLevel } : {}),
-      }),
-    );
+    return runTransaction(this.moduleOptions, run, isolationLevel);
   }
 
   /** Runs `beforeCreate`/`beforeUpdate` if the resource has it: it returns the data to write. */
@@ -679,8 +655,7 @@ export class FilaResourceService implements OnModuleInit {
     record: JsonRecord,
     context: unknown,
   ): Promise<void> {
-    const hook = runtime.server.hooks?.[name] as LooseHook | undefined;
-    if (hook) await hook.call(runtime.server.hooks, record, context);
+    await runRecordHook(runtime, name, record, context);
   }
 
   /**
@@ -751,40 +726,6 @@ export class FilaResourceService implements OnModuleInit {
     }
     return runtime.serialize(row);
   }
-}
-
-function delegateOf(client: unknown, runtime: ResourceRuntime): PrismaDelegateLike;
-function delegateOf(
-  client: unknown,
-  runtime: ResourceRuntime,
-  required: false,
-): PrismaDelegateLike | undefined;
-function delegateOf(
-  client: unknown,
-  runtime: ResourceRuntime,
-  required = true,
-): PrismaDelegateLike | undefined {
-  const delegate =
-    typeof client === 'object' && client !== null
-      ? (client as Record<string, unknown>)[runtime.delegate]
-      : undefined;
-  const ok =
-    typeof delegate === 'object' &&
-    delegate !== null &&
-    typeof (delegate as { findMany?: unknown }).findMany === 'function';
-  if (!ok && required) throw new Error(`No Prisma delegate "${runtime.delegate}"`);
-  return ok ? (delegate as PrismaDelegateLike) : undefined;
-}
-
-/** A route id in the resource's codec; malformed → 404 (it cannot name a record, §8). */
-function parseId(runtime: ResourceRuntime, raw: string): RecordId {
-  const parsed = runtime.whitelist.id.codec.parse(raw);
-  if (!parsed.ok) throw notFound(runtime);
-  return parsed.value;
-}
-
-function notFound(runtime: ResourceRuntime) {
-  return filaHttpError(notFoundError(`${runtime.resource.label} not found`));
 }
 
 function idOf(row: Row): unknown {
