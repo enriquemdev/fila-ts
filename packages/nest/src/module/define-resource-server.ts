@@ -44,6 +44,8 @@ export function defineResourceServer<
       ? {}
       : { listRecordAbilities: options.listRecordAbilities }),
     ...(options.controller === undefined ? {} : { controller: options.controller }),
+    // CSV export (WP2.10, docs/protocol.md §20): checked at startup (`buildRegistry`).
+    ...(options.export === undefined ? {} : { export: options.export }),
   });
 }
 

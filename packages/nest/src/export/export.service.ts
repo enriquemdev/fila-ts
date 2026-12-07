@@ -132,6 +132,12 @@ export class FilaExportService implements OnModuleInit {
     const bom = exportRuntime.bom ?? this.options().bom ?? true;
     const booleans = exportRuntime.booleans;
     const self = this;
+    // A client that goes away makes `pipeline` throw into the generator: that is `aborted`, not an
+    // error of the export (only errors raised while the client is still there are `failed`).
+    let clientGone = false;
+    res.once('close', () => {
+      if (!state.completed) clientGone = true;
+    });
 
     async function* lines(): AsyncGenerator<string> {
       try {
@@ -156,7 +162,7 @@ export class FilaExportService implements OnModuleInit {
         await self.audit(prepared, call, 'completed', state.rows, undefined, true);
         state.completed = true;
       } catch (error) {
-        state.error = error;
+        if (!clientGone) state.error = error;
         throw error;
       }
     }

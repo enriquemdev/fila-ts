@@ -58,6 +58,7 @@
     "@fila-ts/example-resources": "workspace:*",
     "@nestjs/common": "12.6.3",
     "@nestjs/core": "12.6.3",
+    "@nestjs/platform-express": "12.6.3",
     "@nestjs/testing": "12.6.3",
     "@prisma/adapter-pg": "7.10.1",
     "@prisma/client": "7.10.1",

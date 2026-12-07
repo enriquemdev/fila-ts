@@ -205,8 +205,12 @@ export function resolveExport(
       ...(decimals !== undefined ? { decimals } : {}),
       values: column.values ?? 'raw',
       ...(labels ? { labels } : {}),
-      ...(column.format ? { format: column.format.bind(column) as LooseFormat } : {}),
-      ...(column.visible ? { visible: column.visible.bind(column) as LooseVisible } : {}),
+      ...(typeof column.format === 'function'
+        ? { format: column.format.bind(column) as LooseFormat }
+        : {}),
+      ...(typeof column.visible === 'function'
+        ? { visible: column.visible.bind(column) as LooseVisible }
+        : {}),
     });
   }
   // The keyset cursor reads every sort key from the raw row: relation sort keys must be selected.
