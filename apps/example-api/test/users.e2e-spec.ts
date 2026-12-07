@@ -53,7 +53,7 @@ describe('FilaModule: users (fila_test)', () => {
       avatar: null,
       createdAt: expect.any(String),
       updatedAt: expect.any(String),
-      $abilities: { view: true, update: true, delete: true, actions: {} },
+      $abilities: { view: true, update: true, delete: true, actions: { setPassword: true } },
     });
 
     const editors = await http()
