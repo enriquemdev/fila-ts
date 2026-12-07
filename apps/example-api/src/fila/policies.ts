@@ -15,7 +15,7 @@
  */
 
 import type { ResourcePolicy } from '@fila-ts/core';
-import type { orders } from '@fila-ts/example-resources';
+import type { orders, users } from '@fila-ts/example-resources';
 import type { DemoUser } from './demo-user.js';
 
 const isAdmin = (user: DemoUser): boolean => user.role === 'admin';
@@ -58,3 +58,9 @@ export const adminOnly = {
   delete: isAdmin,
   deleteAny: isAdmin,
 } satisfies ResourcePolicy<never, DemoUser>;
+
+/** `users` (WP2.9): admins only, including the "Set password" row action. */
+export const userPolicy: ResourcePolicy<typeof users, DemoUser> = {
+  ...adminOnly,
+  actions: { setPassword: isAdmin },
+};
