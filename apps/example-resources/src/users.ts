@@ -12,6 +12,7 @@ export const users = defineResource('users', {
     name: z.string(),
     email: z.string(),
     role: z.enum(USER_ROLES),
+    avatar: z.string().nullable(),
     createdAt: z.iso.datetime(),
     updatedAt: z.iso.datetime(),
   }),
@@ -28,6 +29,7 @@ export const users = defineResource('users', {
       .max(255, 'Email must have at most 255 characters')
       .pipe(z.email('Invalid email address')),
     role: z.enum(USER_ROLES).default('editor'),
+    avatar: z.string().nullable().optional(),
   }),
   table: {
     columns: [
@@ -45,6 +47,14 @@ export const users = defineResource('users', {
       { type: 'text', name: 'name', autoComplete: 'name' },
       { type: 'email', name: 'email', autoComplete: 'email' },
       { type: 'select', name: 'role' },
+      {
+        type: 'file',
+        name: 'avatar',
+        label: 'Avatar',
+        accept: ['image/png', 'image/jpeg', 'image/webp'],
+        maxSize: 2 * 1024 * 1024,
+        helperText: 'PNG, JPEG, or WebP up to 2 MB.',
+      },
     ],
   },
   navigation: { group: 'Settings', icon: 'user' },

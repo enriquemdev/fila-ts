@@ -28,3 +28,6 @@ apps/example-api/src/generated/
 # Playwright
 playwright-report/
 test-results/
+
+# Local file upload storage (example-api)
+.uploads/
