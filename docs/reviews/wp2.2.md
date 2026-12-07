@@ -21,8 +21,8 @@
 | Comprobación | Resultado |
 |---|---|
 | `pnpm i` | ✅ Sin cambios de lockfile. |
-| `pnpm turbo build typecheck lint test --force` | Ver §7 (recuento final). |
-| `pnpm e2e` (DBngin :5432, `fila_test_rv22`, puertos 4824/3824, `.next-e2e-rv22`) | Ver §7. |
+| `pnpm turbo build typecheck lint test --force` | ✅ **27/27** tareas. Unit: core **568**, nest **353**, react **578 + 2 expected fail** (580), example-resources **31**, contract-tests **4**, example-api **1**. (Con la máquina muy cargada, la primera pasada tuvo 18 timeouts en tests de React ajenos a WP2.2; pasan solos y en la pasada final.) |
+| `pnpm e2e` (DBngin :5432, `fila_test_rv22`, puertos 4824/3824, `.next-e2e-rv22`) | ✅ nest integración **68/68**; API (supertest) **272 + 3 expected fail** (275, 18 archivos); Playwright **58/58** (incluye los 2 `test.fail`). |
 | API manual (`fila_dev_rv22`, seed estándar, puerto 4834) | 51 ataques HTTP de una petición + 4 escenarios de concurrencia (18 peticiones paralelas). Resultados en §5. |
 | Tests nuevos | 3 archivos, 15 tests: 7 `it.fails`/`test.fail` (hallazgos) + 8 que fijan lo verificado. Cada `fails` se ejecutó también como test normal para comprobar que falla **en la aserción del hallazgo**, no por otra causa. |
 
@@ -253,4 +253,11 @@ Tests de revisión (nuevos, sin tocar código de producción):
 - `packages/react/src/actions/actions.review-wp2.2.test.tsx`: M1, M2 (`it.fails`) + 1 control.
 - `apps/example-web/e2e/actions.review-wp2.2.spec.ts`: M2, M3 (`test.fail`).
 
-Recuento: ver el resumen al final de este archivo (se rellena tras la ejecución).
+Recuento: §1. Para la lane de arreglos: al corregir cada hallazgo, cambiar su `it.fails`/`test.fail` por
+`it`/`test` (el de S1 exige también tocar `order-actions.ts` y `usage.md`). El `test.fail` de M2 en
+Playwright va antes que M3 en un `describe` serial: si M2 se arregla sin cambiarlo a `test`, Playwright lo
+marca como fallo y M3 no corre.
+
+---
+
+Reviewer: independent review lane.
