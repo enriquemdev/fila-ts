@@ -9,11 +9,14 @@ import {
   type ResourceWhitelist,
   SEARCH_FILTER_FIELD,
   type Sort,
+  TRASHED_MODES,
+  type TrashedMode,
 } from '@fila-ts/core';
 import { type BaseRecord, type CrudFilter, useParsed, useTable } from '@refinedev/core';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { listPathMeta } from '../data/data-provider.ts';
 import type { FilaHttpError } from '../data/errors.ts';
+import { TRASHED_FILTER_FIELD } from '../data/list-query.ts';
 import { useFilaUrls } from '../panel/context.ts';
 import { splitTableAndQueryBuilderFilters } from './query-builder-model.ts';
 import {
@@ -67,10 +70,20 @@ function currentState(
   filters: readonly CrudFilter[],
 ): TableQueryState {
   let search = '';
+  let trashed: TrashedMode | undefined;
   const nodes: Filter[] = [];
   for (const filter of filters) {
     if ('field' in filter && filter.field === SEARCH_FILTER_FIELD) {
       search = typeof filter.value === 'string' ? filter.value : '';
+    } else if ('field' in filter && filter.field === TRASHED_FILTER_FIELD) {
+      if (
+        resource.softDeletes &&
+        typeof filter.value === 'string' &&
+        (TRASHED_MODES as readonly string[]).includes(filter.value) &&
+        filter.value !== 'without'
+      ) {
+        trashed = filter.value as TrashedMode;
+      }
     } else {
       nodes.push(filter as Filter);
     }
@@ -87,6 +100,7 @@ function currentState(
     search,
     filters: split.filters,
     ...(split.queryBuilder ? { queryBuilder: split.queryBuilder } : {}),
+    ...(trashed ? { trashed } : {}),
   };
 }
 

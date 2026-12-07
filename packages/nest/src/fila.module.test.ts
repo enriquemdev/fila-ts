@@ -67,11 +67,13 @@ describe('FilaModule.forRoot', () => {
       'PeopleFilaController',
       'TicketsFilaController',
       'FilaMeController',
+      'FilaSearchController',
       // Last: unmatched routes under the path answer 401, then 404 (Gate F1 Gemini I1).
       'BackofficeFilaFallbackController',
     ]);
     expect(Reflect.getMetadata(PATH_METADATA, controllers[3] as object)).toBe('backoffice/_me');
-    expect(Reflect.getMetadata(PATH_METADATA, controllers[4] as object)).toBe('backoffice');
+    expect(Reflect.getMetadata(PATH_METADATA, controllers[4] as object)).toBe('backoffice/_search');
+    expect(Reflect.getMetadata(PATH_METADATA, controllers[5] as object)).toBe('backoffice');
     const teamsController = controllers[0] as NonNullable<(typeof controllers)[0]>;
     expect(Reflect.getMetadata(PATH_METADATA, teamsController)).toBe('backoffice/teams');
     expect(Reflect.getMetadata(FILA_RESOURCE, teamsController)).toBe('teams');
@@ -124,11 +126,13 @@ describe('FilaModule.forRoot', () => {
     expect(controllers.map((c) => c.name)).toEqual([
       'PeopleFilaController',
       'FilaMeController',
+      'FilaSearchController',
       'PeopleFilaFallbackController',
     ]);
     expect(Reflect.getMetadata(PATH_METADATA, controllers[0] as object)).toBe('people');
     expect(Reflect.getMetadata(PATH_METADATA, controllers[1] as object)).toBe('_me');
-    expect(Reflect.getMetadata(PATH_METADATA, controllers[2] as object)).toBe('people');
+    expect(Reflect.getMetadata(PATH_METADATA, controllers[2] as object)).toBe('_search');
+    expect(Reflect.getMetadata(PATH_METADATA, controllers[3] as object)).toBe('people');
   });
 
   it('forRootAsync resolves the runtime options from a factory and honours isGlobal', async () => {
@@ -142,6 +146,7 @@ describe('FilaModule.forRoot', () => {
     expect(dynamic.controllers?.map((c) => c.name)).toEqual([
       'TeamsFilaController',
       'FilaMeController',
+      'FilaSearchController',
       'AdminFilaFallbackController',
     ]);
     const ref = await Test.createTestingModule({ imports: [dynamic] }).compile();
@@ -281,7 +286,7 @@ describe('FilaModule startup validation (one ResourceDefinitionError)', () => {
       }),
     );
     expect(error.issues).toEqual([
-      'hooks.beforeSave is not a hook (expected beforeCreate, beforeUpdate, afterSave, beforeDelete, afterDelete)',
+      'hooks.beforeSave is not a hook (expected beforeCreate, beforeUpdate, afterSave, beforeDelete, afterDelete, beforeRestore, afterRestore)',
     ]);
   });
 
@@ -325,7 +330,33 @@ describe('FilaModule startup validation (one ResourceDefinitionError)', () => {
     await expect(ref.init()).rejects.toThrow(/describeUser must be a function/);
   });
 
-  it('rejects softDeletes resources in buildRegistry until WP2.6 implements soft deletes (WP2.0 review I5)', () => {
+  it('accepts softDeletes resources when metadata has a nullable DateTime column (WP2.6)', () => {
+    const teamModel = fixtureMetadata.models.Team;
+    if (!teamModel) throw new Error('missing Team model in fixtureMetadata');
+    const softMetadata = {
+      ...fixtureMetadata,
+      models: {
+        ...fixtureMetadata.models,
+        Team: {
+          ...teamModel,
+          fields: {
+            ...teamModel.fields,
+            deletedAt: {
+              name: 'deletedAt',
+              kind: 'scalar' as const,
+              type: 'DateTime',
+              isList: false,
+              isRequired: false,
+              isId: false,
+              isUnique: false,
+              isReadOnly: false,
+              hasDefaultValue: false,
+              isUpdatedAt: false,
+            },
+          },
+        },
+      },
+    };
     const softTeam = defineResource('teams', {
       model: 'Team',
       schema: z.object({
@@ -337,15 +368,18 @@ describe('FilaModule startup validation (one ResourceDefinitionError)', () => {
       table: { columns: [{ type: 'text', field: 'name' }] },
       softDeletes: true,
     });
-    const error = definitionError(() =>
+    expect(() =>
       FilaModule.forRoot({
         prisma: fakePrisma(['team']),
         getUser,
-        resources: [softTeam],
-        metadata: fixtureMetadata,
+        resources: [
+          defineResourceServer(softTeam, {
+            hooks: { beforeRestore: () => {}, afterRestore: () => {} },
+          }),
+        ],
+        metadata: softMetadata,
       }),
-    );
-    expect(error.issues.join('\n')).toMatch(/softDeletes is not implemented yet \(WP2\.6\)/);
+    ).not.toThrow();
   });
 
   it('validates listRecordAbilities as boolean and requires relationManagers targets to be registered by identity (WP2.0 review I7, I8)', () => {

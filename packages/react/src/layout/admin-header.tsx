@@ -12,7 +12,9 @@ import { UserMenu } from './user-menu.tsx';
 
 export interface AdminHeaderProps {
   breadcrumbs?: readonly BreadcrumbEntry[];
-  /** Slot on the right, before the theme toggle and the user menu (global search, notifications…). */
+  /** Optional global search control rendered in the top bar before page actions (WP2.6). */
+  search?: React.ReactNode;
+  /** Slot on the right, before the theme toggle and the user menu (page actions, notifications…). */
   actions?: React.ReactNode;
   user?: ShellUser;
   userMenuItems?: readonly UserMenuItem[];
@@ -22,9 +24,10 @@ export interface AdminHeaderProps {
   className?: string;
 }
 
-/** Sticky top bar: sidebar trigger, breadcrumbs, actions slot, theme toggle and user menu. */
+/** Sticky top bar: sidebar trigger, breadcrumbs, global search, actions slot, theme toggle and user menu. */
 export function AdminHeader({
   breadcrumbs = [],
+  search,
   actions,
   user,
   userMenuItems,
@@ -52,6 +55,7 @@ export function AdminHeader({
         </>
       )}
       <div className="ml-auto flex shrink-0 items-center gap-1">
+        {search}
         {actions}
         {themeToggle !== false && (
           <ThemeToggle {...(typeof themeToggle === 'object' ? themeToggle : {})} />

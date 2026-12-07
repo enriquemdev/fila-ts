@@ -11,6 +11,7 @@ import {
   type SelectOption,
   type TableFilter,
   type TernaryFilter,
+  type TrashedMode,
 } from '@fila-ts/core';
 import { useDataProvider } from '@refinedev/core';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
@@ -61,12 +62,15 @@ export interface TableToolbarProps {
   /** The query builder's tree (`table.queryBuilder`, WP2.8); shown only when the resource has one. */
   queryBuilder?: ConditionalFilter | undefined;
   onQueryBuilderChange?: (next: ConditionalFilter | undefined) => void;
+  /** Soft-delete trash filter (`resource.softDeletes`, WP2.6); defaults to `'without'`. */
+  trashed?: TrashedMode;
+  onTrashedChange?: (next: TrashedMode) => void;
   onReset: () => void;
   /** Locale of the date range filters (default `en-US`). */
   locale?: string;
 }
 
-/** Search box and the resource's filters (select, ternary, date range, text), all in one row. */
+/** Search box and the resource's filters (select, ternary, date range, text, trash), all in one row. */
 export function TableToolbar({
   resource,
   whitelist,
@@ -76,6 +80,8 @@ export function TableToolbar({
   onFilterChange,
   queryBuilder,
   onQueryBuilderChange,
+  trashed = 'without',
+  onTrashedChange,
   onReset,
   locale = DEFAULT_TABLE_LOCALE,
 }: TableToolbarProps) {
@@ -107,11 +113,16 @@ export function TableToolbar({
     onFilterChange(key, value);
   };
   const hasQueryBuilder = resource.table.queryBuilder.length > 0 && onQueryBuilderChange;
+  const hasSoftDeletes = resource.softDeletes !== undefined && onTrashedChange !== undefined;
+  const trashedActive = hasSoftDeletes && trashed !== 'without';
   const active =
+    trashedActive ||
     (hasQueryBuilder && queryBuilder !== undefined) ||
     Object.values(filters).some((value) => !isEmptyFilterUiValue(value));
   const searchable = resource.table.search.length > 0;
-  if (!searchable && resource.table.filters.length === 0 && !hasQueryBuilder) return null;
+  if (!searchable && resource.table.filters.length === 0 && !hasQueryBuilder && !hasSoftDeletes) {
+    return null;
+  }
   return (
     <search
       aria-label={`Search and filter ${resource.pluralLabel.toLowerCase()}`}
@@ -143,6 +154,7 @@ export function TableToolbar({
           />
         );
       })}
+      {hasSoftDeletes && <TrashedFilterControl value={trashed} onChange={onTrashedChange} />}
       {hasQueryBuilder && (
         <QueryBuilder
           resource={resource}
@@ -317,6 +329,46 @@ function TextFilterInput({
         if (event.key === 'Enter') flush(draft);
       }}
     />
+  );
+}
+
+const TRASHED_ITEMS: readonly { value: TrashedMode; label: string }[] = [
+  { value: 'without', label: 'Without trashed' },
+  { value: 'with', label: 'With trashed' },
+  { value: 'only', label: 'Only trashed' },
+];
+
+/** Soft-delete trash filter (`without` / `with` / `only`, docs/protocol.md §18.2). */
+function TrashedFilterControl({
+  value,
+  onChange,
+}: {
+  value: TrashedMode;
+  onChange: (value: TrashedMode) => void;
+}) {
+  const labelId = useId();
+  return (
+    <Select
+      items={TRASHED_ITEMS}
+      value={value}
+      onValueChange={(next) => {
+        if (next === 'without' || next === 'with' || next === 'only') onChange(next);
+      }}
+    >
+      <SelectTrigger aria-labelledby={labelId} className="min-w-36">
+        <span id={labelId} className="text-muted-foreground">
+          Trash
+        </span>
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        {TRASHED_ITEMS.map((item) => (
+          <SelectItem key={item.value} value={item.value}>
+            {item.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
   );
 }
 

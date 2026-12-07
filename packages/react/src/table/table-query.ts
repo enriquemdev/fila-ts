@@ -22,9 +22,10 @@ import {
   SEARCH_FILTER_FIELD,
   type Sort,
   serializeListQuery,
+  type TrashedMode,
 } from '@fila-ts/core';
 import type { CrudFilter, CrudSort } from '@refinedev/core';
-import { boundSearch } from '../data/list-query.ts';
+import { boundSearch, TRASHED_FILTER_FIELD } from '../data/list-query.ts';
 import { type FilterCondition, type TableFilterValues, toFilterConditions } from './filters.ts';
 import {
   boundCombinedFilters,
@@ -49,10 +50,22 @@ export interface TableQueryState {
    * top-level filter next to the declared filters' conditions. Absent = not filtering.
    */
   readonly queryBuilder?: ConditionalFilter | undefined;
+  /**
+   * Soft-delete trash mode (`without` | `with` | `only`, WP2.6, docs/protocol.md §18.2). Absent =
+   * `without` (default: active records only). Only meaningful when `resource.softDeletes` is set.
+   */
+  readonly trashed?: TrashedMode | undefined;
 }
 
 /** The URL parameters a table owns; any other query parameter is left alone. */
-export const TABLE_QUERY_PARAMS = ['page', 'perPage', 'sort', 'search', 'filters'] as const;
+export const TABLE_QUERY_PARAMS = [
+  'page',
+  'perPage',
+  'sort',
+  'search',
+  'filters',
+  'trashed',
+] as const;
 
 /** Query parameters as Refine's router parses them (`useParsed().params`) or `URLSearchParams`. */
 export type TableQueryParams = URLSearchParams | Readonly<Record<string, unknown>>;
@@ -124,6 +137,19 @@ export function readTableQuery(
     }
   }
 
+  let trashed: TrashedMode | undefined;
+  const rawTrashed = readParam(params, 'trashed');
+  if (rawTrashed !== undefined && whitelist.softDeletes) {
+    const parsedTrashed = parseListQuery({ trashed: rawTrashed }, whitelist);
+    if (
+      parsedTrashed.ok &&
+      parsedTrashed.value.trashed &&
+      parsedTrashed.value.trashed !== 'without'
+    ) {
+      trashed = parsedTrashed.value.trashed;
+    }
+  }
+
   const split = splitTableAndQueryBuilderFilters(resource, whitelist, conditions);
   return {
     page,
@@ -132,6 +158,7 @@ export function readTableQuery(
     search,
     filters: split.filters,
     ...(split.queryBuilder ? { queryBuilder: split.queryBuilder } : {}),
+    ...(trashed ? { trashed } : {}),
   };
 }
 
@@ -158,12 +185,17 @@ export function writeTableQuery(state: TableQueryState, resource: AnyResource): 
   const search = boundTableSearch(state.search, resource.table.splitSearchTerms);
   const { conditions, queryBuilder } = boundedFilterState(state, resource);
   const filters: Filter[] = [...(conditions as Filter[]), ...(queryBuilder ? [queryBuilder] : [])];
+  const trashed =
+    resource.softDeletes && state.trashed && state.trashed !== 'without'
+      ? state.trashed
+      : undefined;
   return serializeListQuery({
     ...(state.page !== 1 ? { page: state.page } : {}),
     ...(state.perPage !== resource.table.defaultPerPage ? { perPage: state.perPage } : {}),
     ...(state.sort.length ? { sort: state.sort } : {}),
     ...(search ? { search } : {}),
     ...(filters.length ? { filters } : {}),
+    ...(trashed ? { trashed } : {}),
   });
 }
 
@@ -173,9 +205,9 @@ export function tableQueryKey(state: TableQueryState, resource: AnyResource): st
 }
 
 /**
- * Refine's filter state for a table state: the declared filters' conditions plus the `$search`
- * pseudo-filter. `null`/`nnull` carry a dummy `value: true`: Refine's `setFilters` drops conditions
- * without a value, and the protocol ignores the value of those operators (§5.2).
+ * Refine's filter state for a table state: the declared filters' conditions plus the `$search` and
+ * `$trashed` pseudo-filters. `null`/`nnull` carry a dummy `value: true`: Refine's `setFilters`
+ * drops conditions without a value, and the protocol ignores the value of those operators (§5.2).
  */
 export function toCrudFilters(state: TableQueryState, resource: AnyResource): CrudFilter[] {
   const { conditions, queryBuilder } = boundedFilterState(state, resource);
@@ -188,6 +220,9 @@ export function toCrudFilters(state: TableQueryState, resource: AnyResource): Cr
   if (queryBuilder) filters.push(toRefineQueryBuilderFilter(queryBuilder) as CrudFilter);
   const search = boundTableSearch(state.search, resource.table.splitSearchTerms);
   if (search) filters.push({ field: SEARCH_FILTER_FIELD, operator: 'contains', value: search });
+  if (resource.softDeletes && state.trashed && state.trashed !== 'without') {
+    filters.push({ field: TRASHED_FILTER_FIELD, operator: 'eq', value: state.trashed });
+  }
   return filters;
 }
 

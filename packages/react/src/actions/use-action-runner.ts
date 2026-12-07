@@ -186,5 +186,11 @@ export function actionErrorMessage(resource: AnyResource, error: unknown): strin
   if (failure.statusCode === 404) {
     return `This ${resource.label.toLowerCase()} no longer exists, or the action is not available.`;
   }
+  if (failure.statusCode === 422 && failure.errors) {
+    const details = Object.entries(failure.errors).flatMap(([field, messages]) =>
+      messages.map((message) => (field === '_form' ? message : `${field}: ${message}`)),
+    );
+    if (details.length > 0) return details.join('; ');
+  }
   return failure.message;
 }

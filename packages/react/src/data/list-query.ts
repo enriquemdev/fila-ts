@@ -17,9 +17,17 @@ import {
   SEARCH_FILTER_FIELD,
   type Sort,
   splitSearchTerms,
+  TRASHED_MODES,
+  type TrashedMode,
 } from '@fila-ts/core';
 import type { CrudFilter, CrudSort, Pagination } from '@refinedev/core';
 import { clientError } from './errors.ts';
+
+/**
+ * Refine pseudo-filter field carrying the soft-delete `trashed` mode (`without` | `with` | `only`,
+ * docs/protocol.md §18.2). Starts with `$` so it never collides with a Prisma field name.
+ */
+export const TRASHED_FILTER_FIELD = '$trashed';
 
 export interface ToListQueryParams {
   pagination?: Pagination;
@@ -79,7 +87,32 @@ export function toListQuery(
   const sort = toSort(sorters ?? [], { sortableFields, warnings });
   const rawFilters = toFilters(filters ?? [], 'filters', { depth: 1, warnings });
 
-  const sanitizedForSearch = rawFilters.map((filter) => {
+  let trashed: TrashedMode | undefined;
+  const withoutTrashed: Filter[] = [];
+  for (const filter of rawFilters) {
+    if ('field' in filter && filter.field === TRASHED_FILTER_FIELD) {
+      if (resource && !resource.softDeletes) {
+        warnings.push({
+          key: 'trashed-unsupported',
+          message: `Resource "${resource.name}" has no soft deletes; dropped "${TRASHED_FILTER_FIELD}"`,
+        });
+      } else if (
+        typeof filter.value === 'string' &&
+        (TRASHED_MODES as readonly string[]).includes(filter.value)
+      ) {
+        trashed = filter.value as TrashedMode;
+      } else {
+        warnings.push({
+          key: 'trashed-invalid',
+          message: `Invalid "${TRASHED_FILTER_FIELD}" value "${String(filter.value)}"; expected ${TRASHED_MODES.join(', ')}`,
+        });
+      }
+      continue;
+    }
+    withoutTrashed.push(filter);
+  }
+
+  const sanitizedForSearch = withoutTrashed.map((filter) => {
     if (
       'field' in filter &&
       filter.field === SEARCH_FILTER_FIELD &&
@@ -118,6 +151,7 @@ export function toListQuery(
     ...(sort.length ? { sort } : {}),
     ...(search ? { search } : {}),
     ...(extracted.filters.length ? { filters: extracted.filters } : {}),
+    ...(trashed && trashed !== 'without' ? { trashed } : {}),
   };
   return { query, unpaginated, warnings };
 }
@@ -239,10 +273,10 @@ export function toFilters(
       });
       continue;
     }
-    if (field === SEARCH_FILTER_FIELD && depth > 1) {
+    if ((field === SEARCH_FILTER_FIELD || field === TRASHED_FILTER_FIELD) && depth > 1) {
       warnings?.push({
-        key: 'filter-nested-search',
-        message: `Dropped "${SEARCH_FILTER_FIELD}" nested inside a logical group (${at})`,
+        key: field === SEARCH_FILTER_FIELD ? 'filter-nested-search' : 'filter-nested-trashed',
+        message: `Dropped "${field}" nested inside a logical group (${at})`,
       });
       continue;
     }

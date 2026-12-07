@@ -121,7 +121,9 @@ export function DeleteRecordDialog({
         <AlertDialogHeader>
           <AlertDialogTitle>Delete {shown?.title}?</AlertDialogTitle>
           <AlertDialogDescription>
-            This {lower(resource.label)} will be permanently deleted.
+            {resource.softDeletes
+              ? `This ${lower(resource.label)} will be moved to the trash. You can restore it later.`
+              : `This ${lower(resource.label)} will be permanently deleted.`}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
@@ -218,8 +220,9 @@ export function BulkActionsBar({
               <AlertDialogHeader>
                 <AlertDialogTitle>Delete {what}?</AlertDialogTitle>
                 <AlertDialogDescription>
-                  The selected {plural(resource, count)} will be permanently deleted. If any of them
-                  is in use, none will be deleted.
+                  {resource.softDeletes
+                    ? `The selected ${plural(resource, count)} will be moved to the trash. You can restore them later.`
+                    : `The selected ${plural(resource, count)} will be permanently deleted. If any of them is in use, none will be deleted.`}
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>

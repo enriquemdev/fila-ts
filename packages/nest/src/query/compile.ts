@@ -34,11 +34,15 @@ import {
   type ScalarValue,
   type Sort,
   type TemporalValue,
+  TRASHED_MODES,
+  type TrashedMode,
   type WhitelistField,
   type WhitelistRelation,
+  type WhitelistSoftDeletes,
 } from '@fila-ts/core';
 import { isDecimalLike } from '../prisma/serialize.ts';
 import type {
+  CompiledGlobalSearchQuery,
   CompiledListQuery,
   CompiledOptionsQuery,
   OrderByInput,
@@ -87,6 +91,8 @@ export interface ListQueryCompiler {
   readonly select: SelectInput;
   /** `findMany` + `count` arguments for `GET /:resource`. */
   list(query: ParsedListQuery, options?: ListQueryOptions): CompiledListQuery;
+  /** `findMany` arguments for `GET /_search` (docs/protocol.md §17); excludes trashed records. */
+  globalSearch(terms: readonly string[], options?: ListQueryOptions): CompiledGlobalSearchQuery;
   /** Filters (ANDed) and search terms → `where`, without scope. */
   where(filters: readonly ParsedFilter[], searchTerms?: readonly string[]): WhereInput;
   /** `sort` (or `defaultSort` when empty) + the `id` tie-breaker. */
@@ -154,8 +160,10 @@ export function createListQueryCompiler(
     list(query: ParsedListQuery, options: ListQueryOptions = {}): CompiledListQuery {
       checkPagination(query.page, query.perPage);
       if (options.scope !== undefined) assertWhere(options.scope, 'scope');
+      const trash = compileTrashed(whitelist, query.trashed);
       const scoped = and([
         ...(options.scope ? [options.scope] : []),
+        ...(trash ? [trash] : []),
         where(query.filters, query.searchTerms),
       ]);
       return {
@@ -167,6 +175,38 @@ export function createListQueryCompiler(
           select,
         },
         count: { where: scoped },
+      };
+    },
+    globalSearch(
+      terms: readonly string[],
+      options: ListQueryOptions = {},
+    ): CompiledGlobalSearchQuery {
+      const searchSpec = whitelist.globalSearch;
+      if (!searchSpec) {
+        throw new QueryCompileError(
+          `"${whitelist.resource}" does not participate in global search`,
+        );
+      }
+      if (terms.length === 0) {
+        throw new QueryCompileError('Global search requires at least one search term');
+      }
+      if (options.scope !== undefined) assertWhere(options.scope, 'scope');
+      const active = activeWhere(whitelist);
+      const match = compileSearchPaths(terms, searchSpec.fields, info);
+      const title = searchSpec.titleAttribute;
+      const searchOrderBy: OrderByInput[] =
+        title === whitelist.id.field
+          ? [{ [whitelist.id.field]: 'asc' }]
+          : [{ [title]: 'asc' }, { [whitelist.id.field]: 'asc' }];
+      return {
+        where: and([
+          ...(options.scope ? [options.scope] : []),
+          ...(active ? [active] : []),
+          ...(match ? [match] : []),
+        ]),
+        orderBy: searchOrderBy,
+        take: searchSpec.limit,
+        select,
       };
     },
   });
@@ -260,10 +300,17 @@ export function uniqueWhere(
   return where;
 }
 
+export interface CompileOptionsQueryOptions {
+  /** Target resource soft deletes (§18.2): `?search=` excludes trashed rows; `?ids=` includes them. */
+  readonly softDeletes?: WhitelistSoftDeletes | undefined;
+}
+
 /**
- * `GET /:resource/options/:relation` (docs/protocol.md §10.4, WP1.1 review I7) on the target
+ * `GET /:resource/options/:relation` (docs/protocol.md §10.4, §18.2, WP1.1 review I7) on the target
  * model: `search` with §6 semantics on `relation.searchFields`, or the records of `ids`, ANDed with
  * the target's scope; ordered by `titleAttribute` then `id`; at most `MAX_OPTIONS` (all the `ids`).
+ * When the target uses soft deletes, default/search queries exclude trashed records while `?ids=`
+ * includes them so labels of existing foreign keys still resolve.
  * `query` comes from core's `parseOptionsQuery`; anything it cannot produce throws
  * `QueryCompileError`. Map each row with `toOption(relation, row)`.
  */
@@ -271,6 +318,7 @@ export function compileOptionsQuery(
   relation: WhitelistRelation,
   query: ParsedOptionsQuery,
   scope?: WhereInput,
+  options?: CompileOptionsQueryOptions,
 ): CompiledOptionsQuery {
   if (scope !== undefined) assertWhere(scope, 'scope');
   const parts: WhereInput[] = scope ? [scope] : [];
@@ -288,6 +336,8 @@ export function compileOptionsQuery(
     parts.push({ id: { in: [...query.ids] } });
     take = Math.max(query.ids.length, 1);
   } else {
+    const active = activeWhere(options?.softDeletes);
+    if (active) parts.push(active);
     const search = compileSearchWhere(query.searchTerms, relation.searchFields);
     if (search) parts.push(search);
   }
@@ -297,6 +347,67 @@ export function compileOptionsQuery(
   const select: Record<string, true> = { id: true };
   define(select, title, true);
   return { where: and(parts), orderBy, take, select };
+}
+
+/** `where` matching only active (non-trashed) rows, or `undefined` without soft deletes (§18). */
+export function activeWhere(
+  source: Pick<ResourceWhitelist, 'softDeletes'> | WhitelistSoftDeletes | undefined,
+): WhereInput | undefined {
+  const field = softDeleteFieldOf(source);
+  return field === undefined ? undefined : { [field]: null };
+}
+
+/** `where` matching only trashed rows, or `undefined` without soft deletes (§18). */
+export function trashedWhere(
+  source: Pick<ResourceWhitelist, 'softDeletes'> | WhitelistSoftDeletes | undefined,
+): WhereInput | undefined {
+  const field = softDeleteFieldOf(source);
+  return field === undefined ? undefined : { [field]: { not: null } };
+}
+
+/** `where` for `trashed=without|with|only` on a soft-delete resource (§18.2). */
+export function softDeleteWhere(
+  source: Pick<ResourceWhitelist, 'softDeletes'> | WhitelistSoftDeletes | undefined,
+  mode: TrashedMode,
+): WhereInput | undefined {
+  const field = softDeleteFieldOf(source);
+  if (field === undefined) {
+    throw new QueryCompileError('This resource has no soft deletes');
+  }
+  switch (mode) {
+    case 'without':
+      return { [field]: null };
+    case 'with':
+      return undefined;
+    case 'only':
+      return { [field]: { not: null } };
+    default:
+      throw new QueryCompileError(`Invalid trashed mode "${String(mode)}"`);
+  }
+}
+
+function softDeleteFieldOf(
+  source: Pick<ResourceWhitelist, 'softDeletes'> | WhitelistSoftDeletes | undefined,
+): string | undefined {
+  if (!source) return undefined;
+  return 'field' in source ? source.field : source.softDeletes?.field;
+}
+
+function compileTrashed(
+  whitelist: ResourceWhitelist,
+  trashed: TrashedMode | undefined,
+): WhereInput | undefined {
+  if (!whitelist.softDeletes) {
+    if (trashed !== undefined) {
+      throw new QueryCompileError('This resource has no soft deletes');
+    }
+    return undefined;
+  }
+  const mode = trashed ?? 'without';
+  if (!(TRASHED_MODES as readonly string[]).includes(mode)) {
+    throw new QueryCompileError(`Invalid trashed mode "${String(mode)}"`);
+  }
+  return softDeleteWhere(whitelist, mode);
 }
 
 /**
@@ -556,6 +667,52 @@ function resolvePaths(
       }
     }
   }
+  // Soft deletes (§18): the column must be a nullable DateTime scalar on the model.
+  if (whitelist.softDeletes) {
+    const fieldName = whitelist.softDeletes.field;
+    const meta = getFieldMeta(model, fieldName);
+    if (meta?.kind !== 'scalar' || meta.isList || meta.type !== 'DateTime' || meta.isRequired) {
+      issues.push(
+        `softDeletes: "${whitelist.model}.${fieldName}" must be a nullable DateTime column`,
+      );
+    }
+  }
+  // Global search (§17): fields are compiled to ILIKE and titleAttribute is used for ordering.
+  if (whitelist.globalSearch) {
+    const { fields, titleAttribute } = whitelist.globalSearch;
+    if (fields.length === 0) {
+      issues.push('globalSearch: no fields to search');
+    }
+    for (const path of fields) {
+      const info = paths.get(path);
+      if (info && info.field.type !== 'string') {
+        issues.push(`globalSearch field "${path}" is not a string`);
+      } else if (!info && !whitelist.fields.has(path)) {
+        issues.push(`globalSearch field "${path}" is not in the whitelist`);
+      } else if (info) {
+        const targetModel = info.relation
+          ? getModelMeta(metadata, whitelist.relations.get(info.relation)?.model ?? '')
+          : model;
+        const meta = targetModel ? getFieldMeta(targetModel, info.attribute) : undefined;
+        const native = meta?.nativeType?.[0];
+        if (native !== undefined && !TEXT_NATIVE_TYPES.has(native)) {
+          issues.push(
+            `globalSearch field "${path}" is String @db.${native}: global search compiles to ILIKE, which fails on ${native} columns`,
+          );
+        }
+      }
+    }
+    const titleMeta = getFieldMeta(model, titleAttribute);
+    if (
+      !titleMeta ||
+      (titleMeta.kind !== 'scalar' && titleMeta.kind !== 'enum') ||
+      titleMeta.isList
+    ) {
+      issues.push(
+        `globalSearch: titleAttribute "${whitelist.model}.${titleAttribute}" must be a scalar column`,
+      );
+    }
+  }
   return paths;
 }
 
@@ -792,10 +949,18 @@ function compileSearch(
   whitelist: ResourceWhitelist,
   info: (path: string) => PathInfo,
 ): WhereInput | undefined {
+  return compileSearchPaths(terms, whitelist.search.fields, info);
+}
+
+function compileSearchPaths(
+  terms: readonly string[],
+  fieldPaths: readonly string[],
+  info: (path: string) => PathInfo,
+): WhereInput | undefined {
   if (terms.length === 0) return undefined;
-  const fields = whitelist.search.fields.map(info);
+  const fields = fieldPaths.map(info);
   if (fields.length === 0) throw new QueryCompileError('This resource has no searchable fields');
-  // Every term must match some searchable field (AND of ORs, protocol §6).
+  // Every term must match some searchable field (AND of ORs, protocol §6, §17).
   return and(
     terms.map((term) => {
       const pattern = escapeLike(checkString(term, 'search term'));

@@ -14,7 +14,7 @@ import {
 } from '@fila-ts/core';
 import { useGo } from '@refinedev/core';
 import { cn } from 'cn';
-import { EyeIcon, PencilIcon, PlusIcon, Trash2Icon } from 'lucide-react';
+import { EyeIcon, PencilIcon, PlusIcon, RotateCcwIcon, Trash2Icon } from 'lucide-react';
 import { type ReactNode, useMemo, useState } from 'react';
 import { useAbilities } from '../panel/abilities.tsx';
 import { recordTitleOf } from '../panel/breadcrumbs.ts';
@@ -71,9 +71,13 @@ export function ActionButton({
     >
       {busy ? (
         <Spinner data-icon="inline-start" aria-hidden />
-      ) : (
-        descriptor.icon && <SchemaIcon name={descriptor.icon} />
-      )}
+      ) : descriptor.icon ? (
+        <SchemaIcon name={descriptor.icon} />
+      ) : descriptor.builtin === 'restore' ? (
+        <RotateCcwIcon data-icon="inline-start" aria-hidden />
+      ) : descriptor.builtin === 'forceDelete' ? (
+        <Trash2Icon data-icon="inline-start" aria-hidden />
+      ) : null}
       <span aria-hidden={ariaLabel !== undefined || undefined}>{descriptor.label}</span>
     </Button>
   );
@@ -202,6 +206,8 @@ export function RecordPageActions({
             {descriptor.label}
           </Button>
         );
+      case 'restore':
+      case 'forceDelete':
       case undefined:
         return (
           <ActionButton
@@ -213,7 +219,6 @@ export function RecordPageActions({
           />
         );
       default:
-        // restore / forceDelete arrive with soft deletes (WP2.6).
         return null;
     }
   });

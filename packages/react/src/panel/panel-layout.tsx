@@ -5,6 +5,7 @@ import { LayoutDashboardIcon } from 'lucide-react';
 import { useMemo } from 'react';
 import { AdminShell } from '../layout/admin-shell.tsx';
 import { navigationFromResources } from '../layout/resource-navigation.tsx';
+import { GlobalSearch } from '../search/global-search.tsx';
 import { useAbilities } from './abilities.tsx';
 import { defaultBreadcrumbLabels, defaultBreadcrumbs } from './breadcrumbs.ts';
 import { useFilaPanel } from './context.ts';
@@ -97,6 +98,7 @@ export function PanelLayout({ children }: FilaLayoutProps) {
       navigation={navigation}
       currentPath={pathname}
       breadcrumbs={breadcrumbs}
+      headerSearch={<GlobalSearch />}
       headerActions={headerActions}
       user={user}
       userMenuItems={options.userMenuItems}

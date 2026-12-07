@@ -70,8 +70,10 @@ export {
 } from './prisma/serialize.ts';
 // Query compiler (WP1.1).
 export {
+  activeWhere,
   andWhere,
   assertWhere,
+  type CompileOptionsQueryOptions,
   compileListQuery,
   compileOptionsQuery,
   compileSearchWhere,
@@ -80,10 +82,13 @@ export {
   type ListQueryCompiler,
   type ListQueryOptions,
   QueryCompileError,
+  softDeleteWhere,
   toOption,
+  trashedWhere,
   uniqueWhere,
 } from './query/compile.ts';
 export type {
+  CompiledGlobalSearchQuery,
   CompiledListQuery,
   CompiledOptionsQuery,
   FindManyArgs,
@@ -93,3 +98,5 @@ export type {
 } from './query/types.ts';
 // Relation managers (WP2.5).
 export { FilaRelationsService } from './relations/relations.service.ts';
+// Global search (WP2.6).
+export { FilaSearchService, truncateDetail } from './search/search.service.ts';

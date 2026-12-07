@@ -75,7 +75,16 @@ describe('admin customers (fila_test)', () => {
       expect(body.data).toHaveLength(25);
       expect(body.data[0]?.name).toBe('Customer 30');
       expect(Object.keys(body.data[0] ?? {}).sort()).toEqual(
-        ['$abilities', 'createdAt', 'email', 'id', 'name', 'phone', 'updatedAt'].sort(),
+        [
+          '$abilities',
+          'createdAt',
+          'deletedAt',
+          'email',
+          'id',
+          'name',
+          'phone',
+          'updatedAt',
+        ].sort(),
       );
 
       const page2 = await list({ page: 2, perPage: 25 });
@@ -330,16 +339,21 @@ describe('admin customers (fila_test)', () => {
   });
 
   describe('DELETE /:id', () => {
-    it('200 with the deleted record, then 404', async () => {
+    it('200 soft-deletes the record (visible via GET /:id, second DELETE is 404)', async () => {
       const res = await http().delete(`${BASE}/3`).expect(200);
       expect(res.body).toMatchObject({ id: 3, name: 'Customer 03' });
-      await http().get(`${BASE}/3`).expect(404);
+      expect(res.body.deletedAt).toEqual(expect.any(String));
+      // §18.5: GET /:id still returns a trashed record; writing/deleting it again is 404.
+      const trashed = await http().get(`${BASE}/3`).expect(200);
+      expect(trashed.body.deletedAt).toEqual(expect.any(String));
       await http().delete(`${BASE}/3`).expect(404);
     });
 
-    it('409 when the customer has orders (P2003), without Prisma details', async () => {
+    it('409 on forceDelete when the customer has orders (P2003), without Prisma details', async () => {
       await prisma.order.create({ data: { reference: 'ORD-1', customerId: 4, total: '10.00' } });
-      const res = await http().delete(`${BASE}/4`).expect(409);
+      // Soft delete succeeds even when orders exist; forceDelete triggers P2003 → 409.
+      await http().delete(`${BASE}/4`).expect(200);
+      const res = await http().post(`${BASE}/actions/forceDelete`).send({ id: 4 }).expect(409);
       expect(res.body).toEqual({
         statusCode: 409,
         message:
@@ -350,7 +364,7 @@ describe('admin customers (fila_test)', () => {
   });
 
   describe('POST /bulk/delete', () => {
-    it('deletes the given ids and returns the count', async () => {
+    it('soft-deletes the given ids and returns the count', async () => {
       const res = await http()
         .post(`${BASE}/bulk/delete`)
         .send({ ids: [5, 6, 7, 999] })
@@ -373,13 +387,17 @@ describe('admin customers (fila_test)', () => {
       ).toHaveProperty(['ids.0']);
     });
 
-    it('409 and nothing deleted when one of them has orders', async () => {
+    it('409 and nothing permanently deleted on bulk forceDelete when one has orders', async () => {
       await prisma.order.create({ data: { reference: 'ORD-2', customerId: 8, total: '10.00' } });
       await http()
         .post(`${BASE}/bulk/delete`)
         .send({ ids: [8, 9] })
+        .expect(200);
+      await http()
+        .post(`${BASE}/actions/forceDelete`)
+        .send({ ids: [8, 9] })
         .expect(409);
-      expect((await list({})).body.total).toBe(30);
+      expect((await list({ trashed: 'only' })).body.total).toBe(2);
     });
   });
 });

@@ -25,6 +25,8 @@ export interface AdminShellProps {
   /** Current pathname, to highlight the active navigation item (e.g. `usePathname()`). */
   currentPath?: string;
   breadcrumbs?: readonly BreadcrumbEntry[];
+  /** Optional global search control rendered in the top bar before `headerActions` (WP2.6). */
+  headerSearch?: React.ReactNode;
   /** Header slot, right-aligned before the theme toggle and user menu. */
   headerActions?: React.ReactNode;
   /** Shows the user menu when set. */
@@ -60,6 +62,7 @@ export function AdminShell({
   navigation,
   currentPath,
   breadcrumbs,
+  headerSearch,
   headerActions,
   user,
   userMenuItems,
@@ -105,6 +108,7 @@ export function AdminShell({
           <SidebarInset render={<div />} className="min-w-0">
             <AdminHeader
               breadcrumbs={breadcrumbs}
+              search={headerSearch}
               actions={headerActions}
               user={user}
               userMenuItems={userMenuItems}
