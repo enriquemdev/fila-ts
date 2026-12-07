@@ -14,6 +14,7 @@ import {
   MAX_SEARCH_TERMS,
   MAX_SORTERS,
   MAX_STRING_LENGTH,
+  resolveMaxPerPage,
   SEARCH_FILTER_FIELD,
   type Sort,
   splitSearchTerms,
@@ -46,7 +47,7 @@ export interface ResolvedListQuery {
   query: ListQuery;
   /**
    * Refine asked for every record (`pagination.mode` `off` or `client`). The protocol has no
-   * unpaginated mode: the provider asks for one page of `MAX_PER_PAGE` and fails if `total` is
+   * unpaginated mode: the provider asks for one page of the page cap and fails if `total` is
    * larger (N7).
    */
   unpaginated: boolean;
@@ -58,8 +59,9 @@ const SORT_FIELD_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?
 
 /**
  * Builds the protocol query for a Refine list request:
- * - `server` pagination → `page`/`perPage`, clamped to `1…MAX_PAGE` / `1…MAX_PER_PAGE`;
- *   `off`/`client` → `page=1&perPage=MAX_PER_PAGE` (`unpaginated`). Note (WP1.3 review I2):
+ * - `server` pagination → `page`/`perPage`, clamped to `1…MAX_PAGE` / `1…` the page cap (the
+ *   resource's `table.maxPerPage`, else `panelMaxPerPage`, else `MAX_PER_PAGE`, §20.10);
+ *   `off`/`client` → `page=1&perPage=<cap>` (`unpaginated`). Note (WP1.3 review I2):
  *   clamping here is only a safety net so requests stay valid; views (e.g. `ResourceTable`) must
  *   also clamp their own `pageSize`/`currentPage` state so pagination counts stay in sync.
  * - sorters de-duplicated by field, filtered to the resource's sortable fields when `resource` is
@@ -73,15 +75,20 @@ const SORT_FIELD_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?
 export function toListQuery(
   { pagination, sorters, filters }: ToListQueryParams,
   resource?: AnyResource,
+  /** The panel's page cap (docs/protocol.md §20.10); the resource's `table.maxPerPage` wins. */
+  panelMaxPerPage?: number,
 ): ResolvedListQuery {
   const warnings: ListQueryWarning[] = [];
+  const maxPerPage = resource
+    ? resolveMaxPerPage(resource, panelMaxPerPage)
+    : (panelMaxPerPage ?? MAX_PER_PAGE);
   const unpaginated = pagination?.mode === 'off' || pagination?.mode === 'client';
   const page = unpaginated ? 1 : clampInt(pagination?.currentPage, 1, MAX_PAGE, 1);
   const perPage = unpaginated
-    ? MAX_PER_PAGE
+    ? maxPerPage
     : pagination?.pageSize === undefined
       ? undefined
-      : clampInt(pagination.pageSize, 1, MAX_PER_PAGE, MAX_PER_PAGE);
+      : clampInt(pagination.pageSize, 1, maxPerPage, maxPerPage);
 
   const sortableFields = resource ? sortableFieldsOf(resource) : undefined;
   const sort = toSort(sorters ?? [], { sortableFields, warnings });

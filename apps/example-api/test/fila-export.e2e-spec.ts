@@ -27,7 +27,7 @@ import { filtersParam, seedFila } from './fila-fixtures.js';
 const ORDERS = '/api/admin/orders';
 const CUSTOMERS = '/api/admin/customers';
 const PRODUCTS = '/api/admin/products';
-const BOM = '﻿';
+const BOM = '\uFEFF';
 
 /** The raw bytes of a response (supertest would decode text and could hide the BOM). */
 function bytes(res: Response): Buffer {
@@ -74,7 +74,12 @@ function parseCsv(text: string): string[][] {
   return rows;
 }
 
-const csvRows = (res: Response) => parseCsv(bytes(res).toString('utf8').replace(/^﻿/, ''));
+const csvRows = (res: Response) =>
+  parseCsv(
+    bytes(res)
+      .toString('utf8')
+      .replace(/^\uFEFF/, ''),
+  );
 
 describe('CSV export · example app (AppModule)', () => {
   let app: INestApplication<App>;

@@ -34,12 +34,16 @@ export {
 } from './actions/use-action-runner.ts';
 export { useCachedRecord } from './actions/use-cached-record.ts';
 export {
+  canExportCsv,
   chunkIds,
   createFilaDataProvider,
   FILA_LIST_PATH,
   type FilaDataProvider,
   type FilaDataProviderOptions,
   type FilaDeleteManyResponse,
+  type FilaExportCsvParams,
+  type FilaExportCsvResult,
+  type FilaExportMode,
   type FilaHeaders,
   GET_MANY_MAX_CONCURRENCY,
   GET_MANY_MAX_ENCODED_FILTER_LENGTH,
@@ -262,6 +266,12 @@ export {
 export { GlobalSearch, type GlobalSearchProps } from './search/global-search.tsx';
 // ── Table (WP1.5): ResourceTable, the default list view ──────────────────────────────────────────
 export { ColumnCell, type ColumnCellProps } from './table/column-cell.tsx';
+export {
+  ExportCsvButton,
+  type ExportCsvButtonProps,
+  exportErrorMessage,
+  useCanExportCsv,
+} from './table/export-button.tsx';
 export {
   filterKey,
   type TableFilterValue,

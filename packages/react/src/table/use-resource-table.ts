@@ -13,11 +13,11 @@ import {
   type TrashedMode,
 } from '@fila-ts/core';
 import { type BaseRecord, type CrudFilter, useParsed, useTable } from '@refinedev/core';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { listPathMeta } from '../data/data-provider.ts';
 import type { FilaHttpError } from '../data/errors.ts';
 import { TRASHED_FILTER_FIELD } from '../data/list-query.ts';
-import { useFilaUrls } from '../panel/context.ts';
+import { FilaPanelContext, useFilaUrls } from '../panel/context.ts';
 import { splitTableAndQueryBuilderFilters } from './query-builder-model.ts';
 import {
   defaultTableQuery,
@@ -30,14 +30,22 @@ import {
   writeTableQuery,
 } from './table-query.ts';
 
-const whitelists = new WeakMap<AnyResource, ResourceWhitelist>();
+const whitelists = new WeakMap<AnyResource, Map<number | undefined, ResourceWhitelist>>();
 
-/** The resource's whitelist as the client can derive it (no Prisma metadata), cached per resource. */
-export function clientWhitelist(resource: AnyResource): ResourceWhitelist {
-  let whitelist = whitelists.get(resource);
+/**
+ * The resource's whitelist as the client can derive it (no Prisma metadata), cached per resource
+ * and panel page cap (`maxPerPage`, docs/protocol.md §20.10: it bounds `whitelist.perPage`).
+ */
+export function clientWhitelist(resource: AnyResource, maxPerPage?: number): ResourceWhitelist {
+  let byCap = whitelists.get(resource);
+  if (!byCap) {
+    byCap = new Map();
+    whitelists.set(resource, byCap);
+  }
+  let whitelist = byCap.get(maxPerPage);
   if (!whitelist) {
-    whitelist = deriveWhitelist(resource);
-    whitelists.set(resource, whitelist);
+    whitelist = deriveWhitelist(resource, undefined, { maxPerPage });
+    byCap.set(maxPerPage, whitelist);
   }
   return whitelist;
 }
@@ -125,7 +133,7 @@ export interface UseResourceTableOptions {
  */
 export function useResourceTable(resource: AnyResource, options: UseResourceTableOptions = {}) {
   const { listPath, syncWithUrl = listPath === undefined } = options;
-  const whitelist = clientWhitelist(resource);
+  const whitelist = clientWhitelist(resource, useContext(FilaPanelContext)?.maxPerPage);
   const urls = useFilaUrls();
   const routeListPath = urls.list(resource);
 

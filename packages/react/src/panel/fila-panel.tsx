@@ -47,7 +47,10 @@ type RefineClientConfig = NonNullable<NonNullable<IRefineOptions['reactQuery']>[
 export type FilaRefineOptions = Omit<IRefineOptions, 'reactQuery'>;
 
 /** Data provider options besides `apiUrl` and `resources` (which come from the panel). */
-export type FilaPanelDataOptions = Omit<FilaDataProviderOptions, 'apiUrl' | 'resources'>;
+export type FilaPanelDataOptions = Omit<
+  FilaDataProviderOptions,
+  'apiUrl' | 'resources' | 'maxPerPage'
+>;
 
 interface FilaPanelBaseProps {
   /** The panel's resources (`defineResource`). Define the array outside render: it is a dependency. */
@@ -101,6 +104,12 @@ interface FilaPanelBaseProps {
    * the server's 403s are the only check).
    */
   abilities?: boolean;
+  /**
+   * The page cap of the panel (docs/protocol.md §20.10): set it to the `maxPerPage` of the server's
+   * `FilaModule` when it is not the default `MAX_PER_PAGE` (100). A resource's `table.maxPerPage`
+   * wins. Tables, unpaginated lists and `getMany` stay within it; the server answers 400 above it.
+   */
+  maxPerPage?: number;
 }
 
 export type FilaPanelProps = FilaPanelBaseProps &
@@ -150,6 +159,7 @@ export function FilaPanel(props: FilaPanelProps) {
     options,
     fallback = null,
     abilities = true,
+    maxPerPage,
   } = props;
 
   // One instance per panel, created once (state survives re-renders; a config object would make
@@ -160,7 +170,7 @@ export function FilaPanel(props: FilaPanelProps) {
   const queryClient = props.queryClient ?? ownQueryClient;
 
   const { apiUrl, dataProviderOptions } = props;
-  const { fetch, headers, credentials, validateQueries } = dataProviderOptions ?? {};
+  const { fetch, headers, credentials, validateQueries, exportMode } = dataProviderOptions ?? {};
   const ownDataProvider = useMemo(
     () =>
       apiUrl === undefined
@@ -172,8 +182,10 @@ export function FilaPanel(props: FilaPanelProps) {
             headers,
             credentials,
             validateQueries,
+            maxPerPage,
+            exportMode,
           }),
-    [apiUrl, resources, fetch, headers, credentials, validateQueries],
+    [apiUrl, resources, fetch, headers, credentials, validateQueries, maxPerPage, exportMode],
   );
   const dataProvider = props.dataProvider ?? ownDataProvider;
 
@@ -186,8 +198,9 @@ export function FilaPanel(props: FilaPanelProps) {
       urls: createFilaUrls(base),
       views: { ...defaultViews, ...definedViews(views) },
       resourceViews: resourceViews ?? {},
+      ...(maxPerPage !== undefined ? { maxPerPage } : {}),
     };
-  }, [basePath, resources, views, resourceViews]);
+  }, [basePath, resources, views, resourceViews, maxPerPage]);
 
   const cookieSidebarOpen = useFilaSidebarCookieState();
   const defaultSidebarOpen = props.defaultSidebarOpen ?? cookieSidebarOpen;

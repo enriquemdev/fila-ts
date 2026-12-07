@@ -49,6 +49,7 @@ import {
   DeleteRowButton,
   type DeleteTarget,
 } from './delete-actions.tsx';
+import { ExportCsvButton } from './export-button.tsx';
 import { isEmptyFilterUiValue, setFilterValue, type TableFilterValue } from './filters.ts';
 import { columnAlignment, columnLabel, DEFAULT_TABLE_LOCALE } from './format.ts';
 import { fitsCombinedFilterLimits } from './query-builder-model.ts';
@@ -490,9 +491,22 @@ export function ResourceTable({
         <PageHeader
           title={resource.pluralLabel}
           actions={
-            effectiveReadOnly ? undefined : (
-              <ResourceListActions resource={resource} createHref={createHref} />
-            )
+            // The CSV export reads, it never writes: offered even when the table is read-only,
+            // but not for embedded tables (relation managers list another endpoint).
+            listPath === undefined || !effectiveReadOnly ? (
+              <>
+                {listPath === undefined ? (
+                  <ExportCsvButton
+                    resource={resource}
+                    sorters={controller.table.sorters}
+                    filters={controller.table.filters}
+                  />
+                ) : null}
+                {effectiveReadOnly ? null : (
+                  <ResourceListActions resource={resource} createHref={createHref} />
+                )}
+              </>
+            ) : undefined
           }
         />
       ) : (

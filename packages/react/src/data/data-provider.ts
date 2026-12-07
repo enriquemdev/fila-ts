@@ -9,6 +9,7 @@
  *   deleteOne   DELETE {api}/{resource}/{id}                                    → deleted record
  *   deleteMany  POST   {api}/{resource}/bulk/delete  { ids }                    → { count }
  *   custom      any    {api}/{url}  (e.g. options/:relation, future actions)
+ *   exportCsv   GET    {api}/{resource}/export/csv?sort=&search=&filters=&trashed=  (download)
  *
  * Every rejection is a `FilaHttpError` (see errors.ts). Platform-neutral: no React, no Next.
  */
@@ -16,17 +17,25 @@ import {
   ABILITIES_KEY,
   type AnyResource,
   deriveWhitelist,
+  EXPORT_CSV_PATH,
+  EXPORT_ROWS_HEADER,
+  exportFilename,
+  filenameFromContentDisposition,
   formatSort,
   MAX_IN_VALUES,
   MAX_PER_PAGE,
   normalizeFilters,
   parseListQuery,
   type ResourceWhitelist,
+  resolveMaxPerPage,
+  serializeExportQuery,
   serializeListQuery,
 } from '@fila-ts/core';
 import type {
   BaseKey,
   BaseRecord,
+  CrudFilter,
+  CrudSort,
   CustomParams,
   DataProvider,
   DeleteManyParams,
@@ -69,6 +78,43 @@ export interface FilaDataProviderOptions {
    * otherwise.
    */
   validateQueries?: boolean;
+  /**
+   * The page cap of the panel (docs/protocol.md §20.10): the `maxPerPage` the server's `FilaModule`
+   * uses (a resource's `table.maxPerPage` wins). Unpaginated lists and `getMany` ask for pages of
+   * at most this size. Default `MAX_PER_PAGE` (100); at most `HARD_MAX_PER_PAGE` (1000).
+   */
+  maxPerPage?: number;
+  /**
+   * How `exportCsv` downloads the file (§20.9):
+   * - `navigate`: a `HEAD` preflight (clean errors), then the browser itself downloads the `GET`
+   *   (an `<a>` click, same tab, no `window.open`): it streams to disk and works on iPad Safari,
+   *   but carries only cookies, never `headers`.
+   * - `fetch`: `GET` with the provider's `headers`/`fetch`, the body read into a `Blob` and saved
+   *   with `<a download>` (the whole file is in memory once).
+   *
+   * Default: `fetch` when `headers` or `fetch` are set (token auth), else `navigate`.
+   */
+  exportMode?: FilaExportMode;
+}
+
+/** How `exportCsv` downloads (see `FilaDataProviderOptions.exportMode`). */
+export type FilaExportMode = 'navigate' | 'fetch';
+
+/** What `exportCsv` exports: the table's current sort, search, filters and `$trashed`. */
+export interface FilaExportCsvParams {
+  resource: string;
+  sorters?: readonly CrudSort[];
+  filters?: readonly CrudFilter[];
+  /** Cancels the preflight or the `fetch` download. */
+  signal?: AbortSignal;
+}
+
+export interface FilaExportCsvResult {
+  readonly mode: FilaExportMode;
+  /** The file name the server announced (when its `Content-Disposition` is readable). */
+  readonly filename?: string;
+  /** Rows the server counted (`X-Fila-Export-Rows`, when readable). */
+  readonly rows?: number;
 }
 
 /**
@@ -123,7 +169,23 @@ export type FilaDataProvider = Omit<DataProvider, 'getMany' | 'deleteMany' | 'cu
     deleteMany: <TData extends BaseRecord = BaseRecord, TVariables = Record<string, never>>(
       params: DeleteManyParams<TVariables>,
     ) => Promise<FilaDeleteManyResponse<TData>>;
+    /** URL of the CSV export of the table's state (docs/protocol.md §20.1). */
+    exportCsvUrl: (params: Omit<FilaExportCsvParams, 'signal'>) => string;
+    /**
+     * Downloads the CSV export (§20.9). Rejects with a `FilaHttpError` (403, 400, 422
+     * `export_too_large`…) before any download starts.
+     */
+    exportCsv: (params: FilaExportCsvParams) => Promise<FilaExportCsvResult>;
   };
+
+/** Whether a data provider is fila-ts's and can export CSV (a host's own provider may not). */
+export function canExportCsv(provider: unknown): provider is Pick<FilaDataProvider, 'exportCsv'> {
+  return (
+    typeof provider === 'object' &&
+    provider !== null &&
+    typeof (provider as { exportCsv?: unknown }).exportCsv === 'function'
+  );
+}
 
 /**
  * A write body never carries the `$abilities` a record arrived with (docs/protocol.md §12.4), e.g.
@@ -171,6 +233,16 @@ export function createFilaDataProvider(options: FilaDataProviderOptions): FilaDa
     }
   }
   const whitelists = new Map<string, ResourceWhitelist>();
+  const panelMaxPerPage = options.maxPerPage;
+  /** The page cap of a resource (§20.10). */
+  const capOf = (resource: string): number => {
+    const definition = resources.get(resource);
+    return definition
+      ? resolveMaxPerPage(definition, panelMaxPerPage)
+      : (panelMaxPerPage ?? MAX_PER_PAGE);
+  };
+  const exportMode: FilaExportMode =
+    options.exportMode ?? (options.headers || options.fetch ? 'fetch' : 'navigate');
   const warnQueries = options.validateQueries ?? isDevEnvironment();
   const warned = new Set<string>();
 
@@ -191,16 +263,12 @@ export function createFilaDataProvider(options: FilaDataProviderOptions): FilaDa
   const resourceUrl = (resource: string, ...path: BaseKey[]) =>
     [base, segment(resource), ...path.map(segment)].join('/');
 
-  async function request(url: string, init: RequestOptions = {}): Promise<unknown> {
-    const method = init.method ?? 'GET';
-    if (init.body !== undefined && (method === 'GET' || method === 'HEAD')) {
-      throw clientError('invalid_request', `${method} requests cannot have a body`);
-    }
-    const signal = abortSignalOf(init.meta);
-    const isFormData = typeof FormData !== 'undefined' && init.body instanceof FormData;
-    const headers = new Headers({ accept: 'application/json' });
-    if (init.body !== undefined && !isFormData) headers.set('content-type', 'application/json');
-
+  /** The provider's headers (static or computed) over `headers`, then `own` over them. */
+  async function withHeaders(
+    headers: Headers,
+    signal: AbortSignal | undefined,
+    own?: HeadersInit,
+  ): Promise<Headers> {
     let extra: HeadersInit | undefined;
     if (typeof options.headers === 'function') {
       try {
@@ -213,7 +281,7 @@ export function createFilaDataProvider(options: FilaDataProviderOptions): FilaDa
       extra = options.headers;
     }
 
-    for (const source of [extra, init.headers]) {
+    for (const source of [extra, own]) {
       if (source) {
         try {
           new Headers(source).forEach((value, key) => {
@@ -224,6 +292,28 @@ export function createFilaDataProvider(options: FilaDataProviderOptions): FilaDa
         }
       }
     }
+    return headers;
+  }
+
+  async function request(url: string, init: RequestOptions = {}): Promise<unknown> {
+    const method = init.method ?? 'GET';
+    if (init.body !== undefined && (method === 'GET' || method === 'HEAD')) {
+      throw clientError('invalid_request', `${method} requests cannot have a body`);
+    }
+    const signal = abortSignalOf(init.meta);
+    return requestWith(url, init, signal);
+  }
+
+  async function requestWith(
+    url: string,
+    init: RequestOptions,
+    signal: AbortSignal | undefined,
+  ): Promise<unknown> {
+    const method = init.method ?? 'GET';
+    const isFormData = typeof FormData !== 'undefined' && init.body instanceof FormData;
+    const base = new Headers({ accept: 'application/json' });
+    if (init.body !== undefined && !isFormData) base.set('content-type', 'application/json');
+    const headers = await withHeaders(base, signal, init.headers);
 
     let response: Response;
     try {
@@ -285,7 +375,7 @@ export function createFilaDataProvider(options: FilaDataProviderOptions): FilaDa
     if (!warnQueries || !definition) return;
     let whitelist = whitelists.get(resource);
     if (!whitelist) {
-      whitelist = deriveWhitelist(definition);
+      whitelist = deriveWhitelist(definition, undefined, { maxPerPage: panelMaxPerPage });
       whitelists.set(resource, whitelist);
     }
     const result = parseListQuery(params, whitelist);
@@ -319,12 +409,104 @@ export function createFilaDataProvider(options: FilaDataProviderOptions): FilaDa
     return expectList<T>(await request(`${resourceUrl(resource)}${query}`, { meta }));
   }
 
+  function exportCsvUrl({ resource, sorters, filters }: Omit<FilaExportCsvParams, 'signal'>) {
+    const { query, warnings } = toListQuery(
+      { sorters: sorters ?? [], filters: filters ?? [] },
+      resources.get(resource),
+      panelMaxPerPage,
+    );
+    for (const warning of warnings) {
+      warnOnce(`${resource}:${warning.key}`, `[fila-ts] ${resource}: ${warning.message}`);
+    }
+    const params = serializeExportQuery(query);
+    const url = [base, segment(resource), EXPORT_CSV_PATH].join('/');
+    return params.size ? `${url}?${params}` : url;
+  }
+
+  /** Response headers of a successful export (when CORS exposes them). */
+  function exportInfo(response: Response): { filename?: string; rows?: number } {
+    const filename = filenameFromContentDisposition(response.headers.get('content-disposition'));
+    const rows = Number(response.headers.get(EXPORT_ROWS_HEADER) ?? Number.NaN);
+    return {
+      ...(filename ? { filename } : {}),
+      ...(Number.isInteger(rows) && rows >= 0 ? { rows } : {}),
+    };
+  }
+
+  async function exportFetch(
+    url: string,
+    method: 'GET' | 'HEAD',
+    signal: AbortSignal | undefined,
+  ): Promise<Response> {
+    const headers = await withHeaders(new Headers({ accept: 'text/csv' }), signal);
+    try {
+      return await fetcher(url, {
+        method,
+        headers,
+        ...(options.credentials ? { credentials: options.credentials } : {}),
+        ...(signal ? { signal } : {}),
+      });
+    } catch (error) {
+      if (isAbortError(error) || signal?.aborted) throw error;
+      throw clientError('network', 'Network error: the API could not be reached');
+    }
+  }
+
+  /** `navigate`: `HEAD` preflight, then the browser downloads the `GET` itself (§20.9). */
+  async function navigateExport(
+    url: string,
+    signal: AbortSignal | undefined,
+  ): Promise<FilaExportCsvResult> {
+    const head = await exportFetch(url, 'HEAD', signal);
+    if (!head.ok) {
+      // A HEAD has no body: the same checks again as a JSON GET give the error's message. They
+      // fail before any row is read (§20.2), so this never streams a file.
+      await requestWith(url, {}, signal);
+      throw toFilaHttpError(head.status, null, head.statusText);
+    }
+    startDownload(url);
+    return { mode: 'navigate', ...exportInfo(head) };
+  }
+
+  /** `fetch`: `GET` with the provider's headers, saved from a `Blob` (§20.9). */
+  async function fetchExport(
+    url: string,
+    resource: string,
+    signal: AbortSignal | undefined,
+  ): Promise<FilaExportCsvResult> {
+    const response = await exportFetch(url, 'GET', signal);
+    if (!response.ok) {
+      let body: unknown = null;
+      try {
+        body = JSON.parse(await response.text());
+      } catch (error) {
+        if (isAbortError(error) || signal?.aborted) throw error;
+      }
+      throw toFilaHttpError(response.status, body, response.statusText);
+    }
+    let blob: Blob;
+    try {
+      blob = await response.blob();
+    } catch (error) {
+      if (isAbortError(error) || signal?.aborted) throw error;
+      // An error after the headers aborts the response (§20.5): never save a partial file.
+      throw clientError('network', 'The export was interrupted; no file was saved');
+    }
+    const info = exportInfo(response);
+    saveBlob(blob, info.filename ?? exportFilename(resource));
+    return { mode: 'fetch', ...info };
+  }
+
   return {
     getApiUrl: () => base,
 
     async getList<TData extends BaseRecord = BaseRecord>(params: GetListParams) {
       const { resource, meta } = params;
-      const { query, unpaginated, warnings } = toListQuery(params, resources.get(resource));
+      const { query, unpaginated, warnings } = toListQuery(
+        params,
+        resources.get(resource),
+        panelMaxPerPage,
+      );
       for (const warning of warnings) {
         warnOnce(`${resource}:${warning.key}`, `[fila-ts] ${resource}: ${warning.message}`);
       }
@@ -332,7 +514,7 @@ export function createFilaDataProvider(options: FilaDataProviderOptions): FilaDa
       if (unpaginated && result.total > result.data.length) {
         throw clientError(
           'too_many_records',
-          `"${resource}" has ${result.total} records; an unpaginated list shows at most ${MAX_PER_PAGE}. Use server-side pagination.`,
+          `"${resource}" has ${result.total} records; an unpaginated list shows at most ${capOf(resource)}. Use server-side pagination.`,
         );
       }
       return result;
@@ -359,13 +541,16 @@ export function createFilaDataProvider(options: FilaDataProviderOptions): FilaDa
       };
       const unique = uniqueIds(ids, keyOf);
       if (unique.length === 0) return { data: [] };
-      const chunks = chunkIds(unique);
+      // A chunk never holds more ids than one page can return (the page cap may be below
+      // MAX_IN_VALUES, §20.10).
+      const cap = capOf(resource);
+      const chunks = chunkIds(unique, Math.min(MAX_IN_VALUES, cap));
       const pages = await mapWithConcurrency(chunks, GET_MANY_MAX_CONCURRENCY, (chunk) =>
         list<TData>(
           resource,
           serializeListQuery({
             page: 1,
-            perPage: MAX_PER_PAGE,
+            perPage: cap,
             filters: [{ field: 'id', operator: 'in', value: chunk }],
             ...(trashed ? { trashed } : {}),
           }),
@@ -466,6 +651,18 @@ export function createFilaDataProvider(options: FilaDataProviderOptions): FilaDa
       // The protocol answers `{ count }`; Refine needs `data` for its cache, and `count` lets views
       // report when fewer records were deleted than requested (out of scope or already gone).
       return { data: ids.map((id) => ({ id }) as TData), count: body.count };
+    },
+
+    exportCsvUrl,
+
+    async exportCsv({ signal, ...params }: FilaExportCsvParams): Promise<FilaExportCsvResult> {
+      const url = exportCsvUrl(params);
+      if (typeof document === 'undefined') {
+        throw clientError('invalid_request', 'A CSV export can only be downloaded in a browser');
+      }
+      return exportMode === 'navigate'
+        ? navigateExport(url, signal)
+        : fetchExport(url, params.resource, signal);
     },
 
     async custom<TData extends BaseRecord = BaseRecord, TQuery = unknown, TPayload = unknown>(
@@ -615,16 +812,16 @@ function encodedFilterLength(ids: readonly BaseKey[]): number {
 }
 
 /**
- * Splits ids into `in` filters of at most `MAX_IN_VALUES` ids and
+ * Splits ids into `in` filters of at most `maxIds` (default `MAX_IN_VALUES`) ids and
  * `GET_MANY_MAX_ENCODED_FILTER_LENGTH` URL-encoded characters (long string ids). Order is kept.
  */
-export function chunkIds(ids: readonly BaseKey[]): BaseKey[][] {
+export function chunkIds(ids: readonly BaseKey[], maxIds: number = MAX_IN_VALUES): BaseKey[][] {
   const chunks: BaseKey[][] = [];
   let current: BaseKey[] = [];
   for (const id of ids) {
     const candidate = [...current, id];
     const full =
-      candidate.length > MAX_IN_VALUES ||
+      candidate.length > maxIds ||
       encodedFilterLength(candidate) > GET_MANY_MAX_ENCODED_FILTER_LENGTH;
     if (full && current.length > 0) {
       chunks.push(current);
@@ -635,4 +832,35 @@ export function chunkIds(ids: readonly BaseKey[]): BaseKey[][] {
   }
   if (current.length > 0) chunks.push(current);
   return chunks;
+}
+
+/**
+ * Starts a download the browser streams itself: a click on a same-tab `<a>` to an `attachment`
+ * response (no `window.open`, which iPad Safari blocks after an `await`). The page stays.
+ */
+function startDownload(url: string): void {
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.rel = 'noopener';
+  anchor.style.display = 'none';
+  document.body.append(anchor);
+  anchor.click();
+  anchor.remove();
+}
+
+/** How long a saved Blob's URL lives (Safari reads it after the click returns). */
+const BLOB_URL_LIFETIME_MS = 60_000;
+
+/** Saves a Blob with `<a download>` and revokes its URL later (§20.9). */
+function saveBlob(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  anchor.rel = 'noopener';
+  anchor.style.display = 'none';
+  document.body.append(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(url), BLOB_URL_LIFETIME_MS);
 }

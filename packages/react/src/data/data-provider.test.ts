@@ -749,3 +749,92 @@ describe('retries (F0 gate I6)', () => {
     expect(await attempts(provider(fake), fake)).toBe(3);
   });
 });
+
+describe('page cap (docs/protocol.md §20.10)', () => {
+  const capped = defineResource('capped', {
+    model: 'Capped',
+    recordTitle: 'title',
+    schema: z.object({ id: z.number().int(), title: z.string() }),
+    input: z.object({ title: z.string() }),
+    table: {
+      columns: [{ type: 'text', field: 'title' }],
+      maxPerPage: 30,
+      perPageOptions: [10, 30],
+      defaultPerPage: 10,
+    },
+    form: { fields: [{ type: 'text', name: 'title' }] },
+  });
+
+  it('getList clamps perPage to the panel cap, and the resource cap wins', async () => {
+    const fake = mockFetch(emptyList());
+    const dp = provider(fake, { resources: [customers, capped], maxPerPage: 500 });
+    await dp.getList({ resource: 'customers', pagination: { currentPage: 1, pageSize: 900 } });
+    await dp.getList({ resource: 'customers', pagination: { mode: 'off' } });
+    await dp.getList({ resource: 'capped', pagination: { currentPage: 1, pageSize: 900 } });
+    await dp.getList({ resource: 'unknown', pagination: { currentPage: 1, pageSize: 900 } });
+    expect(fake.calls.map((call) => query(call).get('perPage'))).toEqual([
+      '500',
+      '500',
+      '30',
+      '500',
+    ]);
+  });
+
+  it('an unpaginated list over the cap names the cap', async () => {
+    const fake = mockFetch(json({ data: [{ id: 1, title: 'a' }], total: 31 }));
+    const dp = provider(fake, { resources: [capped] });
+    await expect(
+      dp.getList({ resource: 'capped', pagination: { mode: 'off' } }),
+    ).rejects.toMatchObject({
+      code: 'too_many_records',
+      message:
+        '"capped" has 31 records; an unpaginated list shows at most 30. Use server-side pagination.',
+    });
+  });
+
+  it('getMany never asks for more ids than one page returns', async () => {
+    const fake = mockFetch(emptyList());
+    const dp = provider(fake, { resources: [capped] });
+    await dp.getMany({ resource: 'capped', ids: Array.from({ length: 70 }, (_, i) => i + 1) });
+    expect(fake.calls).toHaveLength(3);
+    for (const call of fake.calls) {
+      expect(query(call).get('perPage')).toBe('30');
+      const [filter] = JSON.parse(query(call).get('filters') ?? '[]');
+      expect(filter.value.length).toBeLessThanOrEqual(30);
+    }
+    expect(chunkIds([1, 2, 3, 4, 5], 2)).toEqual([[1, 2], [3, 4], [5]]);
+  });
+});
+
+describe('exportCsvUrl', () => {
+  it('serializes the table state like the list, without pagination', () => {
+    const dp = provider(mockFetch(emptyList()));
+    const url = new URL(
+      dp.exportCsvUrl({
+        resource: 'customers',
+        sorters: [
+          { field: 'name', order: 'desc' },
+          { field: 'secret', order: 'asc' },
+        ],
+        filters: [
+          { field: '$search', operator: 'contains', value: 'ada lovelace' },
+          { field: 'email', operator: 'contains', value: '@example.com' },
+        ],
+      }),
+    );
+    expect(`${url.origin}${url.pathname}`).toBe(`${API}/customers/export/csv`);
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      sort: '-name',
+      search: 'ada lovelace',
+      filters: JSON.stringify([{ field: 'email', operator: 'contains', value: '@example.com' }]),
+    });
+    expect(dp.exportCsvUrl({ resource: 'customers' })).toBe(`${API}/customers/export/csv`);
+  });
+
+  it('exportCsv needs a browser (no document on the server)', async () => {
+    const dp = provider(mockFetch(emptyList()));
+    await expect(dp.exportCsv({ resource: 'customers' })).rejects.toMatchObject({
+      code: 'invalid_request',
+    });
+  });
+});
