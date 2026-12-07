@@ -16,6 +16,7 @@ import {
   checkActions,
   defaultTableActions,
 } from './actions.ts';
+import { isValidMimePattern } from './file-upload.ts';
 import { checkInfolist, type InfolistDefinition, resolveInfolist } from './infolist.ts';
 import { describeZodField } from './introspect.ts';
 import { checkRelationManagers, type RelationManagerMap } from './relation-managers.ts';
@@ -655,6 +656,29 @@ function checkForm(
         issues.push(
           `${at}: a belongsTo field must be named after the foreign key "${relation.foreignKey}"`,
         );
+      }
+    }
+    if (field.type === 'file') {
+      if (!Array.isArray(field.accept) || field.accept.length === 0) {
+        issues.push(`${at}: a file field must declare a non-empty accept list of MIME types`);
+      } else {
+        for (const pattern of field.accept) {
+          if (!isValidMimePattern(pattern)) {
+            issues.push(
+              `${at}: accept entry ${JSON.stringify(pattern)} must be a valid MIME type (e.g. "image/png" or "image/*")`,
+            );
+          }
+        }
+      }
+      if (
+        typeof field.maxSize !== 'number' ||
+        !Number.isSafeInteger(field.maxSize) ||
+        field.maxSize <= 0
+      ) {
+        issues.push(`${at}: maxSize must be a positive integer (bytes)`);
+      }
+      if (field.multiple !== undefined && typeof field.multiple !== 'boolean') {
+        issues.push(`${at}: multiple must be a boolean`);
       }
     }
   });

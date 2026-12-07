@@ -395,6 +395,21 @@ export interface BelongsToField<
   readonly searchable?: boolean;
 }
 
+/**
+ * File upload field (WP2.7): uploads via `POST /:resource/uploads/:field` and stores the returned
+ * opaque storage key (`string`, or `string[]` when `multiple: true`).
+ */
+export interface FileField<N extends string = string, V = AnyValues, Rec = AnyValues>
+  extends FieldBase<N, V, Rec> {
+  readonly type: 'file';
+  /** Accepted MIME types (e.g. `['image/png', 'image/jpeg']` or `['image/*']`). */
+  readonly accept: readonly string[];
+  /** Maximum file size in bytes (positive integer). */
+  readonly maxSize: number;
+  /** Allow multiple stored keys (`string[]`). Default `false` (single `string`). */
+  readonly multiple?: boolean;
+}
+
 /** The field types of one field name (each closure typed for that name). */
 type FieldsNamed<N extends string, R extends string, V, Rec> =
   | TextField<N, V, Rec>
@@ -404,7 +419,8 @@ type FieldsNamed<N extends string, R extends string, V, Rec> =
   | SelectField<N, V, Rec>
   | ToggleField<N, V, Rec>
   | DateField<N, V, Rec>
-  | BelongsToField<N, R, V, Rec>;
+  | BelongsToField<N, R, V, Rec>
+  | FileField<N, V, Rec>;
 
 /**
  * A form field. Distributes over the names, so `default` and `afterStateUpdated` are typed for the

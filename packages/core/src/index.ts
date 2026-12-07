@@ -259,6 +259,20 @@ export {
   ResourceDefinitionError,
   updateSchemaResets,
 } from './resource/define-resource.ts';
+// File uploads (WP2.7).
+export {
+  findFileField,
+  findFileFields,
+  isValidMimePattern,
+  MAX_UPLOAD_FILENAME_LENGTH,
+  matchesMimeType,
+  normalizeMimeType,
+  type UploadResponse,
+  type UploadUrlResponse,
+  uploadPath,
+  uploadResponseSchema,
+  uploadUrlResponseSchema,
+} from './resource/file-upload.ts';
 // Form rules: reactive props evaluated on both ends (WP2.0, docs/protocol.md §14).
 export {
   applyFormRules,
@@ -356,6 +370,7 @@ export type {
   EmailField,
   EmptyRelations,
   FieldValue,
+  FileField,
   FormDefinition,
   FormField,
   FormFieldType,

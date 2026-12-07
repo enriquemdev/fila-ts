@@ -660,6 +660,12 @@ Rama `wp/2.6-search-soft-deletes`. Normativo: [`docs/protocol.md`](protocol.md) 
 - **Ejemplo**: `Customer.deletedAt` en Prisma, `customers` con `softDeletes: true` y `globalSearch: { details: ['email', 'phone'] }`, y reglas `restore`/`restoreAny`/`forceDelete`/`forceDeleteAny` para `admin` en `apps/example-api/src/fila/policies.ts`.
 - **Archivos fuera de la lista de 2.6**: `packages/nest/src/{fila.module.ts,index.ts,fila.module.test.ts}` (registro/export de `FilaSearchService`/`createSearchController` y aserciones de tests); `packages/react/src/{index.ts,panel/panel-layout.tsx,actions/action-buttons.tsx,actions/use-action-runner.ts}` (exports del barrel, montaje de `<GlobalSearch />` en `PanelLayout`, botones/iconos built-in `restore`/`forceDelete` en `RecordPageActions`/`ActionButton`, y mensajes de error 422 por campo en `actionErrorMessage`); `apps/example-resources/src/resources.test.ts` (aserciones actualizadas de `customers`); `apps/example-api/test/{customers,fila-policies}.e2e-spec.ts` + nuevas suites `fila-global-search.e2e-spec.ts` y `fila-soft-deletes.e2e-spec.ts`; `apps/example-web/e2e/resource-table.spec.ts` + nueva suite `search-soft-deletes.spec.ts`.
 
+#### Desviación de contrato WP2.7 (2026-12-07)
+Rama `wp/2.7-file-upload`. Primer commit con cambio de contrato en `packages/core/src/resource/**` (previsto en la tabla de §7):
+- Nuevo tipo de campo de formulario `FileField`: `{ type: 'file', name, accept, maxSize, multiple? }` cuyo valor es la clave opaca guardada (`string`, o `string[]` con `multiple: true`).
+- Validación en `defineResource` (`accept` no vacío con patrones MIME `type/subtype` o `type/*` sin `*/*`; `maxSize` entero positivo en bytes; `multiple` booleano) y en `deriveWhitelist` (input `string` para simple, `z.array(z.string())` para `multiple`). Excluido de `ActionField` / `checkActions` (las actions no tienen endpoint de subida en Fase 2).
+- Helpers y schemas de contrato en `packages/core/src/resource/file-upload.ts` (exportados desde `packages/core/src/index.ts`, fuera de `resource/**`): `uploadPath`, `uploadResponseSchema` (`{ key, name, size, type }`), `uploadUrlResponseSchema` (`{ url }`), `isValidMimePattern`, `normalizeMimeType`, `matchesMimeType`, `findFileField`, `findFileFields`, `MAX_UPLOAD_FILENAME_LENGTH`.
+
 ## 8. Fase 3 — DSL y ecosistema
 
 - **3.1 DSL fluida** (Opus): `text('name').required()` y demás builders sobre el modelo v0, sin romperlo; codemod o migración de los resources de ejemplo.

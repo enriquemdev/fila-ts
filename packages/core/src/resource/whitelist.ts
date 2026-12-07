@@ -559,6 +559,35 @@ const FORM_FIELD_TYPES: Partial<Record<string, readonly FieldType[]>> = {
   datetime: ['date', 'datetime', 'string'],
 };
 
+/** Unwraps optional/nullable/default/readonly wrappers to check if a schema is `z.array(z.string())`. */
+function isStringArraySchema(schema: z.core.$ZodType): boolean {
+  let current: z.core.$ZodType | undefined = schema;
+  for (let guard = 0; guard < 32 && current; guard++) {
+    const def = current._zod.def as unknown as {
+      type: string;
+      innerType?: z.core.$ZodType;
+      element?: z.core.$ZodType;
+    };
+    if (
+      def.type === 'optional' ||
+      def.type === 'nullable' ||
+      def.type === 'default' ||
+      def.type === 'prefault' ||
+      def.type === 'readonly' ||
+      def.type === 'catch' ||
+      def.type === 'nonoptional'
+    ) {
+      current = def.innerType;
+      continue;
+    }
+    if (def.type === 'array' && def.element) {
+      return describeZodField(def.element).type === 'string';
+    }
+    return false;
+  }
+  return false;
+}
+
 /** Form fields fit their input types; with metadata, input/update keys are writable columns. */
 function checkInput(
   resource: AnyResource,
@@ -569,12 +598,26 @@ function checkInput(
   for (const [index, field] of resource.form.fields.entries()) {
     const where = `form.fields[${index}]`;
     if (!Object.hasOwn(resource.input.shape, field.name)) continue;
-    const zod = describeZodField(resource.input.shape[field.name] as z.core.$ZodType);
+    const fieldSchema = resource.input.shape[field.name] as z.core.$ZodType;
+    const zod = describeZodField(fieldSchema);
     const allowed = FORM_FIELD_TYPES[field.type];
     if (allowed && zod.type && !allowed.includes(zod.type)) {
       issues.push(
         `${where}: a ${field.type} field needs a ${allowed.join(' or ')} input; "${field.name}" is ${zod.type}`,
       );
+    }
+    if (field.type === 'file') {
+      if (field.multiple) {
+        if (!isStringArraySchema(fieldSchema)) {
+          issues.push(
+            `${where}: a multiple file field needs a string array input (z.array(z.string()))`,
+          );
+        }
+      } else if (zod.type !== 'string') {
+        issues.push(
+          `${where}: a file field needs a string input; "${field.name}" is ${zod.type ?? 'non-string'}`,
+        );
+      }
     }
     if (field.type === 'select' && !field.options && zod.type !== 'enum') {
       issues.push(`${where}: a select field needs options unless its input is an enum`);
