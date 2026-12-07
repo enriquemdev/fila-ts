@@ -365,3 +365,156 @@ describe('resolveFormState (WP2.0 re-check R-I2)', () => {
     expect(applyFormRules(chain, values, input).data).toEqual({ type: 'person' });
   });
 });
+
+describe('applyFormRules fixed point over the blocked set (WP2.4 review F1)', () => {
+  type Get = { get: (name: string) => unknown };
+  const fields = (
+    ...defs: [name: string, visible?: (ctx: Get) => boolean, extra?: object][]
+  ): FormRuleNodes =>
+    defs.map(([name, visible, extra]) => ({
+      type: 'text',
+      name,
+      ...(visible ? { visible } : {}),
+      ...extra,
+    })) as unknown as FormRuleNodes;
+
+  /** The invariants of §14.2, checked on any result. */
+  const expectInvariants = (
+    body: Record<string, unknown>,
+    result: ReturnType<typeof applyFormRules>,
+  ) => {
+    for (const field of result.fields) {
+      if (field.writable && Object.hasOwn(body, field.name)) {
+        expect(result.data, `${field.name} is writable, so its value stays`).toHaveProperty(
+          field.name,
+        );
+      }
+    }
+    for (const name of result.dropped) {
+      const field = result.fields.find((candidate) => candidate.name === name);
+      expect(field?.writable, `${name} was dropped, so it is not writable`).toBe(false);
+    }
+  };
+
+  it('gives a value back to a field that is writable once a stale controller is reverted (edit)', () => {
+    // `status` is disabled (stale value in the body); `notes` shows only for processing/cancelled.
+    const nodes = fields(
+      ['status', undefined, { disabled: true }],
+      ['notes', ({ get }) => get('status') === 'processing' || get('status') === 'cancelled'],
+    );
+    const record = { status: 'cancelled', notes: null };
+    const body = { status: 'shipped', notes: 'Updated' };
+    const result = applyFormRules(nodes, body, {
+      operation: 'edit',
+      values: { ...record, ...body },
+      record,
+    });
+    expect(result.data).toEqual({ notes: 'Updated' });
+    expect(result.dropped).toEqual(['status']);
+    expectInvariants(body, result);
+  });
+
+  it('fails closed on a cycle: both fields blocked, disabled and dropped', () => {
+    const nodes = fields(
+      ['a', ({ get }) => get('b') !== 'x'],
+      ['b', ({ get }) => get('a') !== 'y'],
+    );
+    const body = { a: 'y', b: 'x' };
+    const result = applyFormRules(nodes, body, { operation: 'create', values: body });
+    expect(result.data).toEqual({});
+    expect(result.dropped).toEqual(['a', 'b']);
+    for (const field of result.fields) {
+      expect(field).toMatchObject({ writable: false, disabled: true });
+    }
+    expectInvariants(body, result);
+  });
+
+  it('fails closed on the union of a longer cycle and what depends on it', () => {
+    // a → b → c → a (each hidden while the previous one holds "x"), d depends on c.
+    const nodes = fields(
+      ['a', ({ get }) => get('c') !== 'x'],
+      ['b', ({ get }) => get('a') !== 'x'],
+      ['c', ({ get }) => get('b') !== 'x'],
+      ['d', ({ get }) => get('c') === undefined],
+      ['e'],
+    );
+    const body = { a: 'x', b: 'x', c: 'x', d: 'd', e: 'e' };
+    const result = applyFormRules(nodes, body, { operation: 'create', values: body });
+    expectInvariants(body, result);
+    expect(result.data).toHaveProperty('e', 'e');
+    const writable = Object.fromEntries(result.fields.map((f) => [f.name, f.writable]));
+    expect(writable.e).toBe(true);
+  });
+
+  it('a value the client sees keeps counting for its dependents (required too)', () => {
+    const nodes = fields(
+      ['kind'],
+      ['shipping', ({ get }) => get('kind') === 'physical'],
+      ['address', ({ get }) => get('shipping') !== 'pickup', { required: true }],
+    );
+    const body = { kind: 'digital', shipping: 'pickup', address: 'Main St 1' };
+    const result = applyFormRules(nodes, body, { operation: 'create', values: body });
+    expect(result.errors).toEqual({});
+    expect(result.data).toEqual({ kind: 'digital', address: 'Main St 1' });
+  });
+
+  it('holds the invariants on random rule graphs (deterministic seed)', () => {
+    let seed = 42;
+    const random = () => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return seed / 2147483648;
+    };
+    const values = ['x', 'y', undefined] as const;
+    for (let round = 0; round < 300; round++) {
+      const size = 2 + Math.floor(random() * 5);
+      const names = Array.from({ length: size }, (_, i) => `f${i}`);
+      const nodes = fields(
+        ...names.map((name): [string, ((ctx: Get) => boolean) | undefined] => {
+          if (random() < 0.25) return [name, undefined];
+          const other = names[Math.floor(random() * size)] as string;
+          const hiddenWhen = values[Math.floor(random() * 3)];
+          return [name, ({ get }) => get(other) !== hiddenWhen];
+        }),
+      );
+      const body: Record<string, unknown> = {};
+      for (const name of names) {
+        const value = values[Math.floor(random() * 3)];
+        if (value !== undefined) body[name] = value;
+      }
+      const result = applyFormRules(nodes, body, { operation: 'create', values: body });
+      expectInvariants(body, result);
+      // Determinism: same input, same output.
+      expect(applyFormRules(nodes, body, { operation: 'create', values: body })).toEqual(result);
+    }
+  });
+});
+
+describe('schema defaults for the rules (WP2.4 review N1)', () => {
+  const nodes = [
+    { type: 'select', name: 'tier', options: [{ value: 'a' }, { value: 'b' }] },
+  ] as unknown as FormRuleNodes;
+
+  it('reads the input default, not the output of a transform', () => {
+    const schema = z.object({
+      tier: z
+        .string()
+        .default('a')
+        .transform((value) => value.toUpperCase()),
+    });
+    const result = applyFormRules(nodes, {}, { operation: 'create', values: {}, schema });
+    expect(result.errors).toEqual({});
+  });
+
+  it('does not take a .catch() fallback for a default', () => {
+    const schema = z.object({ tier: z.string().catch('z') });
+    const result = applyFormRules(nodes, {}, { operation: 'create', values: {}, schema });
+    // No default applied: nothing to check against the options.
+    expect(result.errors).toEqual({});
+  });
+
+  it('reads defaults through optional, nullable and prefault', () => {
+    const schema = z.object({ tier: z.string().prefault('z').nullable().optional() });
+    const result = applyFormRules(nodes, {}, { operation: 'create', values: {}, schema });
+    expect(result.errors).toEqual({ tier: ['Invalid option'] });
+  });
+});
