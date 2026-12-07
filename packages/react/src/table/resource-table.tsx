@@ -192,6 +192,8 @@ export function ResourceTable({
   });
   const requestRef = useRef(host.request);
   requestRef.current = host.request;
+  // Row buttons are busy while their action runs on their row (no double submit, review WP2.2 M1).
+  const isRowActionRunning = host.isRunning;
   const effectiveReadOnly = readOnly || disableRecordLinks;
   const rowActions = useMemo(() => {
     const all = resolveActions(resource, 'table');
@@ -366,6 +368,7 @@ export function ResourceTable({
               descriptor={descriptor}
               variant="ghost"
               ariaLabel={`${descriptor.label} ${title}`}
+              busy={isRowActionRunning(descriptor.name, { kind: 'row', id })}
               onClick={() => requestRef.current(descriptor, { kind: 'row', id, record: record })}
             />
           );
@@ -408,6 +411,7 @@ export function ResourceTable({
     disableRecordLinks,
     rowActions,
     abilities,
+    isRowActionRunning,
   ]);
 
   const onRowSelectionChange = useCallback(
@@ -526,7 +530,7 @@ export function ResourceTable({
             <ActionButton
               key={descriptor.name}
               descriptor={descriptor}
-              busy={host.running === descriptor.name}
+              busy={host.isRunning(descriptor.name, { kind: 'bulk', ids: selectedIds })}
               onClick={() => host.request(descriptor, { kind: 'bulk', ids: selectedIds })}
             />
           ))}

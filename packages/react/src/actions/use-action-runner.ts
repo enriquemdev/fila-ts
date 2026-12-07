@@ -5,7 +5,9 @@
  * through the data provider's `custom` (same headers and credentials as every request), validates
  * the response with `actionResponseSchema` (a malformed body is an error, never rendered), and on
  * success refreshes Refine's cache of the resource (lists and the record pages read again), shows
- * the notification as plain text and follows a `redirect` to a panel page.
+ * the notification as plain text and follows a `redirect` to a panel page. A failure that means the
+ * page is stale (403: the action no longer applies; 404: the record is gone; 409: a concurrent
+ * change) refreshes the cache too, so the stale row and its buttons go away (WP2.2 review M2).
  */
 import {
   type ActionDescriptor,
@@ -124,6 +126,9 @@ export function redirectHref(
   }
 }
 
+/** Failures after which what the page shows is stale (a 422 is the user's to fix: no refresh). */
+const STALE_STATUSES: ReadonlySet<number> = new Set([403, 404, 409]);
+
 /**
  * `run(options)` → the validated response (and navigation done). Rejects with a `FilaHttpError`
  * (422 `errors` for the modal, `splitActionErrors`); notifications of failures are the caller's.
@@ -148,11 +153,22 @@ export function useActionRunner(
       if (target.kind === 'row') payload.id = target.id;
       if (target.kind === 'bulk') payload.ids = [...target.ids];
       if (descriptor.hasForm) payload.data = data ?? {};
-      const { data: body } = await provider.custom<ActionResponse & { id?: never }>({
-        url: actionPath(resource.name, descriptor.name),
-        method: 'post',
-        payload,
-      });
+      let body: unknown;
+      try {
+        ({ data: body } = await provider.custom<ActionResponse & { id?: never }>({
+          url: actionPath(resource.name, descriptor.name),
+          method: 'post',
+          payload,
+        }));
+      } catch (error) {
+        if (isFilaHttpError(error) && STALE_STATUSES.has(error.statusCode)) {
+          // Not awaited: the caller shows the error now; the lists and record pages read again.
+          void Promise.resolve(
+            invalidate({ resource: resource.name, invalidates: ['resourceAll'] }),
+          ).catch(() => undefined);
+        }
+        throw error;
+      }
       const parsed = actionResponseSchema.safeParse(body);
       if (!parsed.success) {
         throw clientError('invalid_response', 'The API returned an invalid action response');

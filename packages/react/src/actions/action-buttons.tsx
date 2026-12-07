@@ -120,7 +120,7 @@ export function ResourceListActions({
             key={descriptor.name}
             descriptor={descriptor}
             size="default"
-            busy={host.running === descriptor.name}
+            busy={host.isRunning(descriptor.name, { kind: 'header' })}
             onClick={() => host.request(descriptor, { kind: 'header' })}
           />
         ),
@@ -214,7 +214,7 @@ export function RecordPageActions({
             key={descriptor.name}
             descriptor={descriptor}
             size={size}
-            busy={host.running === descriptor.name}
+            busy={host.isRunning(descriptor.name, { kind: 'row', id })}
             onClick={() => host.request(descriptor, { kind: 'row', id, record })}
           />
         );
