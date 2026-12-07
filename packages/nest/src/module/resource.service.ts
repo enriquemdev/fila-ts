@@ -418,18 +418,20 @@ export class FilaResourceService implements OnModuleInit {
     // Not an object: nothing for the rules to read; the schema rejects it (422 `_form`).
     if (!isPlainObject(body)) return this.validateBody(schema, body);
     const denied = await this.deniedFields(runtime, subject, stored);
+    // Strip denied keys before evaluating rules too: a forged denied key that is not a form field
+    // must not influence dependent closures through `get(...)` either (WP2.1 review N4, §14.2).
+    const sanitizedBody: Row = { ...body };
+    for (const field of denied) delete sanitizedBody[field];
     const nodes = runtime.resource.form.schema as FormRuleNodes;
-    const rules = applyFormRules(nodes, body, {
+    const rules = applyFormRules(nodes, sanitizedBody, {
       operation: stored ? 'edit' : 'create',
-      values: stored ? { ...stored, ...body } : body,
+      values: stored ? { ...stored, ...sanitizedBody } : sanitizedBody,
       record: stored,
       schema: stored ? undefined : runtime.resource.input,
       can: hasClosures(nodes) ? await this.formAbilities(runtime, subject, stored) : undefined,
       canWriteField: (field) => !denied.has(field),
     });
-    const data: Row = { ...rules.data };
-    for (const field of denied) delete data[field];
-    return this.validateBody(schema, data, rules.errors);
+    return this.validateBody(schema, rules.data, rules.errors);
   }
 
   /** Fields the field policy denies to this user (on this record, on update). */

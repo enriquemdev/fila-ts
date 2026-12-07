@@ -92,7 +92,10 @@ const orders = defineResource('orders', {
         type: 'number',
         name: 'total',
         visible: ({ operation, get }) =>
-          operation === 'create' || get('status') === 'pending' || get('notes') === 'repriced',
+          operation === 'create' ||
+          get('status') === 'pending' ||
+          get('notes') === 'repriced' ||
+          get('reference') === 'ORD-UNLOCK',
       },
     ],
   },
@@ -265,11 +268,23 @@ describe('Form rules on the server (fila_test)', () => {
       expect(res.body.$abilities.fields).toEqual({ reference: false, notes: false });
     });
 
-    it('a denied key that is not a form field is dropped too', async () => {
+    it('a denied key that is not a form field is dropped and cannot unlock dependent fields', async () => {
       await as('clerk').patch(`${ORDERS}/1`).send({ reference: 'ORD-NEW' }).expect(200);
       expect((await order(1)).reference).toBe('ORD-001');
-      await as('root').patch(`${ORDERS}/1`).send({ reference: 'ORD-NEW' }).expect(200);
-      expect((await order(1)).reference).toBe('ORD-NEW');
+      // Order 2 is shipped: forging `reference: 'ORD-UNLOCK'` must not make `total` visible either.
+      await as('clerk')
+        .patch(`${ORDERS}/2`)
+        .send({ reference: 'ORD-UNLOCK', total: '1.00' })
+        .expect(200);
+      expect((await order(2)).reference).toBe('ORD-002');
+      expect(String((await order(2)).total)).toBe('20');
+      // Control: `root` can write `reference`, so `ORD-UNLOCK` unlocks `total` too.
+      await as('root')
+        .patch(`${ORDERS}/2`)
+        .send({ reference: 'ORD-UNLOCK', total: '1.00' })
+        .expect(200);
+      expect((await order(2)).reference).toBe('ORD-UNLOCK');
+      expect(String((await order(2)).total)).toBe('1');
     });
 
     it('closures see the evaluated policy through can()', async () => {
