@@ -8,7 +8,7 @@ import {
 } from '@nestjs/common';
 import { describe, expect, it } from 'vitest';
 import { fixtureMetadata, tickets } from '../query/test/fixtures.ts';
-import { adminPrefixPattern, toFilaErrorBody } from './exception.filter.ts';
+import { adminPrefixPattern, logEntryOf, toFilaErrorBody } from './exception.filter.ts';
 
 const registry = { metadata: fixtureMetadata };
 
@@ -142,5 +142,40 @@ describe('adminPrefixPattern (WP1.2 review I4)', () => {
       expect(root.test(path)).toBe(false);
     }
     expect(adminPrefixPattern('api', '', []).test('/api/health')).toBe(false);
+  });
+});
+
+describe('logEntryOf: what a 5xx logs (review WP2.9 N4)', () => {
+  const SECRET = 'scrypt$131072$8$1$deadbeef';
+
+  it('a Prisma error logs its name, code and frames, never its message', () => {
+    const error = new Error(
+      `Invalid \`prisma.user.create()\` invocation:\n{ data: { passwordHash: "${SECRET}", secret: "x" } }\nUnknown argument \`secret\``,
+    );
+    error.name = 'PrismaClientValidationError';
+    const entry = logEntryOf(error);
+    expect(entry.message).toBe(
+      'Prisma error: PrismaClientValidationError (message withheld: it can quote the query arguments)',
+    );
+    expect(JSON.stringify(entry)).not.toContain(SECRET);
+    expect(entry.stack).toMatch(/^\s+at /);
+
+    const known = Object.assign(new Error(`… ${SECRET} …`), {
+      name: 'PrismaClientKnownRequestError',
+      code: 'P2000',
+    });
+    expect(logEntryOf(known).message).toBe(
+      'Prisma error: PrismaClientKnownRequestError P2000 (message withheld: it can quote the query arguments)',
+    );
+    expect(JSON.stringify(logEntryOf(known))).not.toContain(SECRET);
+  });
+
+  it('other errors keep their message and stack', () => {
+    const error = new Error('Vault hook failed');
+    expect(logEntryOf(error)).toEqual({
+      message: 'Unexpected error: Vault hook failed',
+      stack: error.stack,
+    });
+    expect(logEntryOf('boom')).toEqual({ message: 'Unexpected error: boom' });
   });
 });

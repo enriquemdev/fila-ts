@@ -208,14 +208,42 @@ export class FilaExceptionFilter implements ExceptionFilter {
   }
 
   private log(exception: unknown): void {
-    const label =
-      exception instanceof QueryCompileError
-        ? 'Query compile error (server bug)'
-        : isPrismaError(exception)
-          ? 'Prisma error'
-          : 'Unexpected error';
-    if (exception instanceof Error)
-      this.logger.error(`${label}: ${exception.message}`, exception.stack);
-    else this.logger.error(`${label}: ${String(exception)}`);
+    const entry = logEntryOf(exception);
+    if (entry.stack === undefined) this.logger.error(entry.message);
+    else this.logger.error(entry.message, entry.stack);
   }
+}
+
+/**
+ * What the filter logs for a 5xx. A Prisma error's message can quote the arguments of the failing
+ * call (a `PrismaClientValidationError` prints the whole `data`, column values included), so for
+ * those only the error name, its code and the stack frames are logged (review WP2.9 N4).
+ */
+export function logEntryOf(exception: unknown): { message: string; stack?: string } {
+  if (exception instanceof QueryCompileError) {
+    return withStack(`Query compile error (server bug): ${exception.message}`, exception.stack);
+  }
+  if (isPrismaError(exception)) {
+    const code = (exception as { code?: unknown }).code;
+    const message = `Prisma error: ${exception.name}${typeof code === 'string' ? ` ${code}` : ''} (message withheld: it can quote the query arguments)`;
+    const stack = (exception as { stack?: unknown }).stack;
+    return withStack(message, typeof stack === 'string' ? stackFrames(stack) : undefined);
+  }
+  if (exception instanceof Error) {
+    return withStack(`Unexpected error: ${exception.message}`, exception.stack);
+  }
+  return { message: `Unexpected error: ${String(exception)}` };
+}
+
+function withStack(
+  message: string,
+  stack: string | undefined,
+): { message: string; stack?: string } {
+  return stack ? { message, stack } : { message };
+}
+
+/** Only the `at …` lines of a stack (its first lines repeat the message). */
+function stackFrames(stack: string): string | undefined {
+  const frames = stack.split('\n').filter((line) => /^\s+at /.test(line));
+  return frames.length > 0 ? frames.join('\n') : undefined;
 }
