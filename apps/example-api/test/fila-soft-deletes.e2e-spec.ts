@@ -258,13 +258,17 @@ describe('Soft deletes (WP2.6, §18)', () => {
         'afterDelete:delete:1',
       ]);
 
-      // §18.5: GET /:id works on trashed record with $abilities including restore/forceDelete + fields.
+      // §18.5: GET /:id works on trashed record with $abilities including restore/forceDelete + fields;
+      // §12.4: update, delete and row actions are false in the trash (they would be 404).
       const got = await as('admin').get(`${CUSTOMERS}/1`).expect(200);
       expect(got.body.deletedAt).toEqual(expect.any(String));
       expect(got.body.$abilities).toMatchObject({
         view: true,
+        update: false,
+        delete: false,
         restore: true,
         forceDelete: true,
+        actions: { touch: false },
         fields: {},
       });
 
@@ -359,7 +363,8 @@ describe('Soft deletes (WP2.6, §18)', () => {
       expect(res.body.record).toMatchObject({
         id: 3,
         deletedAt: null,
-        $abilities: { view: true, restore: true, forceDelete: true, fields: {} },
+        // Active again: update/delete per policy, restore/forceDelete false (§12.4).
+        $abilities: { view: true, update: true, restore: false, forceDelete: false, fields: {} },
       });
       expect(events).toEqual([
         'scope:restore:admin',

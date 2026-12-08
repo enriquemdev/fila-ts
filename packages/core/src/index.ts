@@ -288,6 +288,7 @@ export {
   DEFAULT_SOFT_DELETE_FIELD,
   defineResource,
   deriveUpdateSchema,
+  isTrashedRecord,
   ResourceDefinitionError,
   updateSchemaResets,
 } from './resource/define-resource.ts';

@@ -41,6 +41,7 @@ import {
   findNulPath,
   isActionVisible,
   issuesToFieldErrors,
+  isTrashedRecord,
   notFoundError,
   omitKeys,
   type ParsedActionEnvelope,
@@ -643,7 +644,11 @@ export class FilaActionsService {
       runtime.server.policy as ResourcePolicy | undefined,
       subject.user,
       record as never,
-      { strict: subject.strict, softDeletes: runtime.resource.softDeletes !== undefined },
+      {
+        strict: subject.strict,
+        softDeletes: runtime.resource.softDeletes !== undefined,
+        trashed: isTrashedRecord(runtime.resource, record),
+      },
     );
     return abilityChecker(abilities, recordAbilities);
   }

@@ -341,6 +341,20 @@ export function defineResource<
   return Object.freeze(resource);
 }
 
+/**
+ * Whether a record (as the API returns it) is in the trash: the resource has soft deletes and the
+ * record's soft-delete column is set (docs/protocol.md §18.1). Always `false` without soft deletes.
+ */
+export function isTrashedRecord(
+  resource: { readonly softDeletes?: ResolvedSoftDeletes | undefined },
+  record: unknown,
+): boolean {
+  const field = resource.softDeletes?.field;
+  if (field === undefined || typeof record !== 'object' || record === null) return false;
+  const value = (record as Record<string, unknown>)[field];
+  return value !== null && value !== undefined;
+}
+
 function resolveSoftDeletes(
   definition: boolean | SoftDeletesDefinition | undefined,
 ): ResolvedSoftDeletes | undefined {

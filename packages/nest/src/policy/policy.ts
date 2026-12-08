@@ -15,6 +15,7 @@ import {
   evaluateResourceAbilities,
   filaError,
   isActionVisible,
+  isTrashedRecord,
   type PolicyCheck,
   type RecordAbilities,
   type ResourceAbilities,
@@ -123,7 +124,11 @@ export function resourceAbilities(
   });
 }
 
-/** Abilities on one record (`$abilities`, docs/protocol.md §12.4). */
+/**
+ * Abilities on one record (`$abilities`, docs/protocol.md §12.4): the policy combined with the
+ * record's trash state (§18.5), so they say what the server would answer: in the trash `update`,
+ * `delete` and row actions are `false`; active, `restore` and `forceDelete` are `false`.
+ */
 export function recordAbilities(
   runtime: ResourceRuntime,
   subject: PolicySubject,
@@ -134,6 +139,7 @@ export function recordAbilities(
   return evaluateRecordAbilities(policyOf(runtime), subject.user, record as never, {
     strict: subject.strict,
     softDeletes: resource.softDeletes !== undefined,
+    trashed: isTrashedRecord(resource, record),
     actions: customActionNames(resource, 'row'),
     resourceAbilities: options.resourceAbilities,
     isActionVisible: actionVisibility(resource, record),

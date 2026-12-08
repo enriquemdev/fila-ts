@@ -336,6 +336,15 @@ export interface ResourceAbilityOptions extends AbilityEvaluationOptions {
 
 export interface RecordAbilityOptions extends AbilityEvaluationOptions {
   readonly softDeletes?: boolean;
+  /**
+   * With `softDeletes`: whether this record is in the trash (docs/protocol.md §12.4, §18.5). The
+   * abilities then say what the server answers, not only what the policy allows: a trashed record
+   * reports `update`, `delete` and every row action `false` (they are 404 on it) and `restore` /
+   * `forceDelete` from the policy; an active one reports `restore` / `forceDelete` `false`. The
+   * rules that cannot apply are not called. Ignored without `softDeletes`; `undefined` (state
+   * unknown) evaluates every rule from the policy alone.
+   */
+  readonly trashed?: boolean;
   /** Names of the row custom actions. */
   readonly actions?: readonly string[];
   /**
@@ -424,17 +433,28 @@ export async function evaluateRecordAbilities<R extends AnyResource, TUser>(
   options: RecordAbilityOptions = {},
 ): Promise<RecordAbilities> {
   const check = (name: PolicyCheck) => checkAbility(policy, user, name, record, options);
+  // In the trash only view, restore and forceDelete apply; active, everything but those two.
+  const trashed = options.softDeletes === true && options.trashed === true;
+  const active = options.softDeletes === true && options.trashed === false;
   const view = await check('view');
-  const update = await check('update');
-  const del = await check('delete');
+  const update = !trashed && (await check('update'));
+  const del = !trashed && (await check('delete'));
   const soft = options.softDeletes
-    ? { restore: await check('restore'), forceDelete: await check('forceDelete') }
+    ? {
+        restore: !active && (await check('restore')),
+        forceDelete: !active && (await check('forceDelete')),
+      }
     : {};
   const actions: Record<string, boolean> = {};
   const base: RecordAbilities = { view, update, delete: del, ...soft, actions };
   const can = abilityChecker(options.resourceAbilities, base);
 
   for (const name of options.actions ?? []) {
+    // Custom row actions only run on active records (404 in the trash, §18.5).
+    if (trashed) {
+      setOwn(actions, name, false);
+      continue;
+    }
     const visible = safeActionVisible(options.isActionVisible, name, can);
     setOwn(actions, name, visible && (await check(`action.${name}`)));
   }
