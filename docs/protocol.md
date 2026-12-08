@@ -1018,7 +1018,8 @@ búsqueda global, respuesta de una action, `$abilities` (solo nombres de campo c
 cuerpo de un 422 (los mensajes de validación PUEDEN nombrar el campo pero el servidor nunca copia el
 valor enviado; un host que escriba mensajes propios en zod NO DEBE interpolar `input`), el mapeo de
 errores de Prisma (§9; los virtuales no llegan a Prisma) ni el log del servidor (el filtro de
-excepciones registra el error, nunca el cuerpo).
+excepciones registra el error, nunca el cuerpo; de un error de Prisma solo registra el nombre, el código
+y la pila, nunca su mensaje, que puede citar los argumentos de la llamada: revisión WP2.9 N4).
 
 **Actions**: todas las claves del `form` de una action son, por naturaleza, virtuales (no hay columnas):
 llegan solo al handler (`data`) y nunca se devuelven. No se declaran en `virtual`.
@@ -1034,8 +1035,16 @@ clave DEBE ser string en el schema (`text`), y en un resource lo normal es que s
   vacía (tras guardar o resetear).
 - `autoComplete`: `'new-password'` (por defecto: crear, fijar) o `'current-password'` si se declara.
 - **Nunca se rellena**: en edit el valor inicial es `''` (el record no lo trae) y tras guardar vuelve a
-  `''`. Un valor vacío (`''`) no se envía: en edit significa "sin cambios" (§19.1) y en create deja que
-  el schema decida (opcional, o `Required`).
+  `''`; ni el `default` del campo ni un `.default()` de zod lo rellenan en create (se ignoran). Un valor
+  vacío (`''`) no se envía: en edit significa "sin cambios" (§19.1) y en create deja que el schema decida
+  (opcional, o `Required`).
+- **Antes de hidratar** (revisión WP2.9 S1): los `<form>` del panel son `method="post"`, el botón de
+  enviar está deshabilitado y los inputs de password y de confirmación no llevan `name` hasta que React
+  hidrata. Un envío nativo (Enter antes de que carguen los chunks) nunca pone un valor en la URL ni manda
+  el password.
+- **Sin copias en el cliente** (revisión WP2.9 M2): tras guardar, el form quita los passwords y sus
+  confirmaciones de las `variables` de la mutación y la mutación sale de la caché de React Query
+  (`gcTime: 0`).
 - `confirm`: un segundo input que debe coincidir.
   - `confirm: true` o `{ label? }`: confirmación **solo de cliente**; su valor vive en el form bajo
     `<name>Confirmation` y nunca se envía.
@@ -1047,6 +1056,10 @@ clave DEBE ser string en el schema (`text`), y en un resource lo normal es que s
     de datos. Si el password no está (ausente en un `PATCH`, o quitado por las reglas o la policy), la
     confirmación se descarta sin error.
   - La clave de confirmación no puede ser otro campo del form ni el propio `name` (arranque).
+  - En un resource, si la clave de confirmación es una clave de `input`/`update` (confirmación de
+    servidor) DEBE estar declarada en `virtual`; si no, `ResourceDefinitionError` (revisión WP2.9 M3:
+    una columna real usada como confirmación dejaría de escribirse). Una clave fuera del schema es una
+    confirmación solo de cliente. En una action no aplica: todo su `form` es virtual.
 - El cliente comprueba la coincidencia antes de enviar con el mismo mensaje.
 
 ### 19.3 Scope de options por relación
@@ -1069,7 +1082,11 @@ defineResourceServer(sales, {
 
 - `scope(ctx)` recibe `{ user, resource, relation, operation, record?, execution }`: `operation` es
   `'options'` (endpoint de options), `'create'` o `'update'` (comprobación de la FK); `record` es el
-  registro guardado del padre en `update`. El resultado pasa por `assertWhere` (falla cerrado como un
+  registro **guardado** del padre en `update` (no los valores nuevos del mismo `PATCH`). En `options`
+  no hay `record` (el endpoint no sabe desde qué registro se pide, revisión WP2.9 N6): un scope que
+  depende del registro del padre debe ser también válido sin él, o el picker del edit ofrecerá ids que
+  el `PATCH` rechaza con 422. El endpoint tampoco distingue el picker de un form del desplegable de un
+  filtro (los dos son `operation: 'options'`). El resultado pasa por `assertWhere` (falla cerrado como un
   `scope`, §11.2). Es código del servidor: el cliente no puede aportar ni cambiar nada (el query de
   options sigue siendo solo `search`/`ids`, cualquier otro parámetro → 400) y la respuesta sigue siendo
   `{ value, label }` del `titleAttribute` (los atributos de la whitelist de la relación).
@@ -1078,6 +1095,10 @@ defineResourceServer(sales, {
   registros del destino se pueden elegir desde aquí, p. ej. "todo usuario que haya vendido" aunque el
   scope de `users` le muestre solo REPs). En los dos casos se excluyen los registros en la papelera
   (§18.2).
+  - **Cuidado con `'replace'`** (revisión WP2.9 N1): descarta **todo** el scope del destino, también
+    la condición de tenant o de pertenencia que ese scope impone. Un host multi-tenant DEBE repetirla
+    en el scope de la relación (`{ AND: [{ tenantId: user.tenantId }, …] }`). Y con `'replace'` un
+    scope que devuelve `undefined` ofrece **todos** los registros del modelo destino (activos).
 - `?search=` (y la lista sin `search`) devuelve registros de `P`.
 - **Escritura**: una FK de esa relación en `POST`/`PATCH` DEBE estar en `P`; si no — o si no existe —
   422 en ese campo con el **mismo** mensaje (`The selected <label> does not exist`), así que no es un
@@ -1088,7 +1109,10 @@ defineResourceServer(sales, {
 - `?ids=` (etiquetas de valores ya guardados) resuelve los ids que estén en el scope del destino **o**
   en `P` (con papelera incluida, §18.2): con `'and'` es exactamente el comportamiento anterior; con
   `'replace'` también resuelve los elegibles fuera del scope del destino (el filtro "Rep" muestra el
-  nombre de un ADMIN que vendió). Nunca más que lo que el usuario ya podía obtener por `search`.
+  nombre de un ADMIN que vendió). Con `'replace'` puede etiquetar más que lo que devuelve `search`
+  (registros del scope del destino que no son elegibles, y elegibles en la papelera), pero nunca algo
+  que el usuario no pueda ver ya por otra vía: el scope del destino o el conjunto elegible (revisión
+  WP2.9 N2).
 - **Filtros de la lista del padre** sobre esa relación (`select` con `relation`, o el query builder
   sobre la FK): sus **opciones** salen del mismo endpoint (`P`); el **valor** del filtro solo pasa el
   codec del id (§5.1, §11.2: las lecturas por una relación aplican el scope del padre), así que filtrar

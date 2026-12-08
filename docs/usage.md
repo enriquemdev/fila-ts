@@ -499,6 +499,10 @@ export const userHooks: ResourceHooks<typeof users, DemoUser> = {
   rules work on it as on a column. An undeclared non-column input key is still a startup error, and a
   virtual name that is a column, a relation, a record key or `id` is one too.
 - The hash itself must stay out of `schema` and `input` (see "`users` in production" below).
+- The demo hashes inside the write transaction (in `beforeCreate`/`beforeUpdate`): the connection is
+  held for the hash (~100 ms or more at these parameters) and a write that then fails, e.g. on a
+  duplicate email, has paid for it. Fine for an admin panel; for heavy write traffic, hash before the
+  request reaches the CRUD.
 - Hashing: prefer your auth module's own function. The demo's `passwords.ts` is a reasonable
   starting point if you have none: scrypt with the OWASP minimum (N=2^17, r=8, p=1, `maxmem` raised
   to fit), a random 16-byte salt, the parameters stored in the hash (`scrypt$N$r$p$salt$key`, so the
@@ -508,13 +512,16 @@ export const userHooks: ResourceHooks<typeof users, DemoUser> = {
 
 **Password fields.** `{ type: 'password', name, confirm?, autoComplete?, revealable? }`, in resource
 forms and action forms: a masked input with a show/hide button (`type="button"`, `aria-pressed`), never
-prefilled (edit starts empty and empties again after saving), and an empty value is not sent.
+prefilled (edit starts empty and empties again after saving; `default`s are ignored), and an empty
+value is not sent. Until the page hydrates the form is inert (`method="post"`, submit disabled,
+password inputs without `name`), and after a save no copy stays in the React Query mutation cache.
 
 - `confirm: true` (or `{ label }`): a second input checked in the browser; its value
   (`<name>Confirmation`) is never sent.
 - `confirm: { name: 'passwordConfirmation' }` with that key in the schema: sent, checked by the server
   too (422 `Passwords do not match` under the confirmation key), then dropped before hooks, handlers
-  and the database. The "Set password" row action of `users` does this:
+  and the database. In a resource the confirmation key must then be declared in `virtual` too
+  (startup error otherwise). The "Set password" row action of `users` does this:
 
 ```ts
 setPassword: action({
@@ -544,7 +551,7 @@ defineResourceServer(orders, {
   relations: {
     customer: {
       scope: ({ user, operation, record }) => ({ NOT: { email: { endsWith: '.invalid' } } }),
-      // targetScope: 'replace', // offer these instead of the target's scope (default 'and')
+      // targetScope: 'replace', // offer these INSTEAD of the target's scope (default 'and')
     },
   },
 });
@@ -555,8 +562,17 @@ defineResourceServer(orders, {
   `undefined`. It is server code; the client cannot widen it (unknown query params → 400).
 - `?search=` of `options/:relation` offers only the pickable records; sending another id on
   create/update is a 422 under the foreign key with the same message as a nonexistent id.
-- `?ids=` still labels stored values (an old order keeps showing its customer's name), and list
-  filters are not restricted by it: they only narrow rows the user already sees.
+- `targetScope: 'replace'` drops the target's scope entirely, **tenancy included**: repeat your
+  tenant condition in the relation scope (`{ AND: [{ tenantId: user.tenantId }, …] }`). With
+  `'replace'`, a scope that returns `undefined` offers every (non-trashed) record of the target model.
+- `?ids=` still labels stored values (an old order keeps showing its customer's name): it resolves
+  ids in the target's scope or in the pickable set, so with `'replace'` it can label records that
+  `?search=` would not offer, never records the user cannot see otherwise. List filters are not
+  restricted by the options scope: they only narrow rows the user already sees.
+- On `options` the scope gets no `record` (the endpoint does not know which record the picker is
+  for); on `update` it gets the **stored** record, not the new values of that `PATCH`. A scope that
+  depends on the parent record must also make sense without it, or the edit picker offers ids the
+  save then rejects.
 - The check runs whenever the foreign key is in the body; the edit form only sends changed fields.
 
 ### 3. Register it — one line
