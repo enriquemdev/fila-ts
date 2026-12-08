@@ -424,6 +424,35 @@ describe('Soft deletes (WP2.6, §18)', () => {
       }
     });
 
+    it('the example email index is partial: a trashed customer frees its email, restoring the old one is 422 on email (review WP2.6 M4)', async () => {
+      const ada = await prisma.customer.findUniqueOrThrow({ where: { id: 1 } });
+      await as('admin').delete(`${CUSTOMERS}/1`).expect(200);
+      // A new active customer may take the email of a trashed one…
+      const created = await as('admin')
+        .post(CUSTOMERS)
+        .send({ name: 'Ada Again', email: ada.email })
+        .expect(201);
+      // …and a second active one may not (the index still covers active rows).
+      const duplicate = await as('admin')
+        .post(CUSTOMERS)
+        .send({ name: 'Ada Thrice', email: ada.email })
+        .expect(422);
+      expect(duplicate.body).toMatchObject({
+        code: 'unique',
+        errors: { email: expect.any(Array) },
+      });
+      // Restoring the trashed one collides with the active one: P2002 → 422 on `email`.
+      const restored = await as('admin')
+        .post(`${CUSTOMERS}/actions/restore`)
+        .send({ id: 1 })
+        .expect(422);
+      expect(restored.body).toMatchObject({ code: 'unique', errors: { email: expect.any(Array) } });
+      expect((await prisma.customer.findUnique({ where: { id: 1 } }))?.deletedAt).not.toBeNull();
+      // Once the new one is gone for good, the restore goes through.
+      await prisma.customer.delete({ where: { id: created.body.id } });
+      await as('admin').post(`${CUSTOMERS}/actions/restore`).send({ id: 1 }).expect(200);
+    });
+
     it('row & bulk forceDelete permanently remove trashed rows, run hooks with operation "forceDelete", and map P2003 → 409', async () => {
       await prisma.customer.updateMany({
         where: { id: { in: [1, 2, 3] } },
