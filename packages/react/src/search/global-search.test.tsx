@@ -132,16 +132,64 @@ describe('GlobalSearch (§17)', () => {
     });
   });
 
-  it('shows empty state and passes axe accessibility checks', async () => {
+  it('shows each state and passes axe on the dialog itself (it renders in a portal, not in `container`)', async () => {
     const user = userEvent.setup({ pointerEventsCheck: 0 });
-    const { container } = renderSearch();
+    renderSearch();
 
     await user.click(await screen.findByRole('button', { name: 'Search' }));
     const input = await screen.findByRole('combobox', { name: 'Global search' });
+    const dialog = screen.getByRole('dialog');
+    expect(dialog.contains(input)).toBe(true);
+    // "Type at least…" state.
+    expect((await axe.run(dialog)).violations.map((v) => v.id)).toEqual([]);
+
     await user.type(input, 'zzzz');
     await screen.findByText('No results found.');
+    expect(input.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByRole('listbox')).toBeNull();
+    expect((await axe.run(dialog)).violations.map((v) => v.id)).toEqual([]);
 
-    const results = await axe.run(container);
-    expect(results.violations).toEqual([]);
+    await user.clear(input);
+    await user.type(input, 'ada');
+    await screen.findByRole('option', { name: /Ada Lovelace/i });
+    expect(input.getAttribute('aria-expanded')).toBe('true');
+    expect((await axe.run(dialog)).violations.map((v) => v.id)).toEqual([]);
+  });
+
+  it('keeps focus on the input: options are not tabbable and clicking one opens it (review WP2.6 M2)', async () => {
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    renderSearch();
+    await user.click(await screen.findByRole('button', { name: 'Search' }));
+    const input = await screen.findByRole('combobox', { name: 'Global search' });
+    await user.type(input, 'ada');
+    const options = await screen.findAllByRole('option');
+    expect(options.map((option) => option.tabIndex)).toEqual([-1, -1]);
+    expect(input.getAttribute('aria-activedescendant')).toBe(options[0]?.id);
+    await user.keyboard('{ArrowDown}');
+    expect(input.getAttribute('aria-activedescendant')).toBe(options[1]?.id);
+    expect(document.activeElement).toBe(input);
+    await user.click(options[0] as HTMLElement);
+    await waitFor(() =>
+      expect(goSpy).toHaveBeenCalledWith({ to: '/admin/customers/42', type: 'push' }),
+    );
+  });
+
+  it('Enter while the term is debouncing searches it now; the next Enter opens its result (review WP2.6 M3)', async () => {
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    renderSearch();
+    await user.click(await screen.findByRole('button', { name: 'Search' }));
+    const input = await screen.findByRole('combobox', { name: 'Global search' });
+    await user.type(input, 'xyz');
+    await screen.findByText('No results found.');
+    // Typed and Enter before the debounce: nothing opens yet, and "ada" is searched at once.
+    await user.clear(input);
+    await user.type(input, 'ada{Enter}');
+    expect(goSpy).not.toHaveBeenCalled();
+    await screen.findByRole('option', { name: /Ada Lovelace/i });
+    expect(searchQueries).toContain('ada');
+    await user.keyboard('{Enter}');
+    await waitFor(() =>
+      expect(goSpy).toHaveBeenCalledWith({ to: '/admin/customers/42', type: 'push' }),
+    );
   });
 });
