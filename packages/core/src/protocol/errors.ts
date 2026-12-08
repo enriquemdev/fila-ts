@@ -19,6 +19,7 @@ export const FILA_ERROR_CODES = [
   'payload_too_large',
   'unsupported_media_type',
   'internal',
+  'export_too_large',
 ] as const;
 export type FilaErrorCode = (typeof FILA_ERROR_CODES)[number];
 
@@ -35,6 +36,7 @@ export const FILA_ERROR_STATUS: Readonly<Record<FilaErrorCode, number>> = Object
   payload_too_large: 413,
   unsupported_media_type: 415,
   internal: 500,
+  export_too_large: 422,
 });
 
 /** Messages per field path (`email`, `items.0.quantity`), or under `_form`. */

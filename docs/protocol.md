@@ -6,7 +6,8 @@
 > coinciden, es un bug de uno de los dos: se corrige el que esté mal y se añade un test.
 >
 > "DEBE", "NO DEBE" y "PUEDE" tienen el sentido de RFC 2119. Fecha: 2026-12-04 (WP1.0); §12–§18 (Fase 2):
-> 2026-12-06 (WP2.0). Las secciones de Fase 2 son contrato: cada una dice qué lane la implementa.
+> 2026-12-06 (WP2.0); §20 (export CSV, tope de página): 2026-12-07 (WP2.10). Las secciones de Fase 2
+> son contrato: cada una dice qué lane la implementa.
 
 ## 1. Alcance y convenciones
 
@@ -47,6 +48,7 @@ Fase 2 (contratos de WP2.0; los implementan las lanes 2.1–2.6, hasta entonces 
 | `POST` | `/:resource/actions/:action` | `{ data? }` · `{ id, data? }` · `{ ids, data? }` | 200 `ActionResponse` (§13) |
 | `GET` | `/:resource/:id/relations/:relation` | — (query de §4 del resource destino) | 200 `{ data: Record[], total }` (§16) |
 | `GET` | `/_search` | — (`?q=`) | 200 `{ data: GlobalSearchGroup[] }` (§17) |
+| `GET`, `HEAD` | `/:resource/export/csv` | — (query de §4 sin `page`/`perPage`) | 200 `text/csv` en streaming (§20; WP2.10) |
 
 `GET /:resource` acepta además `trashed=without|with|only` en resources con soft deletes (§18.2). Los
 nombres `_me` y `_search` no chocan con ningún resource (un nombre de resource empieza por una letra).
@@ -123,7 +125,7 @@ servidor y devuelve un `Result`: nunca lanza.
 | Parámetro | Regla | Por defecto |
 |---|---|---|
 | `page` | Entero canónico (`/^[1-9]\d*$/`) entre 1 y `MAX_PAGE` | 1 |
-| `perPage` | Entero canónico entre 1 y `MAX_PER_PAGE`. Cualquier valor del rango vale (las `perPageOptions` son solo UI) | `table.defaultPerPage` |
+| `perPage` | Entero canónico entre 1 y el tope del resource (`whitelist.perPage.max`, por defecto `MAX_PER_PAGE`, §20.10). Cualquier valor del rango vale (las `perPageOptions` son solo UI) | `table.defaultPerPage` |
 | `sort` | Lista separada por comas de `campo` (asc) o `-campo` (desc); como mucho `MAX_SORTERS`; solo campos ordenables; sin repetidos | `table.defaultSort` |
 | `search` | §6 | — |
 | `filters` | JSON de un array de `Filter` (§5), como mucho `MAX_FILTERS_PARAM_LENGTH` caracteres | — |
@@ -276,13 +278,14 @@ el cuerpo); el cliente las usa para acotar la UI y validar antes de enviar.
 |---|---|---|
 | `DEFAULT_PER_PAGE` | 10 | `perPage` por defecto si el resource no fija otro |
 | `DEFAULT_PER_PAGE_OPTIONS` | `[10, 25, 50, 100]` | Opciones del selector si el resource no fija otras |
-| `MAX_PER_PAGE` | 100 | `perPage` |
+| `MAX_PER_PAGE` | 100 | `perPage` por defecto; configurable por módulo/panel y resource hasta `HARD_MAX_PER_PAGE` (§20.10) |
+| `HARD_MAX_PER_PAGE` | 1 000 | Tope absoluto de `maxPerPage` (§20.10) |
 | `MAX_PAGE` | 100 000 | `page` (acota el `OFFSET`) |
 | `MAX_SORTERS` | 3 | Claves de `sort` |
 | `MAX_FILTERS` | 50 | Nodos de `filters` |
 | `MAX_FILTER_DEPTH` | 3 | Anidamiento de `filters` |
 | `MAX_IN_VALUES` | 100 | Valores de `in`/`nin`, e `ids` de `options/:relation` |
-| `MAX_BULK_IDS` | `MAX_PER_PAGE` | `ids` de un bulk |
+| `MAX_BULK_IDS` | `MAX_PER_PAGE` | `ids` de un bulk (por defecto; el tope efectivo es el tope de página del resource, §20.10) |
 | `MAX_STRING_LENGTH` | 255 | Valores string de filtros y `search` |
 | `MAX_SEARCH_TERMS` | 8 | Palabras de `search` |
 | `MAX_FILTERS_PARAM_LENGTH` | 10 000 | Caracteres del parámetro `filters` (antes de parsearlo) |
@@ -294,6 +297,9 @@ el cuerpo); el cliente las usa para acotar la UI y validar antes de enviar.
 | `DEFAULT_GLOBAL_SEARCH_LIMIT` | 5 | Resultados por resource en `GET /_search` si el resource no fija otro (§17) |
 | `MAX_GLOBAL_SEARCH_LIMIT` | 20 | `globalSearch.limit` |
 | `MAX_GRID_COLUMNS` | 12 | `columns` de un layout (§14.1) |
+| `DEFAULT_EXPORT_MAX_ROWS` | 10 000 | Filas de un export si ni el módulo ni el resource fijan otro (§20.6) |
+| `MAX_EXPORT_ROWS` | 1 000 000 | Tope de `export.maxRows` (§20.6) |
+| `DEFAULT_EXPORT_BATCH_SIZE` | 500 | Filas por lote de un export (§20.5) |
 
 ## 8. Ids
 
@@ -349,6 +355,7 @@ Es un superconjunto de `HttpError` de Refine: el data provider lo reenvía tal c
 | `not_found` | 404 | No existe, está fuera del scope, o el id de ruta está mal formado |
 | `conflict` | 409 | P2003 (está en uso) o un hook lo veta; mensaje genérico |
 | `payload_too_large` | 413 | Cuerpo demasiado grande |
+| `export_too_large` | 422 | Un export tiene más filas que su `maxRows` (§20.6) |
 | `unsupported_media_type` | 415 | Cuerpo que no es JSON |
 | `internal` | 500 (o el 5xx de una `HttpException`) | Todo lo demás; mensaje genérico, el detalle solo en el log. Una `HttpException` 5xx de `getUser` o de un hook conserva su status (502, 503…) con el mensaje genérico |
 
@@ -373,7 +380,9 @@ Helpers: `filaError`, `validationError`, `invalidQueryError`, `notFoundError`, `
 - En Refine, `pagination.mode: 'server'` se traduce a `page`/`perPage`. Para `'off'` y `'client'`
   el data provider DEBE pedir `page=1&perPage=MAX_PER_PAGE` y **fallar** (error visible, no truncar en
   silencio) si `total > data.length` (N7).
-- Las opciones del selector de tamaño salen de `whitelist.perPage.options` (todas ≤ `MAX_PER_PAGE`).
+- Las opciones del selector de tamaño salen de `whitelist.perPage.options` (todas ≤ el tope efectivo,
+  `whitelist.perPage.max`, por defecto `MAX_PER_PAGE`; §20.10). Para descargar todas las filas de un
+  query está el export CSV (§20).
 
 ### 10.2 getMany
 
@@ -383,12 +392,13 @@ orden de la respuesta no está garantizado; el cliente reordena por id.
 
 ### 10.3 Bulk delete
 
-- `POST /:resource/bulk/delete` con `{ ids }`: `bulkRequestSchema(codec)` exige un objeto estricto con
-  1…`MAX_BULK_IDS` ids válidos para el codec (sin coerción) y quita repetidos.
+- `POST /:resource/bulk/delete` con `{ ids }`: `bulkRequestSchema(codec, { maxIds })` exige un objeto estricto con
+  1…`maxIds` (por defecto `MAX_BULK_IDS`) ids válidos para el codec (sin coerción) y quita repetidos.
 - Borra los registros de esos ids que estén dentro del `scope`, ejecutando `beforeDelete`/`afterDelete`
   por registro, todo en una transacción. Responde `{ count }` con los que se borraron de verdad (los ids
   inexistentes o fuera del scope no cuentan ni son error).
-- La selección es por página y se resetea al cambiar el query (I5): `MAX_BULK_IDS = MAX_PER_PAGE`.
+- La selección es por página y se resetea al cambiar el query (I5): `MAX_BULK_IDS = MAX_PER_PAGE`; con un
+  tope de página configurado, el límite de ids es ese tope (§20.10).
 
 ### 10.4 Options de una relación
 
@@ -593,6 +603,7 @@ contenido de `data` sí va después de la policy.
 | `POST /:resource/bulk/delete` | `deleteAny`; además `delete` por registro (los denegados no se borran ni cuentan) |
 | `restore` / `forceDelete` (§18.4) | `restore`/`forceDelete` (fila); `restoreAny`/`forceDeleteAny` + la de registro (bulk) |
 | `POST /:resource/actions/:action` custom | `action.<nombre>` (§13.3) |
+| `GET`/`HEAD /:resource/export/csv` | `viewAny` **y** `export` (§20.2) |
 | `GET /:resource/:id/relations/:relation` | `view` del padre + `viewAny` del destino (§16) |
 | Escribir un campo en create/update | `field.<campo>` (§14.2) |
 
@@ -1182,3 +1193,265 @@ defineResourceServer(sales, {
 - Arranque: cada clave de `relations` DEBE ser una relación `belongsTo` del resource, con `scope`
   función y `targetScope` `'and'`/`'replace'`; cualquier otra clave → `ResourceDefinitionError`.
 - Las actions no tienen `belongsTo` (§13.1): su handler valida las FKs de su `form` con `tx`.
+
+## 20. Exportación CSV y tope de página configurable
+
+Implementa: **WP2.10** (Fase 3.3, mitad de exportación, adelantada). Contratos: `protocol/export.ts` y
+`protocol/csv.ts` de `@fila-ts/core` (query, nombre de fichero, codificador CSV), la ability `export`
+(§12) y `ResourceServerOptions.export` / `FilaModuleOptions.export` de `@fila-ts/nest`
+(`packages/nest/src/export/`).
+
+### 20.1 Endpoint
+
+| Método | Ruta | Respuesta |
+|---|---|---|
+| `GET` | `/:resource/export/csv` | 200 `text/csv; charset=utf-8`, en streaming (§20.5) |
+| `HEAD` | `/:resource/export/csv` | 200 con las mismas cabeceras y sin cuerpo (§20.7) |
+
+- **Ruta de dos segmentos** (como `options/:relation` y `uploads/:field`): un id es siempre **un**
+  segmento (§8), así que `export/csv` no puede ocultar nunca `GET /:resource/:id`, con ningún codec
+  (`stringId()` admite `export.csv` como id; `export/csv` no). Deja sitio a otros formatos.
+- **Opt-in por resource**: solo existe si el servidor del resource declara `export`
+  (`defineResourceServer(resource, { export: true | { … } })`) y tiene controlador generado. Si no,
+  404 `not_found`, como un built-in que no aplica (§13.2).
+- **Query**: exactamente los parámetros de la lista menos la paginación: `sort`, `search`, `filters`
+  y `trashed` (§4, §6, §18.2), validados por `parseExportQuery(params, whitelist)`, que rechaza `page`
+  y `perPage` (400 `invalid_query`, "un export no tiene páginas") y delega todo lo demás en
+  `parseListQuery` con la whitelist del resource. Mismo parser, misma whitelist, mismo compilador:
+  un parámetro desconocido, repetido o fuera de la whitelist → 400, igual que la lista.
+  `serializeExportQuery` lo construye en el cliente (el orden y la normalización de §4).
+- **Filas**: las de `GET /:resource` con el mismo query string, sin paginar: `scope` del resource
+  llamado con **`operation: 'list'`** (el mismo valor que la lista, para que un `scope` que distingue
+  operaciones no pueda dejar el export sin acotar), papelera según `trashed`, filtros y búsqueda
+  compilados por el mismo compilador, y el mismo orden (`sort` o `defaultSort`, más `id asc` como
+  desempate).
+
+### 20.2 Orden y abilities
+
+`getUser` (401) → resource sin `export` o sin controlador (404) → `viewAny` (403) → `export` (403) →
+columnas permitidas (403 si no queda ninguna, §20.3) → query (400) → tope de filas (422, §20.6) → 200.
+
+- **`export`** es una ability de resource (sin registro) nueva, con las reglas de §12.2: sin `policy`
+  se permite (salvo `strictPolicies: true`); **con `policy` y sin regla `export`, se deniega** (fail
+  closed). `before` la intercepta como cualquier otra (`check === 'export'`). Exportar exige
+  `viewAny` **y** `export`.
+- `GET /_me` incluye `export: boolean` en `ResourceAbilities` **solo** en los resources con export
+  declarado (como `restoreAny` con soft deletes), calculado como `viewAny && export`. El cliente
+  solo muestra el botón con `export === true` (no es optimista: un resource sin export no tiene
+  ruta). Una regla `policy.export` en un resource sin export es un `ResourceDefinitionError`.
+- El 404 de un resource sin export es el mismo que el de una ruta inexistente
+  (`Cannot GET /api/admin/products/export/csv`), sin un mensaje propio.
+
+### 20.3 Columnas
+
+- Por defecto, las **columnas de la tabla** (`resource.table.columns`), en orden, con su etiqueta
+  (`label` o `fieldLabel(field)`; las `money` añaden la moneda: `Total (EUR)`). `export.columns`
+  las sustituye: `{ field, label?, values?, decimals?, format?, visible?, formulaGuard? }`.
+- Un `field` es una clave del **schema del record** (`whitelist.select`) o `relación.campo` de un
+  `belongsTo` declarado cuyo `campo` es una clave del schema del record del resource **destino**.
+  Nada más: ni columnas de la base de datos fuera del schema, ni campos de input (los "virtuales"
+  de escritura no existen en el record), ni rutas de más de un salto. Se comprueba al arrancar
+  (`ResourceDefinitionError`). Igual que en la lista (§11.2), una ruta de relación aplica solo el
+  scope del padre.
+- **Acceso al destino**: una columna `relación.campo` cuyo `campo` **no** está en el
+  `relation.select` del resource (lo que la lista ya devuelve de esa relación, normalmente el
+  título) solo se incluye si el usuario tiene `viewAny` en el resource **destino** (su policy, con
+  `before`; un destino sin policy lo permite, como su `GET`). Si no, la columna se **quita**, como una
+  `visible` denegada: el resto del fichero es legítimo, así que no se responde 403 (salvo que no
+  quede ninguna columna). Se evalúa una vez por petición y destino. El scope del destino no se
+  aplica (como en la lista); una regla más fina va en `visible`.
+- `visible(user)` es la regla de **lectura** por columna del export: solo `=== true` la incluye (un
+  `undefined` o un valor *truthy* que no sea `true` la quita); si
+  lanza, aborta la petición (como una regla de policy). Las columnas denegadas no aparecen ni en la
+  cabecera ni en las filas. Si no queda ninguna → 403. (`policy.fields` decide quién **escribe** un
+  campo, no quién lo lee: la lista ya devuelve todo el schema del record a quien tiene `viewAny`.)
+- **Sin N+1**: cada lote es un único `findMany` con el `select` del record más un `select` anidado
+  por relación (los atributos de las columnas `relación.campo` se añaden al `select` de esa relación
+  solo para el export), es decir, un `JOIN`/subconsulta por lote, nunca una consulta por fila.
+
+### 20.4 Formato
+
+Cada celda sale del valor **serializado** del record (§2) y del tipo de la columna en la metadata:
+
+| Tipo | Celda |
+|---|---|
+| `null`, ausente, relación sin registro | vacía |
+| `String`, id | el texto tal cual |
+| `Int`, `Float` | `String(n)` (sin separador de miles, punto decimal; un `Float` enorme o diminuto puede salir con exponente, `1e+21`) |
+| `Decimal`, `BigInt` | el string canónico de §2 (`"49.9"`); con `decimals: n`, redondeo decimal exacto (mitad lejos de cero) a `n` cifras, sin pasar por `number` |
+| columna `money` de la tabla | como `Decimal` con las cifras de la moneda (`Intl`: EUR 2, JPY 0), sin símbolo ni separadores |
+| `Boolean` | `true` / `false` (o `export.booleans: ['Sí', 'No']`) |
+| `DateTime` | ISO 8601 UTC (`2026-12-07T10:30:00.000Z`) |
+| `DateTime @db.Date` | `YYYY-MM-DD` |
+| enum | el valor crudo; con `values: 'label'`, la etiqueta (`labels` de la columna `badge` o `fieldLabel(valor)`) |
+| `Json`, listas | `JSON.stringify` |
+
+- `format(value, record)` sustituye la tabla anterior para su columna; recibe el valor serializado y
+  el record (con sus relaciones) y devuelve `string | number | boolean | null | undefined`.
+- **RFC 4180**: separador `,`; una celda con `"`, `,`, CR o LF va entre comillas dobles y sus `"` se
+  duplican; cada fila (también la cabecera y la última) termina en **CRLF**.
+- **Cabecera**: una fila con las etiquetas de las columnas (codificadas igual que las celdas).
+- **BOM UTF-8** (`﻿`) al principio: **activado por defecto** (Excel no detecta UTF-8 sin él);
+  `bom: false` en el módulo o en el resource lo quita.
+- **Inyección de fórmulas** (OWASP *CSV Injection*): una celda (cabecera incluida) que empieza por
+  `=`, `+`, `-`, `@`, sus formas de ancho completo (`＝`, `＋`, `－`, `＠`, que algunas hojas
+  convierten a ASCII al teclear), tabulador (`\t`) o CR (`\r`) se prefija con `'`, **salvo** que la
+  celda entera sea un número decimal literal (`/^-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?$/`): un
+  literal numérico no puede contener una fórmula ni una llamada DDE, y así los negativos siguen
+  siendo números en la hoja (`-12.5`), vengan de una columna numérica o de texto. Se aplica a la
+  salida de `format` también. Después se aplica el entrecomillado RFC 4180.
+- **La `'` se ve**: es el prefijo de texto de Excel al **teclear**, pero al abrir un CSV Excel,
+  LibreOffice y Numbers la muestran como parte del valor (`'+1 801 555 0100`). Es el precio de no
+  evaluar nunca la celda. Una columna puede renunciar a la protección con `formulaGuard: false`
+  (sus celdas solo se entrecomillan): **solo** para valores validados al escribir que no pueden
+  empezar una fórmula (un teléfono E.164 comprobado por el schema de input), porque una celda como
+  `=HYPERLINK(…)` se evaluará en la hoja de quien abra el fichero. La cabecera siempre se protege.
+  Los espacios (o los de ancho cero) antes de `=` no se neutralizan: las hojas habituales no
+  evalúan esa celda.
+
+### 20.5 Streaming
+
+- **Lotes por keyset**: `findMany` con `take: batchSize` (por defecto 500) sobre el orden de §20.1
+  y, desde el segundo lote, la condición "estrictamente después de la última fila" sobre todas las
+  claves de orden con el desempate por `id`. Respeta la semántica de `NULL` de §4 (al final en
+  `asc`, al principio en `desc`; una relación ausente cuenta como `NULL`). Los booleanos se comparan
+  con `false < true` y los enums por su orden **en Postgres** (`pg_enum.enumsortorder`, el del
+  `ORDER BY`), porque Prisma no tiene `gt`/`lt` para ellos. Los strings se comparan con la collation
+  de la base de datos (la misma del `ORDER BY`).
+- **Claves verificadas contra el catálogo**: el keyset solo es exacto si el cursor es el valor
+  guardado y la comparación es la del `ORDER BY`. Para cada clave que el schema de Prisma no
+  garantiza el servidor consulta una vez por proceso y columna `information_schema.columns` (y
+  `pg_enum`): un enum cuyas etiquetas son las del schema usa el orden de Postgres; un `DateTime` debe
+  tener precisión ≤ 3 (un `Date` de JS guarda milisegundos; `date` siempre vale) y un `Float` debe
+  ser `double precision`. Si una clave no cumple (un `timestamptz` de microsegundos, un enum con
+  `@map`, un `real`) o el catálogo no se puede leer, ese export usa **lotes por `OFFSET`** (`skip`),
+  que siguen al `ORDER BY` sea cual sea el valor, y se escribe un aviso en el log una vez por
+  motivo. Un fallo al leer el catálogo no se recuerda: el siguiente export vuelve a preguntar.
+- **Sin snapshot**: cada lote es una sentencia (no se mantiene una transacción ni una conexión
+  mientras un cliente lento descarga). Una fila que cambia su clave de orden durante el export, o
+  (con `OFFSET`) una inserción o un borrado anterior a la posición, puede hacer que una fila salga
+  dos veces o ninguna. Dos comprobaciones convierten eso en un export **fallido** en lugar de un
+  fichero incorrecto: un lote que repite un `id` del lote anterior, y un total de filas enviadas
+  distinto del `count` inicial que un segundo `count` al final no confirma. Ambas abortan la
+  respuesta (§20.5, auditoría `failed`). No detectan todo (una fila que se mueve y otra que se
+  inserta se compensan); el desempate por `id` garantiza que el bucle termina y el tope de §20.6
+  que nunca se envían más de `maxRows` filas.
+- **Backpressure**: el siguiente lote solo se pide cuando el socket ha aceptado el anterior (un
+  `Readable` en modo bytes sobre un generador, conectado con `pipeline` a la respuesta): con un
+  cliente parado, el servidor deja de consultar.
+- **Desconexión**: si el cliente cierra la conexión, `pipeline` destruye el stream, el generador
+  termina (`finally`) y no se lanza ninguna consulta más; la auditoría recibe `aborted`.
+- **Error con las cabeceras ya enviadas** (la base de datos falla, una columna `format` lanza, la
+  auditoría de `completed` lanza, o aparecen más filas que el tope): la respuesta se **aborta**
+  destruyendo el socket, sin el chunk final de `Transfer-Encoding: chunked`. El cliente ve un error
+  de red (fetch rechaza al leer el cuerpo; el navegador marca la descarga como fallida), nunca un
+  fichero truncado con un 200 limpio. El error se registra en el log de Nest y la auditoría recibe
+  `failed`. Un error **antes** de la primera fila sigue siendo una respuesta JSON de §9, salvo en
+  una petición navegada (§20.9).
+
+### 20.6 Tope de filas
+
+- `maxRows`: `FilaModuleOptions.export.maxRows` (por defecto **10 000**) y, por resource,
+  `export.maxRows`; entero entre 1 y `MAX_EXPORT_ROWS` (1 000 000).
+- **Se rechaza por adelantado**, no se trunca: antes de enviar nada el servidor cuenta las filas
+  (el `count` de la lista) y, si superan el tope, responde **422 `export_too_large`** con un mensaje
+  que dice cuántas hay y cuál es el tope, y las cabeceras `X-Fila-Export-Rows` y
+  `X-Fila-Export-Limit`. Truncar produciría un fichero que parece completo y no lo es.
+- Si durante el streaming aparecen más filas que el tope (inserciones entre el `count` y los
+  lotes), la respuesta se aborta (§20.5): nunca se envía un fichero de más de `maxRows` filas.
+- **Sin límite de concurrencia**: el módulo no limita cuántos exports corren a la vez por usuario o
+  proceso (cada uno usa una conexión por lote, no una por export). El *throttling* es del host
+  (`@nestjs/throttler` sobre la ruta, un proxy). Cada `HEAD` hace el `count` completo sin auditoría,
+  así que el modo `navigate` cuenta dos veces por descarga.
+
+### 20.7 Cabeceras y `HEAD`
+
+- `Content-Type: text/csv; charset=utf-8`, `Cache-Control: no-store`,
+  `X-Content-Type-Options: nosniff`, `X-Fila-Export-Rows` (filas contadas al empezar) y
+  `Content-Disposition: attachment; filename="<ascii>"; filename*=UTF-8''<pct>` (RFC 6266 + RFC 5987).
+- Nombre: `<base>-<YYYY-MM-DD>T<HH-mm-ss>Z.csv` en UTC (`orders-2026-12-07T10-30-00Z.csv`), con
+  `base` = `export.filename` o el nombre del resource. `filename` lleva solo ASCII seguro
+  (`[A-Za-z0-9._-]`, el resto `_`); `filename*` lleva el nombre completo en UTF-8 codificado
+  (`exportFilename`, `contentDisposition` de core).
+- `HEAD` ejecuta **todas** las comprobaciones del `GET` (401 → 404 → 403 → 400 → 422, incluido el
+  `count`) y responde con las cabeceras, sin cuerpo y sin auditoría. El cliente lo usa como
+  comprobación previa antes de navegar a la URL (§20.9). Un host con CORS DEBE exponer
+  `Content-Disposition`, `X-Fila-Export-Rows` y `X-Fila-Export-Limit` (`exposedHeaders`).
+
+### 20.8 Auditoría
+
+`FilaModuleOptions.export.onExport(event)` recibe `{ user, resource, query, columns, rows,
+outcome, error?, execution }`: `query` es el `ParsedListQuery` validado (`sort`, `search`,
+`filters`, `trashed`), `columns` los paths exportados (tras `visible`) y `rows` las filas enviadas.
+`outcome`:
+- `completed`: se llama **antes** de cerrar la respuesta; si lanza, la respuesta se aborta (§20.5),
+  así un host que exige auditoría nunca entrega un fichero completo sin su registro;
+- `too_large` (el 422 de §20.6), `aborted` (el cliente se fue) y `failed` (error tras las
+  cabeceras, incluidas las comprobaciones de consistencia de §20.5): sus errores se registran en el
+  log y no cambian la respuesta.
+Cada export recibe **un único** resultado: si el cliente se va después de auditado `completed`, no se
+añade `aborted`.
+`HEAD` y las respuestas 401/403/404/400 no llaman a la auditoría.
+
+### 20.9 Cliente
+
+- `FilaDataProvider.exportCsv({ resource, filters, sorters })` construye el query con `toListQuery`
+  (el mismo `$search`, `$trashed` y saneado que `getList`) y `serializeExportQuery`. Modo
+  (`dataProviderOptions.exportMode`):
+  - `navigate` (por defecto si el data provider no tiene `headers` ni `fetch` propios: la sesión va
+    en cookies): `HEAD` con las credenciales del data provider; si responde 200, el panel navega a
+    la URL del `GET` con un `<a>` (misma pestaña; `Content-Disposition: attachment` hace que el
+    navegador descargue sin salir de la página). El fichero va del socket al disco sin pasar por la
+    memoria de la página. Solo lleva cookies: una navegación no puede añadir cabeceras. Un `HEAD`
+    fallido **es** el error, sin una segunda petición (un `GET` podría pasar donde el `HEAD` falló y
+    descargar el fichero entero solo para leer un error): el 422 se redacta como el del servidor con
+    `X-Fila-Export-Rows`/`-Limit`, y el resto con mensajes por estado (400, 401, 403, 404, 5xx). Un
+    servidor o proxy sin `HEAD` (405/501) pasa directamente a la descarga.
+  - **Errores del `GET` navegado**: si el `GET` falla antes de la primera fila (entraron filas y ya
+    supera el tope, la base de datos falla, el usuario perdió el permiso), un JSON reemplazaría el
+    panel. Con `Sec-Fetch-Mode: navigate` el servidor responde **200** `text/plain` con
+    `Content-Disposition: attachment; filename="<base>-export-error.txt"`, el mensaje del error en el
+    cuerpo y `X-Fila-Export-Error: <estado> <code>` (`422 export_too_large`); el navegador descarga
+    ese fichero y la pestaña se queda en el panel (verificado en Chrome y en WebKit/iPad). Es 200
+    porque Chrome no descarga un `attachment` con un estado de error: sustituye la pestaña por su
+    página "No se puede acceder a este sitio". Se descartó un `<iframe>` oculto: la página no puede
+    leer el error de un iframe de otro origen (la API), así que no sabría qué mostrar, y la misma
+    pestaña con un `attachment` es el camino que ya funciona en Safari de iPad. Los errores que el host lanza antes de
+    llegar a `FilaModule` (un guard global, un proxy) quedan fuera; las peticiones de script
+    (`fetch`, el `HEAD`) siguen recibiendo el JSON de §9.
+  - `fetch` (por defecto con `headers` o `fetch` propios, p. ej. un bearer token): `GET` con las
+    cabeceras y credenciales del data provider, el cuerpo completo en un `Blob` (acotado por
+    `maxRows`) y un `<a download>` sobre una URL `blob:` que se revoca un minuto después (Safari
+    cancela la descarga si se revoca antes).
+  Ninguno de los dos usa `window.open` (Safari en iPad bloquea los popups abiertos tras un `await`).
+  `exportCsv` rechaza fuera de un navegador (`invalid_request`); `exportCsvUrl(params)` da la URL
+  del export para otros usos, y `canExportCsv(provider)` dice si un data provider lo implementa.
+- El botón **Export CSV** de la cabecera de la lista (`ResourceTable`, `ExportCsvButton`) usa los
+  filtros, la búsqueda, el query builder, el orden y la papelera **actuales** de la tabla (todas las
+  páginas), solo aparece con `_me` `export: true` (no es optimista: un resource sin export daría
+  404) y con un data provider que implementa `exportCsv`, se deshabilita mientras dura la petición y
+  notifica el resultado o el error (p. ej. el 422 del tope, con su mensaje). Aparece también en una
+  tabla de solo lectura (exportar no escribe), pero no en las tablas embebidas de un relation
+  manager (listan otro endpoint).
+
+### 20.10 Tope de página configurable
+
+- `MAX_PER_PAGE` (100) pasa a ser el tope **por defecto**. Se configura por módulo/panel
+  (`FilaModuleExtras.maxPerPage`; en el cliente `FilaPanel maxPerPage`, o `maxPerPage` de
+  `createFilaDataProvider` si se usa sin `FilaPanel`) y por
+  resource (`table.maxPerPage`, que gana), siempre entre 1 y **`HARD_MAX_PER_PAGE` (1 000)**: una
+  página se serializa entera en memoria (con `$abilities` por fila, §12.4) y la UI la pinta entera;
+  1 000 filas son unos cientos de KB de JSON. El `OFFSET` máximo es `MAX_PAGE × perPage` (100 M
+  filas con 1 000): acotado solo nominalmente, una página profunda es cara con cualquier tope. Para
+  más filas está el export (§20).
+- El servidor rechaza `perPage` por encima del tope efectivo del resource con el 400 de siempre
+  (`whitelist.perPage.max`, que `parseListQuery` aplica). `perPageOptions` y `defaultPerPage` DEBEN
+  caber en el tope efectivo (`ResourceDefinitionError` al arrancar el módulo, y el mismo error en el
+  cliente al derivar la whitelist del panel); el cliente acota el `perPage` de la URL, el de las
+  listas sin paginar y el de `getMany` (cuyos trozos de ids nunca superan una página) al mismo tope.
+- **Los bulk siguen a la página**: `MAX_BULK_IDS`/`MAX_ACTION_IDS` (100) son el tope por defecto, y el
+  tope efectivo de ids de `POST /bulk/delete` y de una action bulk es el tope de página efectivo del
+  resource (una selección es como mucho una página, §10.3). Quien sube el tope de página debe
+  dimensionar `transaction.timeout`: un bulk corre en una sola transacción.
+- El tope del cliente DEBE coincidir con el del servidor: el resource compartido lleva su
+  `table.maxPerPage`; el valor por módulo se pasa igual a `FilaModule` y a `FilaPanel`.

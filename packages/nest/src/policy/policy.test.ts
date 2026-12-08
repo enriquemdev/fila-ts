@@ -50,7 +50,7 @@ describe('checkPolicy (startup)', () => {
         fields: { secret: () => true, name: 'yes' },
       }),
     ).toEqual([
-      'policy.deleteany is not a policy rule (expected before, viewAny, view, create, update, delete, deleteAny, restore, restoreAny, forceDelete, forceDeleteAny, actions, fields)',
+      'policy.deleteany is not a policy rule (expected before, viewAny, view, create, update, delete, deleteAny, restore, restoreAny, forceDelete, forceDeleteAny, export, actions, fields)',
       'policy.view must be a function',
       'policy.actions.nope: the resource has no custom action "nope"',
       'policy.actions.archive must be a function (row action)',

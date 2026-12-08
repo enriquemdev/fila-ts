@@ -8,6 +8,8 @@
  *   cancelling a `shipped` order (skipped by the bulk `cancel`).
  * - Order actions (WP2.2): `exportSummary` (read-only) for everyone; `markDelivered` and `cancel`
  *   for admins. When each applies (`visible`) is part of the shared resource, not of the policy.
+ * - CSV export (WP2.10) of customers and orders: admins only (with a policy, a missing `export`
+ *   rule would deny everyone).
  * - `viewer` is read-only: it lists and opens customers, products and orders, and does not see
  *   `users` at all (`viewAny: false` removes it from the navigation; its API answers 403).
  *
@@ -35,11 +37,17 @@ export const readOnlyForViewers = {
   forceDeleteAny: isAdmin,
 } satisfies ResourcePolicy<never, DemoUser>;
 
+/** `readOnlyForViewers` plus the CSV export (docs/protocol.md §20.2): admins only. */
+export const exportableForAdmins = {
+  ...readOnlyForViewers,
+  export: isAdmin,
+} satisfies ResourcePolicy<never, DemoUser>;
+
 /** Shipped and delivered orders cannot be deleted, not even by an admin (also in bulk). */
 export const UNDELETABLE_ORDER_STATUSES: ReadonlySet<string> = new Set(['shipped', 'delivered']);
 
 export const orderPolicy: ResourcePolicy<typeof orders, DemoUser> = {
-  ...readOnlyForViewers,
+  ...exportableForAdmins,
   delete: (user, order) => isAdmin(user) && !UNDELETABLE_ORDER_STATUSES.has(order.status),
   actions: {
     markDelivered: (user) => isAdmin(user),

@@ -30,6 +30,16 @@ export type {
   ResourceServerOptions,
   ResourceWriteContext,
 } from './contracts.ts';
+// CSV export (WP2.10).
+export { ExportLimitError, FilaExportService } from './export/export.service.ts';
+export type {
+  ExportCellValue,
+  ExportColumn,
+  FilaExportEvent,
+  FilaExportOptions,
+  FilaExportOutcome,
+  ResourceExportOptions,
+} from './export/export.types.ts';
 export {
   FilaModule,
   type FilaModuleForRootAsyncOptions,

@@ -363,7 +363,10 @@ export class FilaResourceService implements OnModuleInit {
     // 401 → policy `deleteAny` (403) → body (422) → per record: scope (not counted), then `delete`
     // (denied records are neither deleted nor counted; docs/protocol.md §12.2).
     await authorize(runtime, subject, 'deleteAny');
-    const body = (await this.validateBody(bulkRequestSchema(runtime.resource.id), rawBody)) as {
+    const body = (await this.validateBody(
+      bulkRequestSchema(runtime.resource.id, { maxIds: runtime.maxPerPage }),
+      rawBody,
+    )) as {
       readonly ids: readonly RecordId[];
     };
     const scope = await this.scope(runtime, call, 'bulkDelete');

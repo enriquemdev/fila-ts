@@ -244,8 +244,14 @@ export interface TableDefinition<
   readonly splitSearchTerms?: boolean;
   /** Order when the request has no `sort`. The server always appends `id` as a tie-breaker. */
   readonly defaultSort?: readonly SortDefinition<P>[];
-  /** Default `DEFAULT_PER_PAGE_OPTIONS`; each at most `MAX_PER_PAGE`. */
+  /** Default `DEFAULT_PER_PAGE_OPTIONS`; each at most the page cap (`maxPerPage`). */
   readonly perPageOptions?: readonly number[];
+  /**
+   * Largest `perPage` of this resource (docs/protocol.md §20.10), 1…`HARD_MAX_PER_PAGE`. Wins over
+   * the module/panel `maxPerPage`. Default: theirs, else `MAX_PER_PAGE`. Bulk requests accept as
+   * many ids (a selection is one page at most).
+   */
+  readonly maxPerPage?: number;
   /** Must be one of `perPageOptions`. Default: `DEFAULT_PER_PAGE` if listed, else the first option. */
   readonly defaultPerPage?: number;
   /**
@@ -280,6 +286,8 @@ export interface ResolvedTable<
   readonly defaultSort: readonly SortDefinition<P>[];
   readonly perPageOptions: readonly number[];
   readonly defaultPerPage: number;
+  /** `undefined`: the module/panel page cap applies (docs/protocol.md §20.10). */
+  readonly maxPerPage?: number;
   readonly headerActions: readonly BuiltinHeaderAction[];
   readonly actions: readonly BuiltinRowAction[];
   readonly bulkActions: readonly BuiltinBulkAction[];

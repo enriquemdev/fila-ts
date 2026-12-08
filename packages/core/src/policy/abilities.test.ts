@@ -290,3 +290,39 @@ describe('client helpers', () => {
     expect(canWriteField({ fields: {} }, '__proto__')).toBe(true);
   });
 });
+
+describe('export ability (docs/protocol.md §20.2)', () => {
+  const user = { role: 'viewer' };
+
+  it('follows the built-in rules: allowed without a policy, denied by strict and by a policy without it', async () => {
+    expect(await checkAbility(undefined, user, 'export')).toBe(true);
+    expect(await checkAbility(undefined, user, 'export', undefined, { strict: true })).toBe(false);
+    expect(await checkAbility({ viewAny: () => true }, user, 'export')).toBe(false);
+    expect(await checkAbility({ export: () => true }, user, 'export')).toBe(true);
+    expect(await checkAbility({ before: () => true }, user, 'export')).toBe(true);
+    expect(await checkAbility({ export: () => true, before: () => false }, user, 'export')).toBe(
+      false,
+    );
+  });
+
+  it('is in GET /_me only for exportable resources, as viewAny && export', async () => {
+    const plain = await evaluateResourceAbilities(undefined, user);
+    expect(plain).not.toHaveProperty('export');
+    expect(resourceAbilitiesSchema.safeParse(plain).success).toBe(true);
+    const allowed = await evaluateResourceAbilities(undefined, user, { exportable: true });
+    expect(allowed.export).toBe(true);
+    expect(resourceAbilitiesSchema.safeParse(allowed).success).toBe(true);
+    const noList = await evaluateResourceAbilities(
+      { viewAny: () => false, export: () => true },
+      user,
+      { exportable: true },
+    );
+    expect(noList.export).toBe(false);
+    const noRule = await evaluateResourceAbilities({ viewAny: () => true }, user, {
+      exportable: true,
+    });
+    expect(noRule.export).toBe(false);
+    expect(abilityChecker(allowed)('export')).toBe(true);
+    expect(abilityChecker(plain)('export')).toBe(false);
+  });
+});

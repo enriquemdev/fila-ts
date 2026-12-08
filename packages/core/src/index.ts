@@ -53,6 +53,17 @@ export {
   prefixErrors,
   splitActionErrors,
 } from './protocol/actions.ts';
+export {
+  CSV_BOM,
+  CSV_DELIMITER,
+  CSV_EOL,
+  currencyFractionDigits,
+  encodeCsvCell,
+  encodeCsvRow,
+  neutralizeFormula,
+  quoteCsvField,
+  roundDecimalString,
+} from './protocol/csv.ts';
 // Protocol: query, values, limits, errors, ids (docs/protocol.md).
 export {
   addFieldError,
@@ -71,6 +82,22 @@ export {
   splitFormErrors,
   validationError,
 } from './protocol/errors.ts';
+export {
+  asciiFilename,
+  contentDisposition,
+  EXPORT_CSV_PATH,
+  EXPORT_ERROR_HEADER,
+  EXPORT_LIMIT_HEADER,
+  EXPORT_QUERY_PARAMS,
+  EXPORT_ROWS_HEADER,
+  type ExportQuery,
+  exportFilename,
+  exportTooLargeMessage,
+  filenameFromContentDisposition,
+  type ParsedExportQuery,
+  parseExportQuery,
+  serializeExportQuery,
+} from './protocol/export.ts';
 export {
   extractSearchFilter,
   isEmptyFilterValue,
@@ -101,14 +128,19 @@ export {
   uuidId,
 } from './protocol/ids.ts';
 export {
+  DEFAULT_EXPORT_BATCH_SIZE,
+  DEFAULT_EXPORT_MAX_ROWS,
   DEFAULT_GLOBAL_SEARCH_LIMIT,
   DEFAULT_PER_PAGE,
   DEFAULT_PER_PAGE_OPTIONS,
+  HARD_MAX_PER_PAGE,
   INT32_MAX,
   INT32_MIN,
   MAX_ACTION_IDS,
   MAX_BULK_IDS,
   MAX_DATE,
+  MAX_EXPORT_BATCH_SIZE,
+  MAX_EXPORT_ROWS,
   MAX_FILTER_DEPTH,
   MAX_FILTERS,
   MAX_FILTERS_PARAM_LENGTH,
@@ -439,7 +471,11 @@ export {
   passwordConfirmations,
   splitVirtual,
 } from './resource/virtual.ts';
-export { deriveWhitelist } from './resource/whitelist.ts';
+export {
+  type DeriveWhitelistOptions,
+  deriveWhitelist,
+  resolveMaxPerPage,
+} from './resource/whitelist.ts';
 export { err, ok, type Result } from './result.ts';
 export { fieldLabel, titleCase } from './strings.ts';
 export { FILA_VERSION } from './version.ts';

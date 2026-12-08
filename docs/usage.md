@@ -852,3 +852,107 @@ route files. WP2.9 grew it to 101 lines (a virtual password and the "Set passwor
 API's hashing hooks (`users.server.ts`, `passwords.ts`) and one migration for `passwordHash`. For comparison: `customers` 67, `products` 73, `orders` 98 lines (with a `belongsTo`
 and a relation filter). What repeats across the four, and what the Fase 3 DSL should remove, is in
 [`PLAN.md` §6](PLAN.md#patrones-repetidos-en-fase-1--candidatos-a-dsl).
+
+## CSV export
+
+A list can be downloaded as CSV: what the table shows (search, sort, filters, query builder, trash),
+every page of it, through the same parser, whitelist, `scope` and policies as the list
+(docs/protocol.md §20). It is **opt-in per resource on the server**:
+
+```ts
+// apps/example-api/src/fila/fila.config.ts
+defineResourceServer(customers, { policy: exportableForAdmins, export: true }), // the table's columns
+defineResourceServer(orders, { policy: orderPolicy, export: orderExport }),     // columns of its own
+
+// apps/example-api/src/fila/exports.ts
+export const orderExport: ResourceExportOptions<typeof orders, DemoUser> = {
+  filename: 'orders',                                     // orders-2026-12-07T10-30-00Z.csv
+  columns: [
+    { field: 'reference' },
+    { field: 'customer.name', label: 'Customer' },        // a belongsTo attribute, no N+1
+    { field: 'status', values: 'label' },                 // the badge's label, not the raw enum
+    { field: 'total' },                                   // money column → "Total (EUR)", 2 decimals
+    { field: 'notes', visible: (user) => user.role === 'admin' }, // read rule: dropped otherwise
+    { field: 'createdAt', label: 'Created', format: (value) => String(value).slice(0, 10) },
+  ],
+  // maxRows: 50_000, bom: false, booleans: ['Yes', 'No'],
+};
+```
+
+- **Endpoint:** `GET /api/admin/<name>/export/csv?sort=&search=&filters=&trashed=` (the list's query
+  minus `page`/`perPage`, which are a 400), plus `HEAD` with the same checks and no body. A resource
+  without `export` answers 404.
+- **Who:** `viewAny` **and** the new `export` policy rule. Like every rule, a resource with a
+  `policy` but no `export` rule denies it (fail closed); `policy.export` on a resource without
+  `export` is a startup error. `GET /_me` lists `export: true|false` only for exportable resources,
+  and the panel shows its **Export CSV** button only when it is `true`.
+- **Columns** come from the record schema only (never `input` or hidden fields): the table's columns
+  by default, or `columns` (keys of the record schema, or `relation.field` of a declared `belongsTo`
+  whose field is in the target's record schema; checked at startup).
+- **Relation columns follow the target's access:** `customer.email` (an attribute the list does not
+  already return through `relation.select`) is only exported to users with `viewAny` on
+  `customers`; for others the column is dropped, like a `visible` rule that says no. The list's own
+  relation title (`customer.name`) is always kept. Finer rules still go in `visible`.
+- **Format:** UTF-8 with a BOM (Excel; `bom: false` per resource or module), CRLF, RFC 4180 quoting,
+  dates `YYYY-MM-DD`, datetimes ISO UTC, decimals as exact strings. Cells starting with `=`, `+`, `-`,
+  `@` (or their full-width forms `＝＋－＠`), tab or CR get a leading `'` (formula injection), except
+  plain numbers such as `-12.50`.
+- **The `'` stays visible.** Excel, LibreOffice and Numbers show it when they open the CSV: a phone
+  `+1 555…` reads `'+1 555…` in the sheet. That is the price of never evaluating a cell. A column
+  whose values are validated on write and can never start a formula may opt out with
+  `{ field: 'phone', formulaGuard: false }` (cells are still quoted).
+
+  > **Warning:** with `formulaGuard: false`, a value such as `=HYPERLINK("https://evil", "Click")`
+  > runs in the spreadsheet of whoever opens the file. Only use it on fields whose input schema
+  > rejects such values (e.g. a strict E.164 regex), never on free text.
+- **Size:** rows are read in keyset batches (`batchSize`, default 500) and streamed with
+  backpressure; a client that disconnects stops the queries. Above the row cap (`maxRows`, module
+  default 10 000, at most 1 000 000) the export is refused up front with 422 `export_too_large` and
+  the count, so a user narrows the filters instead of getting a truncated file. An error after the
+  first byte aborts the response (never a clean-looking partial file).
+- **Exact batches:** keyset batches need the cursor to be the stored value and the comparison to be
+  the database's. The server checks each sort key against the Postgres catalog once per process:
+  enums use Postgres' own order, and a sort on a column it cannot page exactly (a `timestamptz`
+  with microseconds, a `real`, an enum with `@map`) uses `OFFSET` batches instead, with a warning in
+  the log. Prefer `@db.Timestamptz(3)` for sortable timestamps. There is no snapshot: if rows move
+  while a file is streaming so that a row repeats or the total no longer matches the count, the
+  export **fails** (aborted response, `failed` audit) rather than send a wrong file; the user simply
+  retries.
+- **No concurrency limit:** the module does not limit how many exports run at once. Throttle the
+  route in the host (`@nestjs/throttler`, a proxy) if that matters. Every `HEAD` runs the full
+  `count`, so the default `navigate` mode counts twice per download.
+- **Audit:** `FilaModuleOptions.export.onExport(event)` gets the user, resource, validated query,
+  columns, rows and outcome (`completed`, `too_large`, `aborted`, `failed`), exactly once per
+  export. For `completed` it runs before the response ends, and throwing aborts the download.
+- **Cross-origin panels:** expose the export headers in CORS
+  (`exposedHeaders: ['Content-Disposition', 'X-Fila-Export-Rows', 'X-Fila-Export-Limit']`) so the
+  panel can show the file name, row count and cap.
+
+**Client.** `dataProviderOptions.exportMode` chooses how the browser downloads. `navigate`, the
+default when the session is in cookies, sends a `HEAD` preflight and then lets the browser download
+the `GET` itself with a same-tab link: the file streams to disk and works on iPad Safari. A failed
+`HEAD` is shown as the error (no second request). If the `GET` still fails before its first row
+(rows were added past the cap, the database is down), the browser downloads a small
+`<name>-export-error.txt` with the message and the panel stays where it was. `fetch`,
+the default when the provider has its own `headers` or `fetch` (bearer tokens), reads the file into a
+`Blob`, then saves it. Neither opens a window. Outside `ResourceTable`, use
+`useDataProvider()().exportCsv({ resource, sorters, filters })` or `<ExportCsvButton>`.
+
+## Page size cap
+
+`perPage` is capped at 100 (`MAX_PER_PAGE`) by default. Raise or lower it for a whole panel, or for
+one resource, between 1 and 1 000 (`HARD_MAX_PER_PAGE`):
+
+```ts
+// API: every resource of the module
+FilaModule.forRootAsync({ ...filaOptions, maxPerPage: 250 });
+// Web: the same value, so tables and requests stay within it
+<FilaPanel maxPerPage={250} … />
+// Shared resource: wins over both (server and client read it from the definition)
+table: { maxPerPage: 500, perPageOptions: [50, 100, 500], … }
+```
+
+The server answers 400 above the effective cap, and `perPageOptions`/`defaultPerPage` above it are a
+startup error on both sides. Bulk delete and bulk actions accept as many ids as one page holds (a
+selection is at most a page), so size `transaction.timeout` when you raise it. For more rows than a
+page, use the CSV export.

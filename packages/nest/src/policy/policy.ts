@@ -102,7 +102,7 @@ function describe(check: PolicyCheck): string {
 
 function label(runtime: ResourceRuntime, check: PolicyCheck): string {
   const { resource } = runtime;
-  return check.endsWith('Any') || check === 'create'
+  return check.endsWith('Any') || check === 'create' || check === 'export'
     ? resource.pluralLabel.toLowerCase()
     : `this ${resource.label.toLowerCase()}`;
 }
@@ -116,6 +116,7 @@ export function resourceAbilities(
   return evaluateResourceAbilities(policyOf(runtime), subject.user, {
     strict: subject.strict,
     softDeletes: resource.softDeletes !== undefined,
+    exportable: runtime.export !== undefined && runtime.controller,
     headerActions: customActionNames(resource, 'header'),
     bulkActions: customActionNames(resource, 'bulk'),
     isActionVisible: actionVisibility(resource, undefined),
@@ -185,6 +186,7 @@ const POLICY_METHODS: ReadonlySet<string> = new Set([
   'restoreAny',
   'forceDelete',
   'forceDeleteAny',
+  'export',
 ]);
 
 /**

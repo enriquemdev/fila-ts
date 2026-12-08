@@ -17,6 +17,7 @@ import type {
   ResourcePolicy,
 } from '@fila-ts/core';
 import type { ExecutionContext } from '@nestjs/common';
+import type { FilaExportOptions, ResourceExportOptions } from './export/export.types.ts';
 import type { FilaStorage } from './storage/storage.types.ts';
 
 export type Awaitable<T> = T | PromiseLike<T>;
@@ -325,6 +326,12 @@ export interface ResourceServerOptions<R extends AnyResource, TUser, TWhere exte
    */
   listRecordAbilities?: boolean;
   /**
+   * CSV export of the list (WP2.10, docs/protocol.md §20): `GET /:resource/export/csv` with the
+   * list's query, scope and policy (`viewAny` + `export`). `true` exports the table's columns with
+   * every default. Absent: no export (404).
+   */
+  export?: boolean | ResourceExportOptions<R, TUser>;
+  /**
    * `false`: register the resource without generating its controller. It still serves as a
    * `belongsTo` target (its `scope` filters `options/:relation` and the foreign keys written by
    * other resources), e.g. while it keeps a hand-written controller. Default `true`.
@@ -405,6 +412,8 @@ export interface FilaModuleOptions<TUser = FilaUser> {
   getUserId?: (user: TUser) => string | number;
   /** How long an uncommitted upload key stays valid before expiring (ms). Default 1 hour. */
   uploadTtlMs?: number;
+  /** CSV export defaults and audit hook (WP2.10, docs/protocol.md §20). */
+  export?: FilaExportOptions<TUser>;
 }
 
 /**
@@ -422,5 +431,11 @@ export interface FilaModuleExtras {
    * `'admin'`; `''` mounts the resources at the root of the global prefix.
    */
   path?: string;
+  /**
+   * Page cap of every resource that does not set `table.maxPerPage` (docs/protocol.md §20.10):
+   * 1…`HARD_MAX_PER_PAGE`, default `MAX_PER_PAGE`. Pass the same value to `FilaPanel maxPerPage`.
+   * Bulk requests accept as many ids.
+   */
+  maxPerPage?: number;
   isGlobal?: boolean;
 }

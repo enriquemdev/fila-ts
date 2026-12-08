@@ -20,6 +20,7 @@ export const RESOURCE_ABILITIES = [
   'deleteAny',
   'restoreAny',
   'forceDeleteAny',
+  'export',
 ] as const;
 export type ResourceAbility = (typeof RESOURCE_ABILITIES)[number];
 
@@ -156,6 +157,11 @@ export interface ResourcePolicy<R extends AnyResource = AnyResource, TUser = unk
   deleteAny?(user: TUser): Awaitable<boolean>;
   restoreAny?(user: TUser): Awaitable<boolean>;
   forceDeleteAny?(user: TUser): Awaitable<boolean>;
+  /**
+   * CSV export of the list (docs/protocol.md §20.2), on resources that declare `export` on the
+   * server; requires `viewAny` too. Fail closed like the others: a policy without it denies.
+   */
+  export?(user: TUser): Awaitable<boolean>;
   /** Opening one record (`GET /:id`, view page). Not a row filter: rows are the `scope`. */
   view?(user: TUser, record: InferRecord<R>): Awaitable<boolean>;
   update?(user: TUser, record: InferRecord<R>): Awaitable<boolean>;
@@ -280,6 +286,8 @@ export interface ResourceAbilities {
   /** Only on resources with soft deletes. */
   readonly restoreAny?: boolean;
   readonly forceDeleteAny?: boolean;
+  /** Only on resources with a CSV export (docs/protocol.md §20.2): `viewAny && export`. */
+  readonly export?: boolean;
   readonly actions: Readonly<Record<string, boolean>>;
   readonly fields: Readonly<Record<string, boolean>>;
 }
@@ -307,6 +315,8 @@ export type ActionVisibilityCheck = (name: string, can: (ability: Ability) => bo
 
 export interface ResourceAbilityOptions extends AbilityEvaluationOptions {
   readonly softDeletes?: boolean;
+  /** The resource has a CSV export: evaluate `export` (`viewAny && export`, §20.2). */
+  readonly exportable?: boolean;
   /**
    * Names of header custom actions (`isActionVisible`, when provided, is evaluated for them using
    * the resource's built-in abilities).
@@ -376,9 +386,18 @@ export async function evaluateResourceAbilities<R extends AnyResource, TUser>(
   const soft = options.softDeletes
     ? { restoreAny: await check('restoreAny'), forceDeleteAny: await check('forceDeleteAny') }
     : {};
+  const exportable = options.exportable ? { export: viewAny && (await check('export')) } : {};
   const actions: Record<string, boolean> = {};
   const fields: Record<string, boolean> = {};
-  const base: ResourceAbilities = { viewAny, create, deleteAny, ...soft, actions, fields };
+  const base: ResourceAbilities = {
+    viewAny,
+    create,
+    deleteAny,
+    ...soft,
+    ...exportable,
+    actions,
+    fields,
+  };
   const can = abilityChecker(base);
 
   for (const name of options.headerActions ?? []) {
@@ -507,6 +526,7 @@ export const resourceAbilitiesSchema: z.ZodType<ResourceAbilities> = z.strictObj
   deleteAny: z.boolean(),
   restoreAny: z.boolean().optional(),
   forceDeleteAny: z.boolean().optional(),
+  export: z.boolean().optional(),
   actions: flags,
   fields: flags,
 });

@@ -8,12 +8,14 @@ import {
   type AnyResource,
   deriveWhitelist,
   getModelMeta,
+  MAX_PER_PAGE,
   type ModelMetadata,
   ResourceDefinitionError,
   type ResourceWhitelist,
 } from '@fila-ts/core';
 import { checkActionHandlers } from '../actions/actions.service.ts';
 import type { AnyResourceServer, FilaModuleExtras } from '../contracts.ts';
+import { type ExportRuntime, resolveExport } from '../export/export-runtime.ts';
 import { checkPolicy } from '../policy/policy.ts';
 import { createRecordSerializer, type RecordSerializer } from '../prisma/serialize.ts';
 import { createListQueryCompiler, type ListQueryCompiler } from '../query/compile.ts';
@@ -41,6 +43,10 @@ export interface ResourceRuntime {
   readonly delegate: string;
   /** Whether `FilaModule` generates the resource's controller. */
   readonly controller: boolean;
+  /** Page cap (docs/protocol.md §20.10): also the most ids of a bulk request. */
+  readonly maxPerPage: number;
+  /** The CSV export, when the server half declares it (docs/protocol.md §20). */
+  readonly export?: ExportRuntime;
 }
 
 export interface FilaRegistry {
@@ -139,7 +145,9 @@ export function buildRegistry(extras: Partial<FilaModuleExtras>): FilaRegistry {
   if (isMetadata(metadata)) {
     for (const [name, { resource, server }] of entries) {
       try {
-        const whitelist = deriveWhitelist(resource, metadata);
+        const whitelist = deriveWhitelist(resource, metadata, {
+          ...(extras.maxPerPage !== undefined ? { maxPerPage: extras.maxPerPage } : {}),
+        });
         const compiler = createListQueryCompiler(whitelist, metadata);
         const serialize = createRecordSerializer(whitelist, metadata);
         runtimes.set(name, {
@@ -151,6 +159,7 @@ export function buildRegistry(extras: Partial<FilaModuleExtras>): FilaRegistry {
           serialize,
           delegate: delegateName(resource.model),
           controller: server.controller ?? true,
+          maxPerPage: whitelist.perPage.max ?? MAX_PER_PAGE,
         });
       } catch (error) {
         if (!(error instanceof ResourceDefinitionError)) throw error;
@@ -204,6 +213,26 @@ export function buildRegistry(extras: Partial<FilaModuleExtras>): FilaRegistry {
     }
   }
 
+  // ── CSV export (WP2.10): columns checked against the record schemas of the resource and targets ──
+  if (isMetadata(metadata)) {
+    for (const [name, runtime] of runtimes) {
+      const { runtime: exportRuntime, issues } = resolveExport(
+        runtime.server,
+        runtime.whitelist,
+        metadata,
+        (target) => runtimes.get(target)?.whitelist.select,
+      );
+      for (const issue of issues) report(name, issue);
+      if (exportRuntime) runtimes.set(name, { ...runtime, export: exportRuntime });
+      else if (runtime.server.policy && hasOwnRule(runtime.server.policy, 'export')) {
+        report(
+          name,
+          'policy.export: the resource has no export (declare `export` in defineResourceServer)',
+        );
+      }
+    }
+  }
+
   if (problems.size > 0) {
     const owners = [...problems.keys()];
     const issues = owners.flatMap((owner) =>
@@ -218,6 +247,10 @@ export function buildRegistry(extras: Partial<FilaModuleExtras>): FilaRegistry {
     metadata: metadata as ModelMetadata,
     runtimes,
   });
+}
+
+function hasOwnRule(policy: unknown, rule: string): boolean {
+  return typeof policy === 'object' && policy !== null && Object.hasOwn(policy, rule);
 }
 
 function normalizePath(path: string): string {

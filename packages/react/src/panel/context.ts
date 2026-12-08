@@ -14,6 +14,8 @@ export interface FilaPanelContextValue {
   readonly urls: FilaUrls;
   readonly views: ResolvedFilaViews;
   readonly resourceViews: FilaResourceViewMap;
+  /** The panel's page cap (`FilaPanel maxPerPage`, docs/protocol.md §20.10). */
+  readonly maxPerPage?: number;
 }
 
 export const FilaPanelContext = createContext<FilaPanelContextValue | null>(null);

@@ -10,7 +10,8 @@ import { defineConfig, devices } from '@playwright/test';
  *   pnpm --filter @fila-ts/example-web test:e2e      (Postgres must be up: `pnpm db:up`)
  *
  * Uses the installed Google Chrome (`channel: 'chrome'`); set PLAYWRIGHT_CHROMIUM=1 to use
- * Playwright's bundled Chromium instead (`pnpm exec playwright install chromium`).
+ * Playwright's bundled Chromium instead (`pnpm exec playwright install chromium`), and
+ * PLAYWRIGHT_WEBKIT=1 to also run the CSV export in WebKit (iPad).
  */
 const root = fileURLToPath(new URL('../..', import.meta.url));
 try {
@@ -86,6 +87,17 @@ export default defineConfig({
         },
       },
     })),
+    // Opt-in (PLAYWRIGHT_WEBKIT=1, after `pnpm exec playwright install webkit`): the CSV download
+    // on an iPad in WebKit (WP2.10; Safari is the browser of the iPad consumers).
+    ...(process.env.PLAYWRIGHT_WEBKIT
+      ? [
+          {
+            name: 'webkit-ipad',
+            testMatch: /export\.spec\.ts$/,
+            use: devices['iPad Pro 11 landscape'],
+          },
+        ]
+      : []),
   ],
   webServer: [
     {

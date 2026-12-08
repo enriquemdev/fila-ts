@@ -4,8 +4,8 @@ import {
   DEFAULT_GLOBAL_SEARCH_LIMIT,
   DEFAULT_PER_PAGE,
   DEFAULT_PER_PAGE_OPTIONS,
+  HARD_MAX_PER_PAGE,
   MAX_GLOBAL_SEARCH_LIMIT,
-  MAX_PER_PAGE,
 } from '../protocol/limits.ts';
 import { fieldLabel } from '../strings.ts';
 import {
@@ -312,6 +312,7 @@ export function defineResource<
       defaultSort: Object.freeze([...(table.defaultSort ?? [])]),
       perPageOptions,
       defaultPerPage,
+      ...(table.maxPerPage !== undefined ? { maxPerPage: table.maxPerPage } : {}),
       headerActions: Object.freeze([...(table.headerActions ?? tableActions.headerActions)]),
       actions: Object.freeze([...(table.actions ?? tableActions.actions)]),
       bulkActions: Object.freeze([...(table.bulkActions ?? tableActions.bulkActions)]),
@@ -586,11 +587,19 @@ function checkDefinition(
   }
   const options = table.perPageOptions ?? DEFAULT_PER_PAGE_OPTIONS;
   if (options.length === 0) issues.push('table.perPageOptions must not be empty');
+  // docs/protocol.md §20.10: the resource's own cap, else the absolute bound; the module/panel cap
+  // is checked by `deriveWhitelist`, which knows it.
+  const { maxPerPage } = table;
+  if (
+    maxPerPage !== undefined &&
+    (!Number.isInteger(maxPerPage) || maxPerPage < 1 || maxPerPage > HARD_MAX_PER_PAGE)
+  ) {
+    issues.push(`table.maxPerPage must be an integer between 1 and ${HARD_MAX_PER_PAGE}`);
+  }
+  const optionCap = maxPerPage ?? HARD_MAX_PER_PAGE;
   for (const option of options) {
-    if (!Number.isInteger(option) || option < 1 || option > MAX_PER_PAGE) {
-      issues.push(
-        `table.perPageOptions: ${option} must be an integer between 1 and ${MAX_PER_PAGE}`,
-      );
+    if (!Number.isInteger(option) || option < 1 || option > optionCap) {
+      issues.push(`table.perPageOptions: ${option} must be an integer between 1 and ${optionCap}`);
     }
   }
   if (new Set(options).size !== options.length) issues.push('table.perPageOptions has duplicates');

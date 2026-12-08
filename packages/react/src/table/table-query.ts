@@ -5,7 +5,8 @@
  * filters=[…]`, docs/protocol.md §4): readable, encoded with `URLSearchParams`, and checked with
  * core's `parseListQuery` against the resource's whitelist, as the server would. Reading is
  * tolerant (a hand-edited or stale link never leaves the table stuck on a 400): each part that is
- * invalid falls back to its default, `perPage` is clamped to `MAX_PER_PAGE` (review WP1.3 I2) and
+ * invalid falls back to its default, `perPage` is clamped to the page cap (`whitelist.perPage.max`,
+ * else `MAX_PER_PAGE`; review WP1.3 I2, docs/protocol.md §20.10) and
  * filters that no declared table filter produces are dropped.
  */
 import {
@@ -102,7 +103,9 @@ export function readTableQuery(
 ): TableQueryState {
   const defaults = defaultTableQuery(resource);
   const page = readInt(readParam(params, 'page'), MAX_PAGE) ?? defaults.page;
-  const perPage = readInt(readParam(params, 'perPage'), MAX_PER_PAGE) ?? defaults.perPage;
+  const perPage =
+    readInt(readParam(params, 'perPage'), whitelist.perPage.max ?? MAX_PER_PAGE) ??
+    defaults.perPage;
 
   const sort: Sort[] = [];
   for (const part of (readParam(params, 'sort') ?? '').split(',')) {

@@ -57,7 +57,15 @@ export interface ResourceWhitelist {
   readonly search: { readonly fields: readonly string[]; readonly splitTerms: boolean };
   /** Applied by the server when the request has no `sort` (then the `id` tie-breaker). */
   readonly defaultSort: readonly Sort[];
-  readonly perPage: { readonly default: number; readonly options: readonly number[] };
+  readonly perPage: {
+    readonly default: number;
+    readonly options: readonly number[];
+    /**
+     * Largest `perPage` (docs/protocol.md §20.10): `table.maxPerPage`, else the module/panel's
+     * `maxPerPage`, else `MAX_PER_PAGE`. `deriveWhitelist` always sets it; absent = `MAX_PER_PAGE`.
+     */
+    readonly max?: number;
+  };
   readonly relations: ReadonlyMap<string, WhitelistRelation>;
   /** Scalar fields returned by list/get/create/update/delete (the record schema's keys). */
   readonly select: readonly string[];

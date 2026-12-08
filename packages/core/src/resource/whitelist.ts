@@ -4,6 +4,7 @@
  */
 import type { z } from 'zod';
 import type { IdCodec } from '../protocol/ids.ts';
+import { HARD_MAX_PER_PAGE, MAX_PER_PAGE } from '../protocol/limits.ts';
 import { type FieldType, type NumberKind, operatorsFor } from '../protocol/operators.ts';
 import type { Sort } from '../protocol/types.ts';
 import type {
@@ -56,6 +57,15 @@ const ID_KINDS: Record<string, readonly string[]> = {
   String: ['uuid', 'string'],
 };
 
+/** Options of `deriveWhitelist` that do not come from the resource (docs/protocol.md §20.10). */
+export interface DeriveWhitelistOptions {
+  /**
+   * The module's (server) or panel's (client) page cap; `table.maxPerPage` wins over it. Default
+   * `MAX_PER_PAGE`.
+   */
+  readonly maxPerPage?: number;
+}
+
 /**
  * Derives the whitelist of a resource (docs/protocol.md §3):
  * - `id` is always filterable (`eq`, `ne`, `in`, `nin`), so clients can fetch several records by id;
@@ -71,6 +81,7 @@ const ID_KINDS: Record<string, readonly string[]> = {
 export function deriveWhitelist(
   resource: AnyResource,
   metadata?: ModelMetadata,
+  options: DeriveWhitelistOptions = {},
 ): ResourceWhitelist {
   const issues: string[] = [];
   const model = metadata ? getModelMeta(metadata, resource.model) : undefined;
@@ -232,6 +243,10 @@ export function deriveWhitelist(
   // ── writable keys and form ──
   checkInput(resource, model, new Set(foreignKeys.keys()), issues);
 
+  // ── page cap (docs/protocol.md §20.10) ──
+  const maxPerPage = resolveMaxPerPage(resource, options.maxPerPage);
+  checkPerPage(resource, maxPerPage, options.maxPerPage, issues);
+
   if (issues.length > 0) throw new ResourceDefinitionError(resource.name, [...new Set(issues)]);
 
   const relations = new Map<string, WhitelistRelation>();
@@ -267,7 +282,11 @@ export function deriveWhitelist(
       splitTerms: table.splitSearchTerms,
     }),
     defaultSort: Object.freeze(table.defaultSort.map((sort): Sort => Object.freeze({ ...sort }))),
-    perPage: Object.freeze({ default: table.defaultPerPage, options: table.perPageOptions }),
+    perPage: Object.freeze({
+      default: table.defaultPerPage,
+      options: table.perPageOptions,
+      max: maxPerPage,
+    }),
     relations,
     select: Object.freeze(Object.keys(resource.schema.shape)),
     ...fase2,
@@ -684,5 +703,41 @@ function checkInput(
         );
       }
     }
+  }
+}
+
+/**
+ * The page cap of a resource (docs/protocol.md §20.10): `table.maxPerPage`, else the module's or
+ * panel's `maxPerPage`, else `MAX_PER_PAGE`.
+ */
+export function resolveMaxPerPage(resource: AnyResource, panelMaxPerPage?: number): number {
+  return resource.table.maxPerPage ?? panelMaxPerPage ?? MAX_PER_PAGE;
+}
+
+function checkPerPage(
+  resource: AnyResource,
+  maxPerPage: number,
+  panelMaxPerPage: number | undefined,
+  issues: string[],
+): void {
+  if (
+    panelMaxPerPage !== undefined &&
+    (!Number.isInteger(panelMaxPerPage) ||
+      panelMaxPerPage < 1 ||
+      panelMaxPerPage > HARD_MAX_PER_PAGE)
+  ) {
+    issues.push(
+      `maxPerPage ${panelMaxPerPage} must be an integer between 1 and ${HARD_MAX_PER_PAGE}`,
+    );
+    return;
+  }
+  const { perPageOptions, defaultPerPage } = resource.table;
+  const over = perPageOptions.filter((option) => option > maxPerPage);
+  if (over.length > 0) {
+    issues.push(
+      `table.perPageOptions ${over.join(', ')} exceed the page cap ${maxPerPage} (set table.maxPerPage or the module/panel maxPerPage)`,
+    );
+  } else if (defaultPerPage > maxPerPage) {
+    issues.push(`table.defaultPerPage ${defaultPerPage} exceeds the page cap ${maxPerPage}`);
   }
 }

@@ -130,7 +130,7 @@ export function parseListQuery(
   const perPage =
     raw.perPage === undefined
       ? whitelist.perPage.default
-      : parsePositiveInt(raw.perPage, MAX_PER_PAGE, 'perPage', issues);
+      : parsePositiveInt(raw.perPage, whitelist.perPage.max ?? MAX_PER_PAGE, 'perPage', issues);
   const sort = raw.sort === undefined ? [] : parseSort(raw.sort, whitelist, issues);
   const search = raw.search === undefined ? undefined : parseSearch(raw.search, whitelist, issues);
   const filters = raw.filters === undefined ? [] : parseFilters(raw.filters, whitelist, issues);

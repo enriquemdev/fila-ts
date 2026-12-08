@@ -221,8 +221,16 @@ result.value; // ParsedListQuery: defaults applied, values coerced to each field
   `protocolDateTime()`, `parseTemporal()`, `escapeLike()`, `splitSearchTerms()`, `findNulPath()`.
 - Helpers: `normalizeFilters()`, `extractSearchFilter()` and the `$search` pseudo-field
   (`SEARCH_FILTER_FIELD`) for Refine's filter state.
-- Limits: `DEFAULT_PER_PAGE`, `MAX_PER_PAGE`, `MAX_SORTERS`, `MAX_FILTERS`, `MAX_FILTER_DEPTH`,
-  `MAX_IN_VALUES`, `MAX_BULK_IDS`, … (docs/protocol.md §7).
+- Limits: `DEFAULT_PER_PAGE`, `MAX_PER_PAGE` (the default page cap; `HARD_MAX_PER_PAGE` bounds a
+  configured one, `resolveMaxPerPage(resource, panelMax)` gives the effective one), `MAX_SORTERS`,
+  `MAX_FILTERS`, `MAX_FILTER_DEPTH`, `MAX_IN_VALUES`, `MAX_BULK_IDS`, the export limits
+  (`DEFAULT_EXPORT_MAX_ROWS`, `MAX_EXPORT_ROWS`, `DEFAULT_EXPORT_BATCH_SIZE`)… (docs/protocol.md §7).
+- CSV export (docs/protocol.md §20): `parseExportQuery`/`serializeExportQuery` (the list query
+  without pagination), `EXPORT_CSV_PATH`, the headers (`EXPORT_ROWS_HEADER`,
+  `EXPORT_LIMIT_HEADER`, `EXPORT_ERROR_HEADER`), `exportTooLargeMessage`, `exportFilename`,
+  `contentDisposition`, `filenameFromContentDisposition`, and the encoder (`encodeCsvRow` with
+  per-cell `guards`, `encodeCsvCell`, `neutralizeFormula`, `roundDecimalString`, `CSV_BOM`,
+  `CSV_EOL`).
 - Requests and responses: `ListQuery` (`Pagination` + `sort`, `filters`, `search`), `ParsedListQuery`,
   `ListResponse<T>`, `BulkResponse`, `OptionsResponse`.
 

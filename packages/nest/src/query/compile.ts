@@ -97,6 +97,27 @@ export interface ListQueryCompiler {
   where(filters: readonly ParsedFilter[], searchTerms?: readonly string[]): WhereInput;
   /** `sort` (or `defaultSort` when empty) + the `id` tie-breaker. */
   orderBy(sort: readonly Sort[]): OrderByInput[];
+  /** The keys of `orderBy(sort)`, in order: `sort` (or `defaultSort`) + the `id` tie-breaker. */
+  sortKeys(sort: readonly Sort[]): Sort[];
+  /**
+   * Keyset ("seek") condition of the CSV export (docs/protocol.md §20.5): the rows strictly after
+   * the one whose raw database values `cursor(path)` returns, in `orderBy(sort)` order, with the
+   * protocol's NULL order (last in `asc`, first in `desc`; a missing relation is NULL). Booleans
+   * compare as `false < true` and enums by `options.enumOrder(path)`, which MUST be the database's
+   * order (`pg_enum`, see export/keyset-safety.ts); the schema's declaration order is only the
+   * fallback (Prisma has no `gt` for them). Only exact cursors give exact batches: the caller
+   * checks the keys first (review WP2.10 S1/S2).
+   */
+  after(
+    sort: readonly Sort[],
+    cursor: (path: string) => unknown,
+    options?: AfterOptions,
+  ): WhereInput;
+}
+
+export interface AfterOptions {
+  /** The database's order of an enum key (by sort path); default: the schema's order. */
+  readonly enumOrder?: (path: string) => readonly string[] | undefined;
 }
 
 /** Matches no row (`in: []` compiles to `1=0`). */
@@ -152,13 +173,44 @@ export function createListQueryCompiler(
     return result;
   };
 
+  const sortKeys = (sort: readonly Sort[]): Sort[] => {
+    const keys = [...(sort.length > 0 ? sort : whitelist.defaultSort)];
+    if (!keys.some((key) => key.field === whitelist.id.field)) {
+      keys.push({ field: whitelist.id.field, order: 'asc' });
+    }
+    return keys;
+  };
+
+  const after = (
+    sort: readonly Sort[],
+    cursor: (path: string) => unknown,
+    options: AfterOptions = {},
+  ): WhereInput => {
+    const branches: WhereInput[] = [];
+    const equal: WhereInput[] = [];
+    for (const { field, order } of sortKeys(sort)) {
+      const path = info(field);
+      const raw = cursor(field);
+      const value = raw === undefined ? null : raw;
+      if (value === null && !path.field.nullable) {
+        throw new QueryCompileError(`The cursor has no value for "${field}"`);
+      }
+      const strictly = strictlyAfter(path, order, value, options.enumOrder?.(field));
+      if (strictly) branches.push(and([...equal, strictly]));
+      equal.push(value === null ? isNull(path) : positive(path, { equals: value }));
+    }
+    return branches.length > 0 ? or(branches) : MATCH_NOTHING;
+  };
+
   return Object.freeze({
     whitelist,
     select,
     where,
     orderBy,
+    sortKeys,
+    after,
     list(query: ParsedListQuery, options: ListQueryOptions = {}): CompiledListQuery {
-      checkPagination(query.page, query.perPage);
+      checkPagination(query.page, query.perPage, whitelist.perPage.max);
       if (options.scope !== undefined) assertWhere(options.scope, 'scope');
       const trash = compileTrashed(whitelist, query.trashed);
       const scoped = and([
@@ -716,11 +768,11 @@ function resolvePaths(
   return paths;
 }
 
-function checkPagination(page: number, perPage: number): void {
+function checkPagination(page: number, perPage: number, max = MAX_PER_PAGE): void {
   if (!Number.isInteger(page) || page < 1 || page > MAX_PAGE) {
     throw new QueryCompileError(`Invalid page ${page}`);
   }
-  if (!Number.isInteger(perPage) || perPage < 1 || perPage > MAX_PER_PAGE) {
+  if (!Number.isInteger(perPage) || perPage < 1 || perPage > max) {
     throw new QueryCompileError(`Invalid perPage ${perPage}`);
   }
 }
@@ -836,6 +888,45 @@ function nullBranches(path: PathInfo): WhereInput[] {
 }
 
 const NULL_FILTER: ScalarFilter = Object.freeze({ equals: null });
+
+/**
+ * Rows strictly after `value` on one sort key (keyset, docs/protocol.md §20.5), or `undefined` when
+ * none can be. NULLs sort last in `asc` and first in `desc` (Postgres' default, protocol §4).
+ */
+function strictlyAfter(
+  path: PathInfo,
+  order: 'asc' | 'desc',
+  value: unknown,
+  enumOrder: readonly string[] | undefined,
+): WhereInput | undefined {
+  const nullable = path.field.nullable;
+  if (value === null) return order === 'asc' ? undefined : isNotNull(path);
+  const compared = compareAfter(path, order, value, enumOrder);
+  if (order === 'desc') return compared;
+  if (!nullable) return compared;
+  return compared ? or([compared, isNull(path)]) : isNull(path);
+}
+
+function compareAfter(
+  path: PathInfo,
+  order: 'asc' | 'desc',
+  value: unknown,
+  enumOrder: readonly string[] | undefined,
+): WhereInput | undefined {
+  const { field } = path;
+  if (field.type === 'enum') {
+    const values = enumOrder ?? field.values ?? [];
+    const index = values.indexOf(value as string);
+    if (index < 0) throw new QueryCompileError(`Unknown enum value for "${field.path}"`);
+    const later = order === 'asc' ? values.slice(index + 1) : values.slice(0, index);
+    return later.length > 0 ? positive(path, { in: later }) : undefined;
+  }
+  if (field.type === 'boolean') {
+    if (order === 'asc') return value === false ? positive(path, { equals: true }) : undefined;
+    return value === true ? positive(path, { equals: false }) : undefined;
+  }
+  return positive(path, { [order === 'asc' ? 'gt' : 'lt']: value });
+}
 
 function insensitive(filter: Record<string, unknown>): ScalarFilter {
   return { ...filter, mode: 'insensitive' };

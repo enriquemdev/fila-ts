@@ -303,9 +303,19 @@ describe('defineResource · runtime checks', () => {
       /"asc" or "desc"/,
     ],
     [
-      'perPage options above the max',
-      { table: { columns: [], perPageOptions: [10, 500] } },
-      /between 1 and 100/,
+      'perPage options above the hard max',
+      { table: { columns: [], perPageOptions: [10, 1500] } },
+      /between 1 and 1000/,
+    ],
+    [
+      'perPage options above the resource cap',
+      { table: { columns: [], perPageOptions: [10, 500], maxPerPage: 200 } },
+      /500 must be an integer between 1 and 200/,
+    ],
+    [
+      'a maxPerPage above the hard max',
+      { table: { columns: [], maxPerPage: 5000 } },
+      /table.maxPerPage must be an integer between 1 and 1000/,
     ],
     ['empty perPage options', { table: { columns: [], perPageOptions: [] } }, /must not be empty/],
     [

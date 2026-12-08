@@ -71,9 +71,9 @@ describe('Example policies: admin and viewer (fila_test)', () => {
       expect(res.body).toEqual({
         user: { id: 'demo', name: 'Demo admin' },
         resources: {
-          customers: { ...all, restoreAny: true, forceDeleteAny: true },
+          customers: { ...all, restoreAny: true, forceDeleteAny: true, export: true },
           products: all,
-          orders: { ...all, actions: { exportSummary: true, cancel: true } },
+          orders: { ...all, actions: { exportSummary: true, cancel: true }, export: true },
           users: all,
         },
       });
@@ -84,9 +84,9 @@ describe('Example policies: admin and viewer (fila_test)', () => {
       const expected = {
         user: { id: 'demo', name: 'Demo viewer' },
         resources: {
-          customers: { ...read, restoreAny: false, forceDeleteAny: false },
+          customers: { ...read, restoreAny: false, forceDeleteAny: false, export: false },
           products: read,
-          orders: { ...read, actions: { exportSummary: true, cancel: false } },
+          orders: { ...read, actions: { exportSummary: true, cancel: false }, export: false },
           users: { ...read, viewAny: false },
         },
       };
