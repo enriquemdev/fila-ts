@@ -73,7 +73,12 @@ import {
   recordToFormValues,
   resolveFieldMeta,
 } from './form-values.ts';
-import { passwordPlan, preparePasswordValues, withConfirmationKeys } from './password-values.ts';
+import {
+  passwordPlan,
+  preparePasswordValues,
+  scrubPasswordValues,
+  withConfirmationKeys,
+} from './password-values.ts';
 import { DEFAULT_UNSAVED_CHANGES_MESSAGE, useUnsavedChangesGuard } from './use-unsaved-changes.ts';
 
 /** What the rule-aware resolver needs from the latest render (read through a ref). */
@@ -200,6 +205,12 @@ export function ResourceForm({
       ),
     [action, resource],
   );
+  const passwordsRef = useRef(passwords);
+  passwordsRef.current = passwords;
+  const scrubVariables = useCallback(
+    (variables: unknown) => scrubPasswordValues(variables, passwordsRef.current),
+    [],
+  );
   const fieldNames = useMemo(
     () =>
       withConfirmationKeys(
@@ -232,6 +243,16 @@ export function ResourceForm({
     redirect,
     queryOptions: {
       enabled: action === 'edit' && id !== undefined,
+    },
+    // The form never reads a mutation back from the cache: drop it as soon as it settles, and
+    // scrub password values from its variables before it does (review WP2.9 M2, §19.2).
+    createMutationOptions: {
+      gcTime: 0,
+      onSettled: (_data, _error, variables) => scrubVariables(variables),
+    },
+    updateMutationOptions: {
+      gcTime: 0,
+      onSettled: (_data, _error, variables) => scrubVariables(variables),
     },
     successNotification: (data) => ({
       type: 'success',

@@ -88,3 +88,16 @@ export function emptyPasswordValues(plan: PasswordPlan): FormValues {
   for (const { key } of plan.confirmations) values[key] = '';
   return values;
 }
+
+/**
+ * Removes password and confirmation values from a mutation's variables (Refine passes
+ * `{ values, … }`), in place: React Query keeps the variables object in its mutation cache.
+ */
+export function scrubPasswordValues(variables: unknown, plan: PasswordPlan): void {
+  if (plan.passwords.length === 0 || typeof variables !== 'object' || variables === null) return;
+  const values = (variables as { values?: unknown }).values;
+  if (typeof values !== 'object' || values === null) return;
+  const record = values as Record<string, unknown>;
+  for (const name of plan.passwords) delete record[name];
+  for (const { key } of plan.confirmations) delete record[key];
+}

@@ -7,6 +7,7 @@ import {
   NO_PASSWORDS,
   passwordPlan,
   preparePasswordValues,
+  scrubPasswordValues,
   withConfirmationKeys,
 } from './password-values.ts';
 
@@ -135,5 +136,27 @@ describe('form values of password fields', () => {
     });
     // The confirmation alone (password untouched) is never sent.
     expect(pickDirtyPatch(values, { pinAgain: true }, accounts)).toEqual({});
+  });
+});
+
+describe('scrubPasswordValues (review WP2.9 M2)', () => {
+  it('removes passwords and confirmations from mutation variables, in place', () => {
+    const variables = {
+      resource: 'accounts',
+      values: {
+        name: 'A',
+        password: 'abcdefgh',
+        passwordConfirmation: 'abcdefgh',
+        pin: '1',
+        pinAgain: '1',
+      },
+    };
+    scrubPasswordValues(variables, plan);
+    expect(variables).toEqual({ resource: 'accounts', values: { name: 'A' } });
+    // Anything else is left alone.
+    expect(() => scrubPasswordValues(undefined, plan)).not.toThrow();
+    const other = { values: 'x' };
+    scrubPasswordValues(other, plan);
+    expect(other).toEqual({ values: 'x' });
   });
 });

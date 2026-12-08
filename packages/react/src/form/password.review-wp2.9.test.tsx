@@ -171,7 +171,7 @@ describe('review WP2.9: password values kept by the client', () => {
   // mutation `gcTime` (5 min by default) after the save, readable by any code holding the
   // QueryClient (and shown by React Query Devtools). The action dialog does not have this problem
   // (`dataProvider.custom`, no mutation cache).
-  it.fails('M2: the plaintext password does not stay in the QueryClient mutation cache after a create', async () => {
+  it('M2: the plaintext password does not stay in the QueryClient mutation cache after a create', async () => {
     const queryClient = createFilaQueryClient();
     renderAt(['accounts', 'create'], queryClient);
     const u = user();
