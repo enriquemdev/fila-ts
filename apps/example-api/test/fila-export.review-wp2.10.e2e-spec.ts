@@ -1,8 +1,8 @@
 /**
  * Independent review of WP2.10 (CSV export, page cap) over HTTP, see docs/reviews/wp2.10.md.
  *
- * - `it.fails(...)` reproduces a finding (its id is in the name): it passes while the bug is there;
- *   the fix lane flips it to `it(...)`.
+ * - A test with a finding id in its name reproduced that finding as `it.fails(...)`; the fix lane
+ *   flipped it to `it(...)` (see "Fixes (wp/2.10)" in the review).
  * - `it(...)` pins behavior the review attacked and found correct.
  *
  * Runs against `TEST_DATABASE_URL` (the `seedFila` fixtures: customers Ada/Cy `@example.com`, Bob

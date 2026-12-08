@@ -2,8 +2,8 @@
  * Independent review of WP2.10 (CSV export), see docs/reviews/wp2.10.md. Real Postgres (the
  * integration fixture of `src/query/integration`), a real HTTP server, tiny keyset batches.
  *
- * - `it.fails(...)` reproduces a finding (its id is in the name): it passes while the bug is there;
- *   the fix lane flips it to `it(...)`.
+ * - A test with a finding id in its name reproduced that finding as `it.fails(...)`; the fix lane
+ *   flipped it to `it(...)` (see "Fixes (wp/2.10)" in the review).
  * - `it(...)` pins what the review attacked and found correct.
  *
  * Rows live under teams named `RV210-…` and the resource is scoped to them; this file removes its

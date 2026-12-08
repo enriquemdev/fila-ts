@@ -237,3 +237,44 @@ Cada mutante se aplicó al código, se corrió la suite indicada y se revirtió 
    y los lotes → abortado), baratos.
 4. D2D: hoy no le afecta S2 (`Timestamptz(3)`); S1 sí en cuanto ordene por un enum de estado que haya
    cambiado. M1 importa para el export de ventas si añade columnas del rep/cliente.
+
+---
+
+## Fixes (wp/2.10)
+
+Un commit por hallazgo o grupo sobre `3188479`. Los `it.fails` de los dos ficheros
+`*.review-wp2.10.*` pasan a `it` y pasan (S1, S2 ×3, M1); ninguno se sustituyó por un error de arranque.
+
+| Hallazgo | Arreglo | Commit | Tests |
+|---|---|---|---|
+| S1 | Las claves de orden se comprueban contra el catálogo una vez por proceso y columna (`KeysetSafety`: `information_schema.columns` + `pg_enum`). Un enum cuyas etiquetas son las del schema usa el orden de Postgres (`enumsortorder`) en `compareAfter`; si no (p. ej. `@map`) → lotes `OFFSET`. | `0c4c061` | review `S1: sort=status exports the list’s rows…` (flip); `reads the database catalog: enums in Postgres order…` |
+| S2 | `DateTime` con precisión > 3 (o desconocida), `Float` que no es `double precision`, o un catálogo que no se puede leer → el export usa lotes `OFFSET` (`skip`), con un aviso en el log una vez por motivo. Encima, dos guardas que convierten un lote sin progreso en un export **fallido** (respuesta abortada, auditoría `failed`), nunca en un 200 limpio ni en un bucle hasta el tope: un lote que repite un `id` del anterior (`ExportConsistencyError`) y un total distinto del `count` inicial que un segundo `count` no confirma. | `0c4c061` | review S2 ×3 (flip, incluido "rows that share one microsecond instant"); `OFFSET batches … give the list’s rows too`; `a batch that repeats a row aborts…`; `a file with fewer rows than the database … aborts at the end` |
+| M1 | Una columna `relación.campo` que **no** está en el `relation.select` del resource exige `viewAny` en el destino (con su `before`); si no, la columna se **quita** (como una `visible` denegada). No es un 403: el resto del fichero es legítimo. Se evalúa una vez por petición y destino. Documentado en §20.3 y usage. | `0c4c061`, `41a3ef6` | review `M1: a relation column does not disclose…` (flip); `a relation attribute the list does not show needs viewAny on the target (M1)` |
+| M2 | La doc dice ahora la verdad: la `'` se **ve** en Excel/LibreOffice/Numbers al abrir el CSV. Nueva opción por columna `formulaGuard: false` (validada al arrancar; las celdas solo se entrecomillan; la cabecera siempre se protege) con advertencia en §20.4 y usage. | `88f78c7`, `41a3ef6` | core `a cell without the guard is only quoted`; nest `formulaGuard: false writes that column as is…`, `formulaGuard must be a boolean` |
+| M3 (a) | Un `HEAD` fallido **es** el error: sin segundo `GET`. El 422 se redacta como el del servidor con `X-Fila-Export-Rows`/`-Limit` (`exportTooLargeMessage`, compartido en core); 400/401/403/404/5xx con mensajes por estado; 405/501 (sin `HEAD`) pasan directamente a la descarga. | `e15754b` | react `navigate: a failed HEAD is the error, without a second request`, `a server without HEAD (405) goes straight to the download`, 422 con `['HEAD', 'GET']` |
+| M3 (b) | Un `GET` navegado (`Sec-Fetch-Mode: navigate`) que falla antes de la primera fila responde **200** `text/plain` con `attachment; filename="<base>-export-error.txt"`, el mensaje y `X-Fila-Export-Error: <estado> <code>`. 200 y no el estado del error porque Chrome no descarga un `attachment` no-2xx: sustituye la pestaña por "No se puede acceder a este sitio" (comprobado con Playwright; WebKit descarga ambos). Se descartó el `<iframe>` oculto (no se puede leer el error de un iframe de otro origen) y forzar `fetch` (pierde el streaming a disco). Las peticiones de script siguen con el JSON de §9. | `0c4c061`, `e15754b` | api `a navigated export that fails downloads the error as text…`; e2e `a navigated export that fails downloads the error as a text file; the panel stays` (Chrome y WebKit iPad) |
+| N1 | Test: `visible` que devuelve `undefined` o un valor truthy no booleano quita la columna. | `0c4c061` | api `visible returning undefined or a truthy non-boolean…` |
+| N2 | Tests: el tope superado a mitad de stream aborta (`failed`); filas insertadas entre el `count` y los lotes siguen saliendo todas, una vez. | `0c4c061` | `more rows than the cap appearing mid-export…`, `rows added between the count and the batches…` |
+| N3 | Un único resultado por export: tras auditar `completed`, un cliente que se va no añade `aborted` (`pipeline` espera al generador, así que la ventana durante la auditoría también queda cubierta). | `0c4c061`, `b34dda5` | `a client that leaves during the completed audit gets one outcome, not two` (falla sin el arreglo) |
+| N4 | `＝ ＋ － ＠` (ancho completo) son disparadores. Los espacios previos no se neutralizan (documentado). | `88f78c7` | core `neutralizes the formula` (4 casos nuevos) |
+| N5 | Documentado: sin límite de concurrencia (el throttling es del host), y el `count` de cada `HEAD` (dos `count` por descarga en `navigate`). | `41a3ef6` | — |
+| N7 | §20.10 ya no llama "acotado" al `OFFSET`: `MAX_PAGE × perPage` (100 M filas con 1 000), acotado solo nominalmente. | `41a3ef6` | — |
+| N8 | El 404 de un resource sin export es el de una ruta inexistente (`Cannot GET …`). | `0c4c061` | api `a resource without export answers like a route that does not exist` |
+| N9 | Test HTTP del tope de ids de una action bulk (100 → 200, 101 → 422). | `0c4c061` | api `bulk actions accept at most a page of ids…` |
+
+### Abiertos
+
+- **N6 (Fastify sin test)**: el camino `hijack` sigue sin test; el ejemplo y los tests son Express y
+  añadir `@nestjs/platform-fastify` solo para esto es una dependencia más. Queda para el lane que
+  añada un ejemplo Fastify.
+- **Sin snapshot**: los lotes no van en una transacción (no se retiene una conexión mientras un
+  cliente lento descarga). Las guardas detectan repeticiones entre lotes consecutivos y totales que no
+  cuadran, pero no todo (una fila que se mueve y otra que entra se compensan). Documentado en §20.5.
+- **Sin límite de concurrencia** (N5): documentado como responsabilidad del host; un semáforo por
+  módulo sería barato, pero el límite correcto (por usuario, por tenant, global) depende del host.
+- **401 del `GET` navegado antes de `FilaModule`**: un guard global o un proxy del host que rechaza
+  la navegación sigue respondiendo su propio JSON/HTML; solo los errores de `FilaModule` se
+  convierten en el fichero de error.
+- **Rendimiento de `OFFSET`**: una ordenación por una clave no verificable (microsegundos, `real`,
+  enum con `@map`) usa `OFFSET`, cuadrático en el número de lotes; acotado por `maxRows` y avisado en
+  el log. La recomendación es `@db.Timestamptz(3)` para timestamps ordenables.
