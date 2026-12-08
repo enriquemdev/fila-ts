@@ -67,6 +67,8 @@ const teamIds = new Map<string, number>();
 const events: FilaExportEvent<FilaUser>[] = [];
 /** Makes a cell of the 9th exported row throw (an error after the headers). */
 let explodeAt: string | undefined;
+/** Runs inside the `completed` audit (N3). */
+let onCompleted: (() => Promise<void>) | undefined;
 
 /** Deterministic, with NULLs and duplicates in every column. */
 function personRow(i: number): Record<string, unknown> {
@@ -197,7 +199,13 @@ async function createApp(
             .headers['x-user'];
           return typeof header === 'string' ? { id: header } : null;
         },
-        export: { batchSize, onExport: (event) => void events.push(event) },
+        export: {
+          batchSize,
+          onExport: async (event) => {
+            events.push(event);
+            if (event.outcome === 'completed') await onCompleted?.();
+          },
+        },
       }),
     ],
   }).compile();
@@ -395,6 +403,30 @@ describe('streaming 20 000 rows (batch size 500)', () => {
     expect(received).toBeGreaterThan(BIG_ROWS * 400);
     expect(personQueries().length).toBeGreaterThan(stalled);
     expect(events.map((event) => [event.outcome, event.rows])).toEqual([['completed', BIG_ROWS]]);
+  });
+
+  it('a client that leaves during the completed audit gets one outcome, not two (N3)', async () => {
+    const url = new URL(`${base}/export/csv?sort=name`);
+    let req: ReturnType<typeof httpRequest> | undefined;
+    onCompleted = async () => {
+      req?.destroy();
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    };
+    try {
+      await new Promise<void>((resolve) => {
+        req = httpRequest(url, { headers: { 'x-user': 'big' } }, (response) => {
+          response.on('error', () => undefined);
+          response.resume();
+        });
+        req.on('error', () => undefined);
+        req.on('close', resolve);
+        req.end();
+      });
+      await settle();
+      expect(events.map((event) => [event.outcome, event.rows])).toEqual([['completed', BIG_ROWS]]);
+    } finally {
+      onCompleted = undefined;
+    }
   });
 
   it('a client that disconnects stops the loop: outcome aborted, no more queries', async () => {
