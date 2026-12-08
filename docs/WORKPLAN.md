@@ -691,7 +691,8 @@ Instrucción de Enrique (2026-12-07): terminar fila-ts para cubrir todos los cas
 | 2 | Revisión diferida WP2.7 → `docs/reviews/wp2.7.md` | `review/wp2.7-upload` | `rv27` / 4831, 3831 | **mergeada** (`a8eabaa`): listo con condiciones; 5 Serious (huérfanos sin limpieza, desalojo global, tipo declarado por el cliente → SVG con script, ficheros públicos sin documentar, sin docs), 6 Minor → fixes en WP2.14 |
 | 2 | **WP2.13** (lane G) visibilidad de campos en lectura por rol (protocolo §21) | `wp/2.13-read-visibility` | `wp213` / 4832, 3832 | en curso |
 | 2 | **WP2.14** fixes de WP2.7 + WP2.6 S1 (protocolo §22) | `wp/2.14-upload-fixes` | `wp214` / 4833, 3833 | en curso |
-| 2 | **WP2.15** fixes de WP2.5/WP2.6 | `wp/2.15-relations-search-fixes` | `wp215` / 4834, 3834 | en curso |
+| 2 | **WP2.15** fixes de WP2.5/WP2.6 | `wp/2.15-relations-search-fixes` | `wp215` / 4834, 3834 | **mergeada** (`019f2f6`): `$abilities` según papelera (core: `isTrashedRecord`, `RecordAbilityOptions.trashed`, aditivo, aceptado por el orquestador), `returnTo` validado en relation managers, Cmd+K accesible, búsqueda filtra por `view`, migración de ejemplo `customer_email_unique_active` (índice único parcial); abiertos 2.6 N1/N2 (tras WP2.13), N3 (mínimo de 2 caracteres: decide el Gate F2) |
+| 2 | **WP2.16** (lane I) encaje con D2D: análisis de huecos y features generales + ejemplo equivalente | `wp/2.16-consumer-fit` | `wp216` / 4835, 3835 | en curso |
 | 2 | Resto: (re-check por otra subtarea) · G: visibilidad de campos en lectura por rol · H: revisiones diferidas 2.5/2.6/2.7 y fixes · I: encaje con D2D (ejemplo equivalente) · J: Gate F2 · K: paquetes `0.1.0` en tarballs, tag local, changelog, smoke test CJS Nest 12 + Next 16 en Node 22.12 y 26 | — | — | pendiente |
 
 #### Desviaciones WP2.9–WP2.11 (2026-12-07)
