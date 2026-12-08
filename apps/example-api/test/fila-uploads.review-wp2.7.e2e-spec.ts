@@ -415,7 +415,7 @@ describe('WP2.7 review: uploads (fila_test)', () => {
     expect(res.status).toBe(403);
   });
 
-  it.fails('M4: a download whose name is not Latin-1 is served (no 500 from Content-Disposition)', async () => {
+  it.fails('M3: a download whose name is not Latin-1 is served (no 500 from Content-Disposition)', async () => {
     const res = await upload('contacts/uploads/phone', 'alice', {
       data: MINIMAL_PDF,
       filename: '合同.pdf',
