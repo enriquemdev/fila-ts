@@ -89,7 +89,14 @@ describe('export resolution (startup)', () => {
           { field: 'team.missing' },
           { field: 'owner.name' },
           { field: 'team.name.x' },
-          { field: 'score', values: 'pretty', decimals: 21, format: 'x', visible: true },
+          {
+            field: 'score',
+            values: 'pretty',
+            decimals: 21,
+            format: 'x',
+            visible: true,
+            formulaGuard: 'off',
+          },
         ],
       }),
     );
@@ -109,6 +116,7 @@ describe('export resolution (startup)', () => {
       'export.columns[7]: decimals must be an integer between 0 and 20',
       'export.columns[7]: format must be a function',
       'export.columns[7]: visible must be a function',
+      'export.columns[7]: formulaGuard must be a boolean',
     ]);
     expect(registryError(() => exportOf({ columns: [] })).issues).toEqual([
       'export.columns must list at least one column',
@@ -189,5 +197,16 @@ describe('cell formatting (§20.4)', () => {
     expect(recordRow([column('name')], { name: 'a,"b"\nc' }, runtime.booleans)).toBe(
       '"a,""b""\nc"\r\n',
     );
+  });
+
+  it('formulaGuard: false writes that column as is, still quoted (review WP2.10 M2)', () => {
+    const raw = exportOf({
+      columns: [{ field: 'name', formulaGuard: false }, { field: 'nickname' }],
+    }).columns;
+    expect(raw.map((entry) => entry.formulaGuard)).toEqual([false, true]);
+    expect(recordRow(raw, { name: '+1 801', nickname: '+1 801' }, runtime.booleans)).toBe(
+      `+1 801,'+1 801\r\n`,
+    );
+    expect(recordRow(raw, { name: '=a,b', nickname: null }, runtime.booleans)).toBe(`"=a,b",\r\n`);
   });
 });

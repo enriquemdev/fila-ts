@@ -29,6 +29,13 @@ export interface ExportColumn<R extends AnyResource = AnyResource, TUser = unkno
    */
   format?(value: unknown, record: InferRecord<R>): ExportCellValue;
   /**
+   * The formula guard (§20.4): cells starting with `=`, `+`, `-`, `@`… get a leading `'`, which
+   * spreadsheets **show**. `false` writes this column's cells as they are (still quoted): only for
+   * values validated on write that can never start a formula (an E.164 phone checked by the input
+   * schema), since a spreadsheet will evaluate a cell such as `=HYPERLINK(…)`. Default `true`.
+   */
+  readonly formulaGuard?: boolean;
+  /**
    * Read rule of the column (§20.3): only `true` includes it; throwing aborts the request. Columns
    * a user may not see are left out of the header and of every row.
    */

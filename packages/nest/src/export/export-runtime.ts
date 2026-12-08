@@ -52,6 +52,8 @@ export interface ResolvedExportColumn {
   readonly target?: string;
   /** The list also shows this relation attribute (`relation.select`, e.g. the title). */
   readonly listed?: boolean;
+  /** `false`: the cells are written without the formula guard (`ExportColumn.formulaGuard`). */
+  readonly formulaGuard: boolean;
   readonly attribute: string;
   readonly kind: ExportValueKind;
   readonly decimals?: number;
@@ -194,6 +196,9 @@ export function resolveExport(
     if (column.visible !== undefined && typeof column.visible !== 'function') {
       issues.push(`${where}: visible must be a function`);
     }
+    if (column.formulaGuard !== undefined && typeof column.formulaGuard !== 'boolean') {
+      issues.push(`${where}: formulaGuard must be a boolean`);
+    }
     const money = table?.type === 'money' ? table.currency : undefined;
     const baseLabel = column.label ?? table?.label ?? fieldLabel(path);
     const label = column.label === undefined && money ? `${baseLabel} (${money})` : baseLabel;
@@ -214,6 +219,7 @@ export function resolveExport(
       kind,
       ...(decimals !== undefined ? { decimals } : {}),
       values: column.values ?? 'raw',
+      formulaGuard: column.formulaGuard !== false,
       ...(labels ? { labels } : {}),
       ...(typeof column.format === 'function'
         ? { format: column.format.bind(column) as LooseFormat }
@@ -352,5 +358,8 @@ export function recordRow(
   record: JsonRecord,
   booleans: readonly [string, string],
 ): string {
-  return encodeCsvRow(columns.map((column) => formatCell(column, record, booleans)));
+  return encodeCsvRow(
+    columns.map((column) => formatCell(column, record, booleans)),
+    columns.map((column) => column.formulaGuard),
+  );
 }

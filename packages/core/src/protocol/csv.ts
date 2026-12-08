@@ -13,14 +13,33 @@ export const CSV_DELIMITER = ',';
 
 /** A cell that is exactly a decimal number literal: it cannot carry a formula (`-12.5`, `1e-7`). */
 const NUMERIC_LITERAL = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
-/** First characters a spreadsheet may read as the start of a formula (OWASP CSV Injection). */
-const FORMULA_TRIGGERS: ReadonlySet<string> = new Set(['=', '+', '-', '@', '\t', '\r']);
+/**
+ * First characters a spreadsheet may read as the start of a formula (OWASP CSV Injection), and their
+ * full-width forms (`＝＋－＠`), which some spreadsheets fold to ASCII on input.
+ */
+const FORMULA_TRIGGERS: ReadonlySet<string> = new Set([
+  '=',
+  '+',
+  '-',
+  '@',
+  '\t',
+  '\r',
+  '\uFF1D',
+  '\uFF0B',
+  '\uFF0D',
+  '\uFF20',
+]);
 
 /**
  * Neutralizes a cell that a spreadsheet could evaluate as a formula (`=HYPERLINK(…)`, `@SUM(…)`,
- * `+cmd|' /C calc'!A0`): when it starts with `=`, `+`, `-`, `@`, a tab or a CR, it gets a leading
- * `'`, which spreadsheets show as text. A cell that is a plain decimal number literal is kept (a
- * negative amount stays a number); nothing else is changed.
+ * `+cmd|' /C calc'!A0`): when it starts with `=`, `+`, `-`, `@` (or their full-width forms), a tab
+ * or a CR, it gets a leading `'`. A cell that is a plain decimal number literal is kept (a negative
+ * amount stays a number); nothing else is changed.
+ *
+ * The `'` is **visible**: typed into a cell it is Excel's text prefix, but in an opened CSV Excel,
+ * LibreOffice and Numbers show it as part of the value (`'+1 801 555 0100`). That is the price of
+ * never evaluating the cell; a column of values validated on write may opt out (`formulaGuard:
+ * false` on an export column, docs/protocol.md §20.4).
  */
 export function neutralizeFormula(text: string): string {
   if (text === '' || !FORMULA_TRIGGERS.has(text.charAt(0))) return text;
@@ -32,14 +51,17 @@ export function quoteCsvField(text: string): string {
   return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
 }
 
-/** One cell as written to the file: neutralized, then quoted. */
-export function encodeCsvCell(text: string): string {
-  return quoteCsvField(neutralizeFormula(text));
+/** One cell as written to the file: neutralized (unless `guard` is `false`), then quoted. */
+export function encodeCsvCell(text: string, guard = true): string {
+  return quoteCsvField(guard ? neutralizeFormula(text) : text);
 }
 
-/** One row (or the header) with its CRLF. */
-export function encodeCsvRow(cells: readonly string[]): string {
-  return `${cells.map(encodeCsvCell).join(CSV_DELIMITER)}${CSV_EOL}`;
+/**
+ * One row (or the header) with its CRLF. `guards[i] === false` writes cell `i` without the formula
+ * guard (still quoted); every other cell is neutralized.
+ */
+export function encodeCsvRow(cells: readonly string[], guards?: readonly boolean[]): string {
+  return `${cells.map((cell, i) => encodeCsvCell(cell, guards?.[i] !== false)).join(CSV_DELIMITER)}${CSV_EOL}`;
 }
 
 const DECIMAL = /^(-?)(\d+)(?:\.(\d+))?$/;

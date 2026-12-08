@@ -41,6 +41,11 @@ describe('CSV encoding (docs/protocol.md §20.4)', () => {
     ['--1', "'--1"],
     ['- 1', "'- 1"],
     ['-1,5', `"'-1,5"`],
+    // Full-width forms, which some spreadsheets fold to ASCII (review WP2.10 N4).
+    ['\uFF1D1+1', "'\uFF1D1+1"],
+    ['\uFF0Bcmd', "'\uFF0Bcmd"],
+    ['\uFF0D2+3', "'\uFF0D2+3"],
+    ['\uFF20SUM(A1)', "'\uFF20SUM(A1)"],
   ])('neutralizes the formula %j', (input, encoded) => {
     expect(encodeCsvCell(input)).toBe(encoded);
   });
@@ -51,6 +56,12 @@ describe('CSV encoding (docs/protocol.md §20.4)', () => {
       expect(neutralizeFormula(value)).toBe(value);
     },
   );
+
+  it('a cell without the guard is only quoted (formulaGuard: false, review WP2.10 M2)', () => {
+    expect(encodeCsvCell('+1 801 555 0100', false)).toBe('+1 801 555 0100');
+    expect(encodeCsvCell('=a,b', false)).toBe('"=a,b"');
+    expect(encodeCsvRow(['+1', '+1'], [false])).toBe("+1,'+1\r\n");
+  });
 
   it('leaves other text alone (a formula character inside is harmless)', () => {
     expect(neutralizeFormula('a=b')).toBe('a=b');
