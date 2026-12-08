@@ -10,7 +10,8 @@ describe('review WP2.9: example password hashing', () => {
     const a = await hashPassword('correct horse battery');
     const b = await hashPassword('correct horse battery');
     expect(a).not.toBe(b);
-    expect(a).toMatch(/^scrypt\$[0-9a-f]{32}\$[0-9a-f]{128}$/);
+    // Format updated by the M4 fix: the cost parameters are stored with the hash.
+    expect(a).toMatch(/^scrypt\$131072\$8\$1\$[0-9a-f]{32}\$[0-9a-f]{128}$/);
     expect(await verifyPassword('correct horse battery', a)).toBe(true);
     expect(await verifyPassword('correct horse batterz', a)).toBe(false);
     expect(await verifyPassword('Café secret', await hashPassword('Café secret'))).toBe(true);
@@ -20,7 +21,7 @@ describe('review WP2.9: example password hashing', () => {
   // M1: `Buffer.from(keyHex, 'hex')` of a malformed key is empty; scrypt with keylen 0 returns an
   // empty buffer and `timingSafeEqual(empty, empty)` is true: ANY password verifies against a
   // truncated or corrupted stored hash. Fail closed: require the exact format/lengths.
-  it.fails('M1: verifyPassword fails closed on a malformed stored hash', async () => {
+  it('M1: verifyPassword fails closed on a malformed stored hash', async () => {
     for (const stored of ['scrypt$aa$zz', 'scrypt$00$0', 'scrypt$zz$zz', 'scrypt$aa$a']) {
       expect(await verifyPassword('any password at all', stored), stored).toBe(false);
     }

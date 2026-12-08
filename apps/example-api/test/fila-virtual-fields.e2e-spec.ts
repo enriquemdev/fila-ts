@@ -116,7 +116,7 @@ describe('Virtual password on the example users (fila_test)', () => {
       ['$abilities', 'avatar', 'createdAt', 'email', 'id', 'name', 'role', 'updatedAt'].sort(),
     );
     const hash = await hashOf(created.body.id);
-    expect(hash).toMatch(/^scrypt\$[0-9a-f]{32}\$[0-9a-f]{128}$/);
+    expect(hash).toMatch(/^scrypt\$131072\$8\$1\$[0-9a-f]{32}\$[0-9a-f]{128}$/);
     expect(hash).not.toContain(MARKER);
     expect(await verifyPassword(MARKER, hash)).toBe(true);
     expect(await verifyPassword(OTHER, hash)).toBe(false);

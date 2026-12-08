@@ -499,6 +499,12 @@ export const userHooks: ResourceHooks<typeof users, DemoUser> = {
   rules work on it as on a column. An undeclared non-column input key is still a startup error, and a
   virtual name that is a column, a relation, a record key or `id` is one too.
 - The hash itself must stay out of `schema` and `input` (see "`users` in production" below).
+- Hashing: prefer your auth module's own function. The demo's `passwords.ts` is a reasonable
+  starting point if you have none: scrypt with the OWASP minimum (N=2^17, r=8, p=1, `maxmem` raised
+  to fit), a random 16-byte salt, the parameters stored in the hash (`scrypt$N$r$p$salt$key`, so the
+  cost can be raised without breaking old hashes), and a `verifyPassword` that parses the stored
+  value strictly and returns `false` for anything malformed or out of range before a constant-time
+  comparison of equal-length keys.
 
 **Password fields.** `{ type: 'password', name, confirm?, autoComplete?, revealable? }`, in resource
 forms and action forms: a masked input with a show/hide button (`type="button"`, `aria-pressed`), never
