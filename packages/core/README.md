@@ -226,9 +226,11 @@ result.value; // ParsedListQuery: defaults applied, values coerced to each field
   `MAX_FILTERS`, `MAX_FILTER_DEPTH`, `MAX_IN_VALUES`, `MAX_BULK_IDS`, the export limits
   (`DEFAULT_EXPORT_MAX_ROWS`, `MAX_EXPORT_ROWS`, `DEFAULT_EXPORT_BATCH_SIZE`)… (docs/protocol.md §7).
 - CSV export (docs/protocol.md §20): `parseExportQuery`/`serializeExportQuery` (the list query
-  without pagination), `EXPORT_CSV_PATH`, `exportFilename`, `contentDisposition`,
-  `filenameFromContentDisposition`, and the encoder (`encodeCsvRow`, `encodeCsvCell`,
-  `neutralizeFormula`, `roundDecimalString`, `CSV_BOM`, `CSV_EOL`).
+  without pagination), `EXPORT_CSV_PATH`, the headers (`EXPORT_ROWS_HEADER`,
+  `EXPORT_LIMIT_HEADER`, `EXPORT_ERROR_HEADER`), `exportTooLargeMessage`, `exportFilename`,
+  `contentDisposition`, `filenameFromContentDisposition`, and the encoder (`encodeCsvRow` with
+  per-cell `guards`, `encodeCsvCell`, `neutralizeFormula`, `roundDecimalString`, `CSV_BOM`,
+  `CSV_EOL`).
 - Requests and responses: `ListQuery` (`Pagination` + `sort`, `filters`, `search`), `ParsedListQuery`,
   `ListResponse<T>`, `BulkResponse`, `OptionsResponse`.
 

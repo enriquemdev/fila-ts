@@ -999,19 +999,29 @@ columnas permitidas (403 si no queda ninguna, §20.3) → query (400) → tope d
   declarado (como `restoreAny` con soft deletes), calculado como `viewAny && export`. El cliente
   solo muestra el botón con `export === true` (no es optimista: un resource sin export no tiene
   ruta). Una regla `policy.export` en un resource sin export es un `ResourceDefinitionError`.
+- El 404 de un resource sin export es el mismo que el de una ruta inexistente
+  (`Cannot GET /api/admin/products/export/csv`), sin un mensaje propio.
 
 ### 20.3 Columnas
 
 - Por defecto, las **columnas de la tabla** (`resource.table.columns`), en orden, con su etiqueta
   (`label` o `fieldLabel(field)`; las `money` añaden la moneda: `Total (EUR)`). `export.columns`
-  las sustituye: `{ field, label?, values?, decimals?, format?, visible? }`.
+  las sustituye: `{ field, label?, values?, decimals?, format?, visible?, formulaGuard? }`.
 - Un `field` es una clave del **schema del record** (`whitelist.select`) o `relación.campo` de un
   `belongsTo` declarado cuyo `campo` es una clave del schema del record del resource **destino**.
   Nada más: ni columnas de la base de datos fuera del schema, ni campos de input (los "virtuales"
   de escritura no existen en el record), ni rutas de más de un salto. Se comprueba al arrancar
   (`ResourceDefinitionError`). Igual que en la lista (§11.2), una ruta de relación aplica solo el
   scope del padre.
-- `visible(user)` es la regla de **lectura** por columna del export: solo `=== true` la incluye; si
+- **Acceso al destino**: una columna `relación.campo` cuyo `campo` **no** está en el
+  `relation.select` del resource (lo que la lista ya devuelve de esa relación, normalmente el
+  título) solo se incluye si el usuario tiene `viewAny` en el resource **destino** (su policy, con
+  `before`; un destino sin policy lo permite, como su `GET`). Si no, la columna se **quita**, como una
+  `visible` denegada: el resto del fichero es legítimo, así que no se responde 403 (salvo que no
+  quede ninguna columna). Se evalúa una vez por petición y destino. El scope del destino no se
+  aplica (como en la lista); una regla más fina va en `visible`.
+- `visible(user)` es la regla de **lectura** por columna del export: solo `=== true` la incluye (un
+  `undefined` o un valor *truthy* que no sea `true` la quita); si
   lanza, aborta la petición (como una regla de policy). Las columnas denegadas no aparecen ni en la
   cabecera ni en las filas. Si no queda ninguna → 403. (`policy.fields` decide quién **escribe** un
   campo, no quién lo lee: la lista ya devuelve todo el schema del record a quien tiene `viewAny`.)
@@ -1044,24 +1054,48 @@ Cada celda sale del valor **serializado** del record (§2) y del tipo de la colu
 - **BOM UTF-8** (`﻿`) al principio: **activado por defecto** (Excel no detecta UTF-8 sin él);
   `bom: false` en el módulo o en el resource lo quita.
 - **Inyección de fórmulas** (OWASP *CSV Injection*): una celda (cabecera incluida) que empieza por
-  `=`, `+`, `-`, `@`, tabulador (`\t`) o CR (`\r`) se prefija con `'`, **salvo** que la celda
-  entera sea un número decimal literal (`/^-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?$/`): un literal
-  numérico no puede contener una fórmula ni una llamada DDE, y así los negativos siguen siendo
-  números en la hoja (`-12.5`), vengan de una columna numérica o de texto. Se aplica a la salida de
-  `format` también. Después se aplica el entrecomillado RFC 4180.
+  `=`, `+`, `-`, `@`, sus formas de ancho completo (`＝`, `＋`, `－`, `＠`, que algunas hojas
+  convierten a ASCII al teclear), tabulador (`\t`) o CR (`\r`) se prefija con `'`, **salvo** que la
+  celda entera sea un número decimal literal (`/^-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?$/`): un
+  literal numérico no puede contener una fórmula ni una llamada DDE, y así los negativos siguen
+  siendo números en la hoja (`-12.5`), vengan de una columna numérica o de texto. Se aplica a la
+  salida de `format` también. Después se aplica el entrecomillado RFC 4180.
+- **La `'` se ve**: es el prefijo de texto de Excel al **teclear**, pero al abrir un CSV Excel,
+  LibreOffice y Numbers la muestran como parte del valor (`'+1 801 555 0100`). Es el precio de no
+  evaluar nunca la celda. Una columna puede renunciar a la protección con `formulaGuard: false`
+  (sus celdas solo se entrecomillan): **solo** para valores validados al escribir que no pueden
+  empezar una fórmula (un teléfono E.164 comprobado por el schema de input), porque una celda como
+  `=HYPERLINK(…)` se evaluará en la hoja de quien abra el fichero. La cabecera siempre se protege.
+  Los espacios (o los de ancho cero) antes de `=` no se neutralizan: las hojas habituales no
+  evalúan esa celda.
 
 ### 20.5 Streaming
 
-- **Lotes por keyset** (nunca `OFFSET`): `findMany` con `take: batchSize` (por defecto 500) sobre el
-  orden de §20.1 y, desde el segundo lote, la condición "estrictamente después de la última fila"
-  sobre todas las claves de orden con el desempate por `id`. Respeta la semántica de `NULL` de §4
-  (al final en `asc`, al principio en `desc`; una relación ausente cuenta como `NULL`). Los enums se
-  comparan por su orden de declaración (el de Postgres) y los booleanos con `false < true`, porque
-  Prisma no tiene `gt`/`lt` para ellos. Los strings se comparan con la collation de la base de
-  datos (la misma del `ORDER BY`).
+- **Lotes por keyset**: `findMany` con `take: batchSize` (por defecto 500) sobre el orden de §20.1
+  y, desde el segundo lote, la condición "estrictamente después de la última fila" sobre todas las
+  claves de orden con el desempate por `id`. Respeta la semántica de `NULL` de §4 (al final en
+  `asc`, al principio en `desc`; una relación ausente cuenta como `NULL`). Los booleanos se comparan
+  con `false < true` y los enums por su orden **en Postgres** (`pg_enum.enumsortorder`, el del
+  `ORDER BY`), porque Prisma no tiene `gt`/`lt` para ellos. Los strings se comparan con la collation
+  de la base de datos (la misma del `ORDER BY`).
+- **Claves verificadas contra el catálogo**: el keyset solo es exacto si el cursor es el valor
+  guardado y la comparación es la del `ORDER BY`. Para cada clave que el schema de Prisma no
+  garantiza el servidor consulta una vez por proceso y columna `information_schema.columns` (y
+  `pg_enum`): un enum cuyas etiquetas son las del schema usa el orden de Postgres; un `DateTime` debe
+  tener precisión ≤ 3 (un `Date` de JS guarda milisegundos; `date` siempre vale) y un `Float` debe
+  ser `double precision`. Si una clave no cumple (un `timestamptz` de microsegundos, un enum con
+  `@map`, un `real`) o el catálogo no se puede leer, ese export usa **lotes por `OFFSET`** (`skip`),
+  que siguen al `ORDER BY` sea cual sea el valor, y se escribe un aviso en el log una vez por
+  motivo. Un fallo al leer el catálogo no se recuerda: el siguiente export vuelve a preguntar.
 - **Sin snapshot**: cada lote es una sentencia (no se mantiene una transacción ni una conexión
-  mientras un cliente lento descarga). Una fila que cambia su clave de orden durante el export
-  puede salir dos veces o ninguna; el desempate por `id` garantiza que el bucle termina.
+  mientras un cliente lento descarga). Una fila que cambia su clave de orden durante el export, o
+  (con `OFFSET`) una inserción o un borrado anterior a la posición, puede hacer que una fila salga
+  dos veces o ninguna. Dos comprobaciones convierten eso en un export **fallido** en lugar de un
+  fichero incorrecto: un lote que repite un `id` del lote anterior, y un total de filas enviadas
+  distinto del `count` inicial que un segundo `count` al final no confirma. Ambas abortan la
+  respuesta (§20.5, auditoría `failed`). No detectan todo (una fila que se mueve y otra que se
+  inserta se compensan); el desempate por `id` garantiza que el bucle termina y el tope de §20.6
+  que nunca se envían más de `maxRows` filas.
 - **Backpressure**: el siguiente lote solo se pide cuando el socket ha aceptado el anterior (un
   `Readable` en modo bytes sobre un generador, conectado con `pipeline` a la respuesta): con un
   cliente parado, el servidor deja de consultar.
@@ -1072,7 +1106,8 @@ Cada celda sale del valor **serializado** del record (§2) y del tipo de la colu
   destruyendo el socket, sin el chunk final de `Transfer-Encoding: chunked`. El cliente ve un error
   de red (fetch rechaza al leer el cuerpo; el navegador marca la descarga como fallida), nunca un
   fichero truncado con un 200 limpio. El error se registra en el log de Nest y la auditoría recibe
-  `failed`. Un error **antes** de la primera fila sigue siendo una respuesta JSON de §9.
+  `failed`. Un error **antes** de la primera fila sigue siendo una respuesta JSON de §9, salvo en
+  una petición navegada (§20.9).
 
 ### 20.6 Tope de filas
 
@@ -1084,6 +1119,10 @@ Cada celda sale del valor **serializado** del record (§2) y del tipo de la colu
   `X-Fila-Export-Limit`. Truncar produciría un fichero que parece completo y no lo es.
 - Si durante el streaming aparecen más filas que el tope (inserciones entre el `count` y los
   lotes), la respuesta se aborta (§20.5): nunca se envía un fichero de más de `maxRows` filas.
+- **Sin límite de concurrencia**: el módulo no limita cuántos exports corren a la vez por usuario o
+  proceso (cada uno usa una conexión por lote, no una por export). El *throttling* es del host
+  (`@nestjs/throttler` sobre la ruta, un proxy). Cada `HEAD` hace el `count` completo sin auditoría,
+  así que el modo `navigate` cuenta dos veces por descarga.
 
 ### 20.7 Cabeceras y `HEAD`
 
@@ -1108,7 +1147,10 @@ outcome, error?, execution }`: `query` es el `ParsedListQuery` validado (`sort`,
 - `completed`: se llama **antes** de cerrar la respuesta; si lanza, la respuesta se aborta (§20.5),
   así un host que exige auditoría nunca entrega un fichero completo sin su registro;
 - `too_large` (el 422 de §20.6), `aborted` (el cliente se fue) y `failed` (error tras las
-  cabeceras): sus errores se registran en el log y no cambian la respuesta.
+  cabeceras, incluidas las comprobaciones de consistencia de §20.5): sus errores se registran en el
+  log y no cambian la respuesta.
+Cada export recibe **un único** resultado: si el cliente se va después de auditado `completed`, no se
+añade `aborted`.
 `HEAD` y las respuestas 401/403/404/400 no llaman a la auditoría.
 
 ### 20.9 Cliente
@@ -1120,9 +1162,23 @@ outcome, error?, execution }`: `query` es el `ParsedListQuery` validado (`sort`,
     en cookies): `HEAD` con las credenciales del data provider; si responde 200, el panel navega a
     la URL del `GET` con un `<a>` (misma pestaña; `Content-Disposition: attachment` hace que el
     navegador descargue sin salir de la página). El fichero va del socket al disco sin pasar por la
-    memoria de la página. Solo lleva cookies: una navegación no puede añadir cabeceras. Si el `HEAD`
-    falla, el cliente repite la petición como `GET` JSON para leer el cuerpo del error (las
-    comprobaciones de §20.2 fallan antes de leer filas, así que nunca descarga el fichero).
+    memoria de la página. Solo lleva cookies: una navegación no puede añadir cabeceras. Un `HEAD`
+    fallido **es** el error, sin una segunda petición (un `GET` podría pasar donde el `HEAD` falló y
+    descargar el fichero entero solo para leer un error): el 422 se redacta como el del servidor con
+    `X-Fila-Export-Rows`/`-Limit`, y el resto con mensajes por estado (400, 401, 403, 404, 5xx). Un
+    servidor o proxy sin `HEAD` (405/501) pasa directamente a la descarga.
+  - **Errores del `GET` navegado**: si el `GET` falla antes de la primera fila (entraron filas y ya
+    supera el tope, la base de datos falla, el usuario perdió el permiso), un JSON reemplazaría el
+    panel. Con `Sec-Fetch-Mode: navigate` el servidor responde **200** `text/plain` con
+    `Content-Disposition: attachment; filename="<base>-export-error.txt"`, el mensaje del error en el
+    cuerpo y `X-Fila-Export-Error: <estado> <code>` (`422 export_too_large`); el navegador descarga
+    ese fichero y la pestaña se queda en el panel (verificado en Chrome y en WebKit/iPad). Es 200
+    porque Chrome no descarga un `attachment` con un estado de error: sustituye la pestaña por su
+    página "No se puede acceder a este sitio". Se descartó un `<iframe>` oculto: la página no puede
+    leer el error de un iframe de otro origen (la API), así que no sabría qué mostrar, y la misma
+    pestaña con un `attachment` es el camino que ya funciona en Safari de iPad. Los errores que el host lanza antes de
+    llegar a `FilaModule` (un guard global, un proxy) quedan fuera; las peticiones de script
+    (`fetch`, el `HEAD`) siguen recibiendo el JSON de §9.
   - `fetch` (por defecto con `headers` o `fetch` propios, p. ej. un bearer token): `GET` con las
     cabeceras y credenciales del data provider, el cuerpo completo en un `Blob` (acotado por
     `maxRows`) y un `<a download>` sobre una URL `blob:` que se revoca un minuto después (Safari
@@ -1145,8 +1201,9 @@ outcome, error?, execution }`: `query` es el `ParsedListQuery` validado (`sort`,
   `createFilaDataProvider` si se usa sin `FilaPanel`) y por
   resource (`table.maxPerPage`, que gana), siempre entre 1 y **`HARD_MAX_PER_PAGE` (1 000)**: una
   página se serializa entera en memoria (con `$abilities` por fila, §12.4) y la UI la pinta entera;
-  1 000 filas son unos cientos de KB de JSON y una consulta con `OFFSET` acotado
-  (`MAX_PAGE × 1 000`). Para más filas está el export (§20).
+  1 000 filas son unos cientos de KB de JSON. El `OFFSET` máximo es `MAX_PAGE × perPage` (100 M
+  filas con 1 000): acotado solo nominalmente, una página profunda es cara con cualquier tope. Para
+  más filas está el export (§20).
 - El servidor rechaza `perPage` por encima del tope efectivo del resource con el 400 de siempre
   (`whitelist.perPage.max`, que `parseListQuery` aplica). `perPageOptions` y `defaultPerPage` DEBEN
   caber en el tope efectivo (`ResourceDefinitionError` al arrancar el módulo, y el mismo error en el

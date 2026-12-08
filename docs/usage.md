@@ -552,25 +552,51 @@ export const orderExport: ResourceExportOptions<typeof orders, DemoUser> = {
 - **Columns** come from the record schema only (never `input` or hidden fields): the table's columns
   by default, or `columns` (keys of the record schema, or `relation.field` of a declared `belongsTo`
   whose field is in the target's record schema; checked at startup).
+- **Relation columns follow the target's access:** `customer.email` (an attribute the list does not
+  already return through `relation.select`) is only exported to users with `viewAny` on
+  `customers`; for others the column is dropped, like a `visible` rule that says no. The list's own
+  relation title (`customer.name`) is always kept. Finer rules still go in `visible`.
 - **Format:** UTF-8 with a BOM (Excel; `bom: false` per resource or module), CRLF, RFC 4180 quoting,
   dates `YYYY-MM-DD`, datetimes ISO UTC, decimals as exact strings. Cells starting with `=`, `+`, `-`,
-  `@`, tab or CR get a leading `'` (formula injection), except plain numbers such as `-12.50`. A
-  phone `+1 555…` therefore exports as `'+1 555…`; use `format` to change that if you trust the data.
+  `@` (or their full-width forms `＝＋－＠`), tab or CR get a leading `'` (formula injection), except
+  plain numbers such as `-12.50`.
+- **The `'` stays visible.** Excel, LibreOffice and Numbers show it when they open the CSV: a phone
+  `+1 555…` reads `'+1 555…` in the sheet. That is the price of never evaluating a cell. A column
+  whose values are validated on write and can never start a formula may opt out with
+  `{ field: 'phone', formulaGuard: false }` (cells are still quoted).
+
+  > **Warning:** with `formulaGuard: false`, a value such as `=HYPERLINK("https://evil", "Click")`
+  > runs in the spreadsheet of whoever opens the file. Only use it on fields whose input schema
+  > rejects such values (e.g. a strict E.164 regex), never on free text.
 - **Size:** rows are read in keyset batches (`batchSize`, default 500) and streamed with
   backpressure; a client that disconnects stops the queries. Above the row cap (`maxRows`, module
   default 10 000, at most 1 000 000) the export is refused up front with 422 `export_too_large` and
   the count, so a user narrows the filters instead of getting a truncated file. An error after the
   first byte aborts the response (never a clean-looking partial file).
+- **Exact batches:** keyset batches need the cursor to be the stored value and the comparison to be
+  the database's. The server checks each sort key against the Postgres catalog once per process:
+  enums use Postgres' own order, and a sort on a column it cannot page exactly (a `timestamptz`
+  with microseconds, a `real`, an enum with `@map`) uses `OFFSET` batches instead, with a warning in
+  the log. Prefer `@db.Timestamptz(3)` for sortable timestamps. There is no snapshot: if rows move
+  while a file is streaming so that a row repeats or the total no longer matches the count, the
+  export **fails** (aborted response, `failed` audit) rather than send a wrong file; the user simply
+  retries.
+- **No concurrency limit:** the module does not limit how many exports run at once. Throttle the
+  route in the host (`@nestjs/throttler`, a proxy) if that matters. Every `HEAD` runs the full
+  `count`, so the default `navigate` mode counts twice per download.
 - **Audit:** `FilaModuleOptions.export.onExport(event)` gets the user, resource, validated query,
-  columns, rows and outcome (`completed`, `too_large`, `aborted`, `failed`). For `completed` it runs
-  before the response ends, and throwing aborts the download.
+  columns, rows and outcome (`completed`, `too_large`, `aborted`, `failed`), exactly once per
+  export. For `completed` it runs before the response ends, and throwing aborts the download.
 - **Cross-origin panels:** expose the export headers in CORS
   (`exposedHeaders: ['Content-Disposition', 'X-Fila-Export-Rows', 'X-Fila-Export-Limit']`) so the
   panel can show the file name, row count and cap.
 
 **Client.** `dataProviderOptions.exportMode` chooses how the browser downloads. `navigate`, the
 default when the session is in cookies, sends a `HEAD` preflight and then lets the browser download
-the `GET` itself with a same-tab link: the file streams to disk and works on iPad Safari. `fetch`,
+the `GET` itself with a same-tab link: the file streams to disk and works on iPad Safari. A failed
+`HEAD` is shown as the error (no second request). If the `GET` still fails before its first row
+(rows were added past the cap, the database is down), the browser downloads a small
+`<name>-export-error.txt` with the message and the panel stays where it was. `fetch`,
 the default when the provider has its own `headers` or `fetch` (bearer tokens), reads the file into a
 `Blob`, then saves it. Neither opens a window. Outside `ResourceTable`, use
 `useDataProvider()().exportCsv({ resource, sorters, filters })` or `<ExportCsvButton>`.
