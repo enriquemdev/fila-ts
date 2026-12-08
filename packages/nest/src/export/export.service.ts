@@ -15,9 +15,11 @@ import {
   contentDisposition,
   DEFAULT_EXPORT_BATCH_SIZE,
   DEFAULT_EXPORT_MAX_ROWS,
+  EXPORT_ERROR_HEADER,
   EXPORT_LIMIT_HEADER,
   EXPORT_ROWS_HEADER,
   exportFilename,
+  exportTooLargeMessage,
   filaError,
   MAX_EXPORT_BATCH_SIZE,
   MAX_EXPORT_ROWS,
@@ -329,12 +331,7 @@ export class FilaExportService implements OnModuleInit {
       response.setHeader(EXPORT_ROWS_HEADER, String(count));
       response.setHeader(EXPORT_LIMIT_HEADER, String(maxRows));
       if (audited) await this.audit(prepared, call, 'too_large', count, undefined, false);
-      throw filaHttpError(
-        filaError(
-          'export_too_large',
-          `This export has ${count} rows; the limit is ${maxRows}. Narrow it down with filters or search.`,
-        ),
-      );
+      throw filaHttpError(filaError('export_too_large', exportTooLargeMessage(count, maxRows)));
     }
     return prepared;
   }
@@ -413,7 +410,10 @@ export class FilaExportService implements OnModuleInit {
       );
     }
     const base = this.registry.runtimes.get(name)?.export?.filename ?? name;
-    res.statusCode = body.statusCode;
+    // 200: Chrome shows "This site can't be reached" instead of downloading a non-2xx attachment
+    // (WebKit downloads both). The error stays in a header and in the file.
+    res.statusCode = 200;
+    res.setHeader(EXPORT_ERROR_HEADER, `${body.statusCode} ${body.code ?? 'error'}`);
     res.setHeader('content-type', 'text/plain; charset=utf-8');
     res.setHeader('content-disposition', contentDisposition(`${base}-export-error.txt`));
     res.setHeader('cache-control', 'no-store');

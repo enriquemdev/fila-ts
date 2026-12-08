@@ -18,8 +18,10 @@ import {
   type AnyResource,
   deriveWhitelist,
   EXPORT_CSV_PATH,
+  EXPORT_LIMIT_HEADER,
   EXPORT_ROWS_HEADER,
   exportFilename,
+  exportTooLargeMessage,
   filenameFromContentDisposition,
   formatSort,
   MAX_IN_VALUES,
@@ -43,7 +45,7 @@ import type {
   GetListParams,
   MetaQuery,
 } from '@refinedev/core';
-import { clientError, isFilaHttpError, toFilaHttpError } from './errors.ts';
+import { clientError, type FilaHttpError, isFilaHttpError, toFilaHttpError } from './errors.ts';
 import { toFilters, toListQuery, toSort } from './list-query.ts';
 
 /** Headers sent with every request: static, or computed per request (e.g. a fresh access token). */
@@ -452,18 +454,22 @@ export function createFilaDataProvider(options: FilaDataProviderOptions): FilaDa
     }
   }
 
-  /** `navigate`: `HEAD` preflight, then the browser downloads the `GET` itself (§20.9). */
+  /**
+   * `navigate`: `HEAD` preflight, then the browser downloads the `GET` itself (§20.9). A failed
+   * HEAD is the error: no second request (a GET could pass where the HEAD failed, and stream a
+   * whole file only to read an error). A server or proxy without HEAD (405/501) goes straight to
+   * the download, whose own errors arrive as a small text file (§20.9).
+   */
   async function navigateExport(
     url: string,
     signal: AbortSignal | undefined,
   ): Promise<FilaExportCsvResult> {
     const head = await exportFetch(url, 'HEAD', signal);
-    if (!head.ok) {
-      // A HEAD has no body: the same checks again as a JSON GET give the error's message. They
-      // fail before any row is read (§20.2), so this never streams a file.
-      await requestWith(url, {}, signal);
-      throw toFilaHttpError(head.status, null, head.statusText);
+    if (head.status === 405 || head.status === 501) {
+      startDownload(url);
+      return { mode: 'navigate' };
     }
+    if (!head.ok) throw exportHeadError(head);
     startDownload(url);
     return { mode: 'navigate', ...exportInfo(head) };
   }
@@ -832,6 +838,34 @@ export function chunkIds(ids: readonly BaseKey[], maxIds: number = MAX_IN_VALUES
   }
   if (current.length > 0) chunks.push(current);
   return chunks;
+}
+
+/** Messages of a failed export HEAD, which has no body (§20.9). */
+const EXPORT_HEAD_MESSAGES: Readonly<Record<number, string>> = {
+  400: 'The table’s search, sort or filters cannot be exported',
+  404: 'This resource has no CSV export',
+  422: 'This export is too large. Narrow it down with filters or search.',
+};
+
+/**
+ * The error of a failed export HEAD, from its status and headers: the 422 `export_too_large` has
+ * the row count and the cap (`X-Fila-Export-Rows`/`-Limit`, exposed by CORS) and gets the server's
+ * own wording; other statuses get the usual messages.
+ */
+function exportHeadError(head: Response): FilaHttpError {
+  const rows = Number(head.headers.get(EXPORT_ROWS_HEADER) ?? Number.NaN);
+  const limit = Number(head.headers.get(EXPORT_LIMIT_HEADER) ?? Number.NaN);
+  if (head.status === 422 && Number.isInteger(rows) && Number.isInteger(limit)) {
+    return {
+      statusCode: 422,
+      code: 'export_too_large',
+      message: exportTooLargeMessage(rows, limit),
+    };
+  }
+  const message = EXPORT_HEAD_MESSAGES[head.status];
+  const error = toFilaHttpError(head.status, null, head.statusText);
+  if (head.status === 422) error.code = 'export_too_large';
+  return message ? { ...error, message } : error;
 }
 
 /**

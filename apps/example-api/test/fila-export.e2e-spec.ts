@@ -563,7 +563,10 @@ describe('CSV export · column access, navigation errors, bulk cap (review WP2.1
 
   it('a navigated export that fails downloads the error as text instead of leaving the panel (M3)', async () => {
     const navigate = { 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document' };
-    const tooLarge = await get(`${CUSTOMERS}/export/csv`, 'root', navigate).expect(422);
+    // 200: Chrome does not download a non-2xx attachment (it shows its own error page instead).
+    const tooLarge = await get(`${CUSTOMERS}/export/csv`, 'root', navigate).expect(200);
+    expect(tooLarge.headers['x-fila-export-error']).toBe('422 export_too_large');
+    expect(tooLarge.headers['cache-control']).toBe('no-store');
     expect(tooLarge.headers['content-type']).toBe('text/plain; charset=utf-8');
     expect(tooLarge.headers['content-disposition']).toBe(
       `attachment; filename="customers-export-error.txt"; filename*=UTF-8''customers-export-error.txt`,
@@ -571,7 +574,8 @@ describe('CSV export · column access, navigation errors, bulk cap (review WP2.1
     expect(bytes(tooLarge).toString()).toBe(
       'This export has 3 rows; the limit is 2. Narrow it down with filters or search.\r\n',
     );
-    const invalid = await get(`${ORDERS}/export/csv?page=1`, 'root', navigate).expect(400);
+    const invalid = await get(`${ORDERS}/export/csv?page=1`, 'root', navigate).expect(200);
+    expect(invalid.headers['x-fila-export-error']).toBe('400 invalid_query');
     expect(invalid.headers['content-disposition']).toMatch(
       /^attachment; filename="orders-export-error\.txt"/,
     );

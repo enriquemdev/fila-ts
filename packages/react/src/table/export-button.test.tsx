@@ -82,7 +82,7 @@ const resources = [products];
 const whitelist = clientWhitelist(products);
 
 let exportAbility: boolean | undefined = true;
-let exportFailure: { status: number; body: unknown } | undefined;
+let exportFailure: { status: number; body: unknown; headers?: Record<string, string> } | undefined;
 let listRequests: URL[] = [];
 let exportRequests: { method: string; url: URL; headers: Headers }[] = [];
 
@@ -122,8 +122,14 @@ const server = setupServer(
       if (!parsed.ok) return HttpResponse.json(parsed.error, { status: 400 });
       if (exportFailure) {
         return request.method === 'HEAD'
-          ? new HttpResponse(null, { status: exportFailure.status })
-          : HttpResponse.json(exportFailure.body as never, { status: exportFailure.status });
+          ? new HttpResponse(null, {
+              status: exportFailure.status,
+              headers: exportFailure.headers ?? {},
+            })
+          : HttpResponse.json(exportFailure.body as never, {
+              status: exportFailure.status,
+              headers: exportFailure.headers ?? {},
+            });
       }
       return new HttpResponse(request.method === 'HEAD' ? null : '\uFEFFName\r\nMug\r\n', {
         headers: {
@@ -234,6 +240,7 @@ describe('Export CSV button', () => {
         message:
           'This export has 20000 rows; the limit is 10000. Narrow it down with filters or search.',
       },
+      headers: { 'x-fila-export-rows': '20000', 'x-fila-export-limit': '10000' },
     };
     for (const exportMode of ['navigate', 'fetch'] as const) {
       const view = renderList('', { exportMode });
@@ -248,8 +255,42 @@ describe('Export CSV button', () => {
       expect(clicked).toHaveLength(0);
       view.unmount();
     }
-    // navigate: HEAD, then a JSON GET for the message; fetch: one GET.
-    expect(exportRequests.map((request) => request.method)).toEqual(['HEAD', 'GET', 'GET']);
+    // navigate: the HEAD alone (its headers carry the counts; review WP2.10 M3); fetch: one GET.
+    expect(exportRequests.map((request) => request.method)).toEqual(['HEAD', 'GET']);
+  });
+
+  it('navigate: a failed HEAD is the error, without a second request (review WP2.10 M3)', async () => {
+    const cases: [number, string][] = [
+      [400, 'The table’s search, sort or filters cannot be exported'],
+      [401, 'You are not signed in'],
+      [403, 'You are not allowed to export products.'],
+      [404, 'This resource has no CSV export'],
+      [422, 'This export is too large. Narrow it down with filters or search.'],
+      [500, 'The server could not complete the request'],
+    ];
+    for (const [status, message] of cases) {
+      exportFailure = { status, body: { statusCode: status, message: 'unused' } };
+      exportRequests = [];
+      const view = renderList();
+      await screen.findByRole('table', { name: 'Products' });
+      await user().click(await exportButton());
+      expect(await screen.findByText(message)).toBeTruthy();
+      expect(exportRequests.map((request) => request.method)).toEqual(['HEAD']);
+      expect(clicked).toHaveLength(0);
+      view.unmount();
+    }
+  });
+
+  it('navigate: a server without HEAD (405) goes straight to the download', async () => {
+    server.use(
+      http.head(`${API}/products/export/csv`, () => new HttpResponse(null, { status: 405 })),
+    );
+    renderList();
+    await screen.findByRole('table', { name: 'Products' });
+    await user().click(await exportButton());
+    await waitFor(() => expect(clicked).toHaveLength(1));
+    expect(new URL(clicked[0]?.href ?? '').pathname).toBe('/api/admin/products/export/csv');
+    expect(await screen.findByText('Export started')).toBeTruthy();
   });
 
   it('is pending while the export starts', async () => {

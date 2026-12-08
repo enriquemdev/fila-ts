@@ -20,6 +20,17 @@ export const EXPORT_CSV_PATH = 'export/csv';
 export const EXPORT_ROWS_HEADER = 'x-fila-export-rows';
 /** The row cap, on the 422 `export_too_large`. */
 export const EXPORT_LIMIT_HEADER = 'x-fila-export-limit';
+/**
+ * On a navigated export that failed (§20.9): the error's status and code (`422 export_too_large`).
+ * The response itself is a `200` text attachment, because Chrome does not download a non-2xx
+ * attachment: it replaces the tab with its own error page.
+ */
+export const EXPORT_ERROR_HEADER = 'x-fila-export-error';
+
+/** The message of the 422 `export_too_large` (server and client word it alike, §20.2). */
+export function exportTooLargeMessage(rows: number, limit: number): string {
+  return `This export has ${rows} rows; the limit is ${limit}. Narrow it down with filters or search.`;
+}
 
 /** The only query parameters of an export: the list's minus `page`/`perPage`. */
 export const EXPORT_QUERY_PARAMS = ['sort', 'search', 'filters', 'trashed'] as const;

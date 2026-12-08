@@ -131,3 +131,28 @@ test('resources without export have no button (products)', async ({ page }) => {
   await expect(page.getByRole('table', { name: 'Products' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Export CSV' })).toHaveCount(0);
 });
+
+test('a navigated export that fails downloads the error as a text file; the panel stays (review WP2.10 M3)', async ({
+  page,
+}) => {
+  await page.goto('/admin/customers');
+  await expect(page.getByRole('table', { name: 'Customers' })).toBeVisible();
+  // What `exportMode: 'navigate'` does after its HEAD, with a GET that fails anyway (400 here: an
+  // export has no pages): a same-tab link to the export. Chrome and WebKit both download it (a
+  // non-2xx attachment would replace the tab in Chrome, hence the 200).
+  const [file] = await Promise.all([
+    page.waitForEvent('download'),
+    page.evaluate((url) => {
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      document.body.append(anchor);
+      anchor.click();
+      anchor.remove();
+    }, `${API_URL}/customers/export/csv?page=1`),
+  ]);
+  expect(file.suggestedFilename()).toBe('customers-export-error.txt');
+  const text = await readFile(await file.path(), 'utf8');
+  expect(text).toMatch(/^Invalid query: An export has no pagination\r\n$/);
+  expect(new URL(page.url()).pathname).toBe('/admin/customers');
+  await expect(page.getByRole('table', { name: 'Customers' })).toBeVisible();
+});
