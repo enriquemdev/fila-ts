@@ -164,6 +164,8 @@ export function createDefaultValues(
     if (prefill && Object.hasOwn(prefill, field.name) && prefill[field.name] !== undefined) {
       continue;
     }
+    // A password is never prefilled, not even by its own `default` (§19.2, review WP2.9 N3).
+    if (field.type === 'password') continue;
     const initial: unknown = field.default;
     if (initial === undefined) continue;
     let value: unknown = initial;
@@ -183,7 +185,7 @@ function baseDefaultValues(resource: AnyResource): FormValues {
   const values: FormValues = {};
   for (const field of resource.form.fields) {
     const meta = resolveFieldMeta(resource, field);
-    if (meta.hasDefault) {
+    if (meta.hasDefault && field.type !== 'password') {
       values[field.name] = meta.defaultValue;
       continue;
     }

@@ -200,7 +200,7 @@ describe('review WP2.9: password values kept by the client', () => {
 
   // N: `createDefaultValues` applies a field `default` to a `password` field too: §19.2 says a
   // password is "never prefilled". Either reject `default` on password fields at startup or skip it.
-  it.fails('N3: a password field is never prefilled, not even by its own `default`', async () => {
+  it('N3: a password field is never prefilled, not even by its own `default`', async () => {
     renderAt(['defaulted', 'create']);
     const field = (await screen.findByLabelText('Password')) as HTMLInputElement;
     expect(field.value).toBe('');

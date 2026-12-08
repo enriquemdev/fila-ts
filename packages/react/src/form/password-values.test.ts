@@ -125,6 +125,24 @@ describe('form values of password fields', () => {
     ).toEqual({ name: 'Ada', password: '', pin: '', passwordConfirmation: '', pinAgain: '' });
   });
 
+  it('ignore a field `default` and a zod `.default()` (review WP2.9 N3)', () => {
+    const defaulted = defineResource('defaulted', {
+      model: 'Account',
+      recordTitle: 'name',
+      schema: z.object({ id: z.number().int(), name: z.string() }),
+      input: z.object({ name: z.string(), password: z.string().default('zod-default') }),
+      virtual: ['password'],
+      table: { columns: [{ type: 'text', field: 'name' }] },
+      form: {
+        fields: [
+          { type: 'text', name: 'name' },
+          { type: 'password', name: 'password', default: 'field-default' },
+        ],
+      },
+    });
+    expect(createDefaultValues(defaulted)).toEqual({ name: '', password: '' });
+  });
+
   it('PATCH: a dirty password goes with its server-checked confirmation only', () => {
     const values = { name: 'Ada', password: 'abcdefgh', pin: '1234', pinAgain: '1234' };
     expect(pickDirtyPatch(values, { pin: true }, accounts)).toEqual({
