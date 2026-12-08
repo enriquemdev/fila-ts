@@ -108,7 +108,11 @@ export interface ListQueryCompiler {
    * fallback (Prisma has no `gt` for them). Only exact cursors give exact batches: the caller
    * checks the keys first (review WP2.10 S1/S2).
    */
-  after(sort: readonly Sort[], cursor: (path: string) => unknown, options?: AfterOptions): WhereInput;
+  after(
+    sort: readonly Sort[],
+    cursor: (path: string) => unknown,
+    options?: AfterOptions,
+  ): WhereInput;
 }
 
 export interface AfterOptions {
