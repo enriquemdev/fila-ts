@@ -6,6 +6,7 @@ import { cn } from 'cn';
 // iconLibrary lucide).
 import { CheckIcon, ChevronDownIcon, ChevronUpIcon } from 'lucide-react';
 import type * as React from 'react';
+import { usePortalContainer } from './portal-container.ts';
 
 const Select = SelectPrimitive.Root;
 
@@ -71,8 +72,10 @@ function SelectContent({
     SelectPrimitive.Positioner.Props,
     'align' | 'alignOffset' | 'side' | 'sideOffset' | 'alignItemWithTrigger'
   >) {
+  // fila-ts: portals into the nearest FilaScope (WP2.11).
+  const container = usePortalContainer();
   return (
-    <SelectPrimitive.Portal>
+    <SelectPrimitive.Portal container={container}>
       <SelectPrimitive.Positioner
         side={side}
         sideOffset={sideOffset}

@@ -8,6 +8,7 @@ import { XIcon } from 'lucide-react';
 import type * as React from 'react';
 
 import { Button } from './button.tsx';
+import { usePortalContainer } from './portal-container.ts';
 
 function Sheet({ ...props }: SheetPrimitive.Root.Props) {
   return <SheetPrimitive.Root data-slot="sheet" {...props} />;
@@ -22,7 +23,9 @@ function SheetClose({ ...props }: SheetPrimitive.Close.Props) {
 }
 
 function SheetPortal({ ...props }: SheetPrimitive.Portal.Props) {
-  return <SheetPrimitive.Portal data-slot="sheet-portal" {...props} />;
+  // fila-ts: portals into the nearest FilaScope (WP2.11).
+  const container = usePortalContainer();
+  return <SheetPrimitive.Portal data-slot="sheet-portal" container={container} {...props} />;
 }
 
 function SheetOverlay({ className, ...props }: SheetPrimitive.Backdrop.Props) {

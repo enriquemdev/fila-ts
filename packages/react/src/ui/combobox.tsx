@@ -10,6 +10,7 @@ import type * as React from 'react';
 
 import { Button } from './button.tsx';
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from './input-group.tsx';
+import { usePortalContainer } from './portal-container.ts';
 
 const Combobox = ComboboxPrimitive.Root;
 
@@ -98,8 +99,10 @@ function ComboboxContent({
     ComboboxPrimitive.Positioner.Props,
     'side' | 'align' | 'sideOffset' | 'alignOffset' | 'anchor'
   >) {
+  // fila-ts: portals into the nearest FilaScope (WP2.11).
+  const container = usePortalContainer();
   return (
-    <ComboboxPrimitive.Portal>
+    <ComboboxPrimitive.Portal container={container}>
       <ComboboxPrimitive.Positioner
         side={side}
         sideOffset={sideOffset}

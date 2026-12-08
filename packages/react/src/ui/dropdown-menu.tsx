@@ -6,13 +6,16 @@ import { cn } from 'cn';
 // its `cn-rtl-flip` marker (what `shadcn add` emits for iconLibrary lucide with RTL support).
 import { CheckIcon, ChevronRightIcon } from 'lucide-react';
 import type * as React from 'react';
+import { usePortalContainer } from './portal-container.ts';
 
 function DropdownMenu({ ...props }: MenuPrimitive.Root.Props) {
   return <MenuPrimitive.Root data-slot="dropdown-menu" {...props} />;
 }
 
 function DropdownMenuPortal({ ...props }: MenuPrimitive.Portal.Props) {
-  return <MenuPrimitive.Portal data-slot="dropdown-menu-portal" {...props} />;
+  // fila-ts: portals into the nearest FilaScope (WP2.11).
+  const container = usePortalContainer();
+  return <MenuPrimitive.Portal data-slot="dropdown-menu-portal" container={container} {...props} />;
 }
 
 function DropdownMenuTrigger({ ...props }: MenuPrimitive.Trigger.Props) {
@@ -28,8 +31,10 @@ function DropdownMenuContent({
   ...props
 }: MenuPrimitive.Popup.Props &
   Pick<MenuPrimitive.Positioner.Props, 'align' | 'alignOffset' | 'side' | 'sideOffset'>) {
+  // fila-ts: portals into the nearest FilaScope (WP2.11).
+  const container = usePortalContainer();
   return (
-    <MenuPrimitive.Portal>
+    <MenuPrimitive.Portal container={container}>
       <MenuPrimitive.Positioner
         className="isolate z-50 outline-none"
         align={align}

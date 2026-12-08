@@ -13,7 +13,7 @@ const manifest = JSON.parse(readFileSync(join(pkg, 'registry-baseline/manifest.j
 const sources = readdirSync(uiDir).filter((f) => /\.tsx?$/.test(f) && !/\.test\.tsx?$/.test(f));
 
 /** fila-ts' own modules in src/ui (not from the registry). */
-const OWN = new Set(['date-only.ts', 'date-picker.tsx']);
+const OWN = new Set(['date-only.ts', 'date-picker.tsx', 'portal-container.ts']);
 
 /** Markers the CLI drops or leaves inert (no CSS targets them in the host); kept as in upstream. */
 const INERT_MARKERS = [

@@ -8,6 +8,7 @@ import { XIcon } from 'lucide-react';
 import type * as React from 'react';
 
 import { Button } from './button.tsx';
+import { usePortalContainer } from './portal-container.ts';
 
 function Dialog({ ...props }: DialogPrimitive.Root.Props) {
   return <DialogPrimitive.Root data-slot="dialog" {...props} />;
@@ -18,7 +19,9 @@ function DialogTrigger({ ...props }: DialogPrimitive.Trigger.Props) {
 }
 
 function DialogPortal({ ...props }: DialogPrimitive.Portal.Props) {
-  return <DialogPrimitive.Portal data-slot="dialog-portal" {...props} />;
+  // fila-ts: portals into the nearest FilaScope (WP2.11).
+  const container = usePortalContainer();
+  return <DialogPrimitive.Portal data-slot="dialog-portal" container={container} {...props} />;
 }
 
 function DialogClose({ ...props }: DialogPrimitive.Close.Props) {

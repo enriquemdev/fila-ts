@@ -212,6 +212,12 @@ export function GlobalSearch({
 
   const activeOptionId = clampedIndex >= 0 ? flat[clampedIndex]?.optionId : undefined;
   const draftTooShort = draft.trim().length < MIN_GLOBAL_SEARCH_LENGTH;
+  const showingResults =
+    !draftTooShort &&
+    !searchQuery.isError &&
+    ready &&
+    !(searchQuery.isPending && flat.length === 0) &&
+    flat.length > 0;
 
   let optionCursor = 0;
 
@@ -277,10 +283,12 @@ export function GlobalSearch({
             )}
           </div>
 
+          {/* The listbox role only while it holds options: status messages are not allowed
+              inside one (axe aria-required-children, seen once the dialog portals into the panel). */}
           <div
             id={listboxId}
-            role="listbox"
-            aria-label="Search results"
+            role={showingResults ? 'listbox' : undefined}
+            aria-label={showingResults ? 'Search results' : undefined}
             className="max-h-80 overflow-y-auto p-2"
           >
             {draftTooShort ? (
