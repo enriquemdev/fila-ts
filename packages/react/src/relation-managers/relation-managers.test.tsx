@@ -360,7 +360,10 @@ describe('Relation managers on View, Edit and Create prefill (WP2.5, §16)', () 
     await screen.findByText('ORD-010');
     const ordersSection = screen.getByRole('region', { name: 'Orders' });
     const newOrder = within(ordersSection).getByRole('link', { name: /New order/i });
-    expect(newOrder.getAttribute('href')).toBe('/admin/orders/create?customerId=1');
+    // Saving the new order comes back to this edit page (review WP2.5 M1).
+    expect(newOrder.getAttribute('href')).toBe(
+      '/admin/orders/create?customerId=1&returnTo=%2Fadmin%2Fcustomers%2F1%2Fedit',
+    );
     expect(within(ordersSection).getByRole('button', { name: /Export summary/i })).toBeTruthy();
     expect(within(ordersSection).getByRole('link', { name: 'Edit ORD-010' })).toBeTruthy();
     expect(within(ordersSection).getByRole('button', { name: 'Delete ORD-010' })).toBeTruthy();
@@ -472,13 +475,178 @@ describe('Relation managers on View, Edit and Create prefill (WP2.5, §16)', () 
     const view = renderView(['view-parent', '1'], { resources: [viewOnlyParent, viewOnlyOrders] });
     await screen.findByText('ORD-010');
     expect(screen.getByRole('link', { name: /New order/i }).getAttribute('href')).toBe(
-      '/admin/orders/create?customerId=1',
+      '/admin/orders/create?customerId=1&returnTo=%2Fadmin%2Fview-parent%2F1',
     );
     view.unmount();
 
     renderView(['view-parent', '1', 'edit'], { resources: [viewOnlyParent, viewOnlyOrders] });
     await screen.findByDisplayValue('Ada Lovelace');
     expect(screen.queryByRole('region', { name: 'Orders' })).toBeNull();
+  });
+
+  it('makes every manager of a trashed parent read-only and closes its edit page (review WP2.5 M2)', async () => {
+    const trashable: AnyResource = defineResource('trashable', {
+      model: 'Customer',
+      recordTitle: 'name',
+      softDeletes: true,
+      schema: z.object({
+        id: z.number().int(),
+        name: z.string(),
+        email: z.string(),
+        deletedAt: z.iso.datetime().nullable(),
+      }),
+      input: z.object({ name: z.string().min(2), email: z.email() }),
+      table: { columns: [{ type: 'text', field: 'name' }] },
+      form: {
+        fields: [
+          { type: 'text', name: 'name' },
+          { type: 'email', name: 'email' },
+        ],
+      },
+      relationManagers: {
+        orders: hasMany((): AnyResource => trashableOrders, {
+          inverse: 'customer',
+          readOnlyOnView: false,
+        }),
+      },
+    });
+    const trashableOrders = defineResource('orders', {
+      model: 'Order',
+      recordTitle: 'reference',
+      schema: orders.schema,
+      input: orders.input,
+      relations: {
+        customer: belongsTo(() => trashable, { foreignKey: 'customerId', titleAttribute: 'name' }),
+      },
+      table: {
+        columns: [{ type: 'text', field: 'reference' }],
+        actions: ['view', 'edit', 'delete'],
+      },
+      form: {
+        fields: [
+          { type: 'text', name: 'reference' },
+          { type: 'belongsTo', name: 'customerId', relation: 'customer' },
+        ],
+      },
+    });
+    // An older server may still report `update: true` for a trashed record: the panel does not
+    // trust it for the trash.
+    const parent = {
+      id: 1,
+      name: 'Ada Lovelace',
+      email: 'ada@example.org',
+      deletedAt: '2026-12-01T00:00:00.000Z',
+      [ABILITIES_KEY]: {
+        view: true,
+        update: true,
+        delete: true,
+        restore: true,
+        forceDelete: true,
+        actions: {},
+        fields: {},
+      },
+    };
+    server.use(
+      http.get(`${API}/_me`, () =>
+        HttpResponse.json({
+          user: { id: 'demo' },
+          resources: {
+            trashable: { ...FULL_ABILITIES, restoreAny: true, forceDeleteAny: true },
+            orders: FULL_ABILITIES,
+          },
+        }),
+      ),
+      http.get(`${API}/trashable/1`, () => HttpResponse.json(parent)),
+      http.get(`${API}/trashable/1/relations/orders`, () =>
+        HttpResponse.json({
+          data: [
+            {
+              id: 10,
+              reference: 'ORD-010',
+              customerId: 1,
+              total: '12.00',
+              [ABILITIES_KEY]: ROW_ABILITIES,
+            },
+          ],
+          total: 1,
+        }),
+      ),
+    );
+    const resources = [trashable, trashableOrders];
+
+    const view = renderView(['trashable', '1'], { resources });
+    await screen.findByText('ORD-010');
+    const section = screen.getByRole('region', { name: 'Orders' });
+    expect(within(section).queryByRole('link', { name: /New order/i })).toBeNull();
+    expect(within(section).queryByRole('link', { name: /Edit ORD-010/i })).toBeNull();
+    expect(within(section).queryByRole('button', { name: /Delete ORD-010/i })).toBeNull();
+    // Reading stays possible.
+    expect(within(section).getByRole('link', { name: 'ORD-010' })).toBeTruthy();
+    view.unmount();
+
+    renderView(['trashable', '1', 'edit'], { resources });
+    expect(await screen.findByText('Not allowed')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+  });
+
+  it('returns to the parent page after creating from a relation manager (review WP2.5 M1)', async () => {
+    router.pathname = '/admin/orders/create';
+    router.params = { customerId: '1', returnTo: '/admin/customers/1/edit' };
+    server.use(
+      http.get(`${API}/_me`, () =>
+        HttpResponse.json({
+          user: { id: 'demo' },
+          resources: { customers: FULL_ABILITIES, orders: FULL_ABILITIES },
+        }),
+      ),
+      http.get(`${API}/orders/options/customer`, () =>
+        HttpResponse.json({ data: [{ value: 1, label: 'Ada Lovelace' }] }),
+      ),
+      http.post(`${API}/orders`, async ({ request }) => {
+        const body = (await request.json()) as Record<string, unknown>;
+        return HttpResponse.json({ id: 56, ...body }, { status: 201 });
+      }),
+    );
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    renderView(['orders', 'create']);
+    await waitFor(() =>
+      expect((screen.getByRole('combobox', { name: 'Customer' }) as HTMLInputElement).value).toBe(
+        'Ada Lovelace',
+      ),
+    );
+    // Cancel goes back to the parent too.
+    expect(screen.getByRole('link', { name: 'Cancel' }).getAttribute('href')).toBe(
+      '/admin/customers/1/edit',
+    );
+    await user.type(screen.getByLabelText('Reference'), 'ORD-NEW-2');
+    await user.type(screen.getByLabelText('Total'), '10.00');
+    await user.click(screen.getByRole('button', { name: 'Create' }));
+    await waitFor(() =>
+      expect(router.go).toHaveBeenCalledWith(
+        expect.objectContaining({ to: '/admin/customers/1/edit', type: 'push' }),
+      ),
+    );
+    // Never the target's list.
+    expect(router.go).not.toHaveBeenCalledWith(expect.objectContaining({ to: '/admin/orders' }));
+  });
+
+  it('ignores a forged returnTo and falls back to the list', async () => {
+    router.pathname = '/admin/orders/create';
+    router.params = { customerId: '1', returnTo: 'https://evil.test/admin/customers/1' };
+    server.use(
+      http.get(`${API}/_me`, () =>
+        HttpResponse.json({
+          user: { id: 'demo' },
+          resources: { customers: FULL_ABILITIES, orders: FULL_ABILITIES },
+        }),
+      ),
+      http.get(`${API}/orders/options/customer`, () =>
+        HttpResponse.json({ data: [{ value: 1, label: 'Ada Lovelace' }] }),
+      ),
+    );
+    renderView(['orders', 'create']);
+    await screen.findByLabelText('Reference');
+    expect(screen.getByRole('link', { name: 'Cancel' }).getAttribute('href')).toBe('/admin/orders');
   });
 
   it('prefills belongsTo on create from ?<foreignKey>=<id> and submits it', async () => {

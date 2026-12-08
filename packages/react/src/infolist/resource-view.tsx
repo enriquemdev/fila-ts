@@ -1,6 +1,6 @@
 'use client';
 
-import type { Ability } from '@fila-ts/core';
+import { type Ability, isTrashedRecord } from '@fila-ts/core';
 import { type BaseRecord, useOne } from '@refinedev/core';
 import { cn } from 'cn';
 import type { ReactNode } from 'react';
@@ -154,7 +154,14 @@ export function ResourceView({
         />
       )}
       {!isLoading && relationManagers && (
-        <ResourceRelationManagers resource={resource} id={id} page="view" locale={locale} />
+        <ResourceRelationManagers
+          resource={resource}
+          id={id}
+          page="view"
+          // Nothing can be written under a parent in the trash (§18.5).
+          readOnly={isTrashedRecord(resource, result)}
+          locale={locale}
+        />
       )}
       {children}
       <div>

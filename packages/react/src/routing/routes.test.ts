@@ -2,7 +2,13 @@ import { type AnyResource, defineResource, uuidId } from '@fila-ts/core';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { toRefineResources } from '../panel/refine-resources.ts';
-import { createFilaUrls, normalizeBasePath, resolveFilaRoute, routeKey } from './routes.ts';
+import {
+  createFilaUrls,
+  normalizeBasePath,
+  resolveFilaRoute,
+  resolveReturnPath,
+  routeKey,
+} from './routes.ts';
 
 const customers = defineResource('customers', {
   model: 'Customer',
@@ -109,5 +115,49 @@ describe('panel URLs', () => {
         meta: { label: 'Tokens', canDelete: true, hide: true, fila: {} },
       }),
     ]);
+  });
+});
+
+describe('resolveReturnPath (relation manager create → back to the parent, review WP2.5 M1)', () => {
+  const urls = createFilaUrls('/admin');
+  const resolve = (value: unknown, basePath = '/admin') =>
+    resolveReturnPath(value, basePath, byName, createFilaUrls(basePath));
+
+  it('accepts only show and edit pages of a known resource, rebuilt from the parsed route', () => {
+    expect(resolve('/admin/customers/1')).toBe(urls.show(customers, 1));
+    expect(resolve('/admin/customers/1/edit')).toBe(urls.edit(customers, 1));
+    expect(resolve('/admin/customers/%31/edit')).toBe('/admin/customers/1/edit');
+    expect(resolve('/customers/7', '')).toBe('/customers/7');
+    for (const page of ['/admin', '/admin/', '/admin/customers', '/admin/customers/create']) {
+      expect(resolve(page)).toBeUndefined();
+    }
+  });
+
+  it('rejects anything that could leave the panel or name no record', () => {
+    for (const forged of [
+      undefined,
+      42,
+      ['/admin/customers/1'],
+      '',
+      'https://evil.test/admin/customers/1',
+      '//evil.test/admin/customers/1',
+      '/admin//evil.test',
+      '/\\evil.test',
+      '/admin\\customers\\1',
+      'javascript:alert(1)',
+      '/admin/customers/1?x=1',
+      '/admin/customers/1#top',
+      '/admin/customers/1/',
+      '/admin/customers/1\n',
+      '/admin/customers/abc',
+      '/admin/customers/1/delete',
+      '/admin/unknown/1',
+      '/admin/customers/%E0%A4%A',
+      '/other/customers/1',
+      '/adminx/customers/1',
+      `/admin/customers/${'1'.repeat(3000)}`,
+    ]) {
+      expect(resolve(forged)).toBeUndefined();
+    }
   });
 });

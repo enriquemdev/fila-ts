@@ -102,3 +102,44 @@ export function createFilaUrls(basePath: string): FilaUrls {
     edit: (resource, value) => `${base}/${name(resource)}/${id(resource, value)}/edit`,
   };
 }
+
+/**
+ * Query parameter of a create page opened from a relation manager: the parent page to go back to
+ * after saving (or cancelling) instead of the target's list (docs/protocol.md §16).
+ */
+export const RETURN_TO_PARAM = 'returnTo';
+
+const MAX_RETURN_PATH_LENGTH = 2048;
+
+/**
+ * Resolves a `returnTo` value to the URL of a record page (`show` or `edit`) of this panel, or
+ * `undefined`. Only an internal path under `basePath` is accepted (no scheme, host, `//`,
+ * backslash, query, hash or control characters), it must name an existing resource and a valid
+ * id, and the URL returned is rebuilt from the parsed route, never echoed: a forged value cannot
+ * send the user off the panel or to another kind of page.
+ */
+export function resolveReturnPath(
+  value: unknown,
+  basePath: string,
+  resources: ReadonlyMap<string, AnyResource>,
+  urls: Pick<FilaUrls, 'show' | 'edit'>,
+): string | undefined {
+  if (typeof value !== 'string' || value.length > MAX_RETURN_PATH_LENGTH) return undefined;
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: rejecting control characters is the point.
+  if (/[\u0000-\u001f\u007f\\?#]/.test(value) || value.includes('//')) return undefined;
+  const prefix = `${normalizeBasePath(basePath)}/`;
+  if (!value.startsWith(prefix)) return undefined;
+  const slug: string[] = [];
+  for (const segment of value.slice(prefix.length).split('/')) {
+    if (segment === '') return undefined;
+    try {
+      slug.push(decodeURIComponent(segment));
+    } catch {
+      return undefined;
+    }
+  }
+  const route = resolveFilaRoute(slug, resources);
+  if (route.page === 'show') return urls.show(route.resource, route.id);
+  if (route.page === 'edit') return urls.edit(route.resource, route.id);
+  return undefined;
+}
