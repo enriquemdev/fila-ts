@@ -1257,6 +1257,7 @@ function MultiValueInput({
           <Badge key={item} variant="secondary" className="gap-1 text-xs">
             <span className="max-w-32 truncate">{item}</span>
             <button
+              data-slot="query-builder-chip-button"
               type="button"
               aria-label={`Remove ${item}`}
               className="rounded-xs opacity-70 hover:opacity-100"

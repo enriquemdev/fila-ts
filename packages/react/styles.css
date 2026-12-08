@@ -249,6 +249,13 @@
     padding-inline: 0.75rem;
   }
 
+  /* Chips with a remove button (query builder values): the chip grows to the button's 44px. */
+  [data-fila-density="touch"] [data-slot="badge"]:has(button) {
+    height: auto;
+    overflow: visible;
+    padding-block: 0;
+  }
+
   [data-fila-density="touch"] [data-slot="calendar"] {
     --cell-size: var(--fila-target);
   }

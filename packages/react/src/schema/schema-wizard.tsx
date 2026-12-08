@@ -232,6 +232,7 @@ export function SchemaWizard<L extends { readonly type: string }, C>({
               return (
                 <li key={item.key} className="flex items-center gap-2">
                   <button
+                    data-slot="schema-wizard-step-button"
                     type="button"
                     disabled={validating || isFutureBlocked}
                     aria-current={isCurrent ? 'step' : undefined}

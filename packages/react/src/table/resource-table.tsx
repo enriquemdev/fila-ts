@@ -128,6 +128,7 @@ function SortableHeader({
   const Icon = order === 'asc' ? ArrowUpIcon : order === 'desc' ? ArrowDownIcon : ArrowUpDownIcon;
   return (
     <button
+      data-slot="table-sort-button"
       type="button"
       onClick={onSort}
       className={cn(
@@ -641,6 +642,7 @@ export function ResourceTable({
             description="Nothing matches the search and filters."
             action={
               <button
+                data-slot="table-reset-button"
                 type="button"
                 className={buttonVariants({ variant: 'outline' })}
                 onClick={reset}

@@ -176,6 +176,7 @@ export function RelationManagerTable({
         header={
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <h2
+              data-slot="relation-manager-title"
               id={headingId}
               className="truncate font-fila-heading font-semibold text-lg tracking-tight"
             >

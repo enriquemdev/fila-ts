@@ -342,6 +342,7 @@ export function FileFieldControl({
                   <div className="min-w-0">
                     {previewUrl && !local?.objectUrl ? (
                       <a
+                        data-slot="file-field-link"
                         href={previewUrl}
                         target="_blank"
                         rel="noopener noreferrer"
