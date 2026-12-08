@@ -247,3 +247,31 @@ its own default` (`it.fails`); N4 por la mutación 1 (§5); N5 con timings en §
    `?ids=` etiqueta Admins/Super Admins con ventas). El scope no distingue el dropdown de un filtro del
    picker de un form (los dos son `operation: 'options'`); en Sales (solo lectura) no importa. El endpoint
    de options sigue exigiendo `viewAny` de `users`.
+
+---
+
+## Fixes (wp/2.9)
+
+Rama `wp/2.9-fields`, sobre `e4280d0` (fast-forward de `review/wp2.9-fields`). Cada `it.fails`/`test.fail`
+de esta revisión pasó a `it`/`test` y pasa.
+
+| Hallazgo | Arreglo | Commit | Tests |
+|---|---|---|---|
+| **S1** | `ResourceForm` y el diálogo de action con `method="post"`; botón de enviar deshabilitado hasta hidratar (`useHydrated`); los inputs de password y de confirmación sin `name` hasta hidratar. | `31de21c` (+ `7bc7da3` formato) | `passwords.review-wp2.9.spec.ts` S1 (Playwright, chunks bloqueados) ahora `test`; `password-field.test.tsx` "before hydration": HTML de servidor con `method="post"`, submit `disabled`, passwords sin `name`; el input recibe `name` al hidratar. |
+| **M1 + M4** | `passwords.ts`: formato versionado `scrypt$N$r$p$salt$key`, parámetros OWASP (N=2¹⁷, r=8, p=1, `maxmem` = 2·128·N·r), parseo estricto (regex exacta, salt 16 B, clave 64 B, N potencia de 2 en [2¹⁴, 2²⁰], r ≤ 16, p ≤ 4) que devuelve `false` ante cualquier cosa mal formada (incluido el formato anterior sin parámetros), `timingSafeEqual` con longitudes iguales. `usage.md` lo describe y recomienda el hash del módulo de auth. | `5e84bf5` | `passwords.review-wp2.9.spec.ts` M1 ahora `it` (el test fijado actualiza la regex al formato nuevo); nuevo `passwords.spec.ts` (parámetros, verificación con parámetros guardados distintos, 14 hashes mal formados o fuera de rango → `false`); e2e `fila-virtual-fields` con la regex nueva. |
+| **M2** | `ResourceForm`: `createMutationOptions`/`updateMutationOptions` con `gcTime: 0` y un `onSettled` que borra passwords y confirmaciones de `variables.values` (se ejecuta antes de que la mutación pase a `success`, así que nunca quedan en la caché). | `0d7fa79` | `password.review-wp2.9.test.tsx` M2 ahora `it`; `password-values.test.ts` "scrubPasswordValues". |
+| **M3** | Regla: en un resource, una clave de confirmación que es clave de `input`/`update` (confirmación de servidor) DEBE estar en `virtual`; si no, `ResourceDefinitionError`. Fuera del schema = solo cliente. Las actions no cambian. Documentado en §19.2. | `4e55141`, doc `79c45df` | `virtual.review-wp2.9.test.ts` M3 ahora `it`; el test "M3 impact" se reescribió sin `defineResource` (que ahora lanza) para seguir fijando por qué hace falta la regla; `virtual.test.ts` nuevo caso. |
+| N1, N2, N6 | §19.3 y `usage.md`: aviso de que `'replace'` descarta el scope del destino (tenancy incluida) y de que `undefined` ofrece todo; frase de `?ids=` corregida; el scope no recibe `record` en `options` y recibe el **guardado** en `update`. | `79c45df` | — |
+| N3 | `createDefaultValues` ignora `default` del campo y `.default()` de zod en campos `password`. | `a4fef0a` | `password.review-wp2.9.test.tsx` N3 ahora `it`; `password-values.test.ts`. |
+| N4 | `FilaExceptionFilter`: de un error de Prisma solo registra nombre, código y las líneas `at …` de la pila; nunca el mensaje (que cita los argumentos). Otros errores igual que antes. | `8799016` | `exception.filter.test.ts` "logEntryOf". |
+| N5 | Solo documentado (`usage.md`): el hash del ejemplo corre dentro de la transacción; coste y alternativa. | `79c45df` | — |
+| N7 | Cubierto por los tests fijados de `fila-fields.review-wp2.9.e2e-spec.ts` (confirmación de servidor en un form de resource, create y PATCH). | — | ya en la rama |
+
+**Verificación** (carga alta en la máquina; turbo con `--concurrency=2`): `pnpm turbo build typecheck lint
+test --force --concurrency=2` **27/27** (core 592, nest 362, react 598, example-api 6, example-resources 31,
+contract-tests 4); `pnpm e2e` (DBngin, `fila_test_wp29`, puertos 4821/3821, `.next-e2e-wp29`) **7/7**: nest
+integración 68, API 306, Playwright 61.
+
+**Abierto**: nada de los hallazgos. Para después: el scope de relación no distingue el picker del form
+del desplegable de un filtro (§19.3, nota 6 de la revisión); un hook "fuera de transacción" para el hash
+(N5) si alguna vez hace falta.
