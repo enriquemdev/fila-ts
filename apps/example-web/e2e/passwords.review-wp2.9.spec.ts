@@ -12,11 +12,14 @@ import { expect, test } from '@playwright/test';
  * resource the next page loads.
  *
  * Reproduced by blocking the app's JS chunks (inline scripts still run): the inputs stay visible
- * and editable, and Enter navigates to `…/create?name=…&password=<plaintext>&…`.
+ * and editable, and Enter navigated to `…/create?name=…&password=<plaintext>&…`.
+ *
+ * Fixed (wp/2.9): the forms are `method="post"`, the submit button is disabled and the password
+ * inputs have no `name` until hydration.
  */
 const SECRET = 'Rv29-prehydration-secret';
 
-test.fail(
+test(
   'S1: before hydration, a native submit never puts the password in the URL',
   async ({ page }) => {
     await page.route(/\/_next\/static\/chunks\/.*\.js$/, (route) => route.abort());

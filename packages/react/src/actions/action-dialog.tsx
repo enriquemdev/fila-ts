@@ -535,6 +535,7 @@ function ActionFormDialog({
         <form
           id={formId}
           noValidate
+          method="post"
           aria-label={title}
           onSubmit={handleFormSubmit}
           className="flex flex-col gap-4"

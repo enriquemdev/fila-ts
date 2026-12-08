@@ -7,6 +7,7 @@
  */
 import { EyeIcon, EyeOffIcon } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { useHydrated } from '../theme/use-hydrated.ts';
 import {
   InputGroup,
   InputGroupAddon,
@@ -49,6 +50,9 @@ export function PasswordInput({
   revealLabel = 'Show password',
 }: PasswordInputProps) {
   const [shown, setShown] = useState(false);
+  // No `name` in the server HTML: a native submit before hydration never carries the password
+  // (review WP2.9 S1). `autoComplete` is what password managers read.
+  const hydrated = useHydrated();
   const text = typeof value === 'string' ? value : '';
   // Masked again once the form clears it (after a save or a reset).
   useEffect(() => {
@@ -59,7 +63,7 @@ export function PasswordInput({
     <InputGroup>
       <InputGroupInput
         id={id}
-        name={name}
+        name={hydrated ? name : undefined}
         ref={inputRef}
         type={shown ? 'text' : 'password'}
         autoComplete={autoComplete}

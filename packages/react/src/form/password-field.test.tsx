@@ -7,9 +7,11 @@ import { HttpResponse, http } from 'msw';
 import { setupServer } from 'msw/node';
 import { ThemeProvider } from 'next-themes';
 import type { ComponentProps, Ref } from 'react';
+import { renderToString } from 'react-dom/server';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { FilaPanel, FilaView, MinimalLayout } from '../index.ts';
+import { PasswordInput } from './password-input.tsx';
 
 /**
  * `password` fields (WP2.9, docs/protocol.md §19.2) in a real `<FilaPanel>` against an MSW API:
@@ -315,5 +317,42 @@ describe('password field in an action form', () => {
     expect(within(dialog).getByLabelText('Confirm new password').getAttribute('aria-invalid')).toBe(
       'true',
     );
+  });
+});
+
+describe('before hydration (review WP2.9 S1)', () => {
+  it('the server HTML has a POST form, a disabled submit and unnamed password inputs', () => {
+    window.history.replaceState(null, '', '/admin/accounts/create');
+    const html = renderToString(
+      <ThemeProvider attribute="class">
+        <FilaPanel resources={[accounts]} apiUrl={API} layout={MinimalLayout}>
+          <FilaView slug={['accounts', 'create']} />
+        </FilaPanel>
+      </ThemeProvider>,
+    );
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const form = doc.querySelector('form');
+    expect(form?.getAttribute('method')).toBe('post');
+    const submit = doc.querySelector('button[type="submit"]');
+    expect(submit?.hasAttribute('disabled')).toBe(true);
+    const passwords = [...doc.querySelectorAll('input[type="password"]')];
+    expect(passwords).toHaveLength(2);
+    for (const input of passwords) expect(input.hasAttribute('name')).toBe(false);
+    // The text inputs keep their names (only the secret ones are withheld).
+    expect(doc.querySelector('input[name="name"]')).not.toBeNull();
+  });
+
+  it('the password input gets its name once hydrated', async () => {
+    const props = {
+      id: 'pw',
+      name: 'password',
+      value: '',
+      onChange: () => undefined,
+      autoComplete: 'new-password' as const,
+    };
+    expect(renderToString(<PasswordInput {...props} />)).not.toContain('name="password"');
+    render(<PasswordInput {...props} />);
+    await waitFor(() => expect(screen.getByLabelText('Show password')).toBeTruthy());
+    expect(document.getElementById('pw')?.getAttribute('name')).toBe('password');
   });
 });

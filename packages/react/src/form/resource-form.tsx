@@ -58,6 +58,7 @@ import {
 } from '../schema/form-state.ts';
 import { hasSurfaceLayout, isWizardSchema, SchemaRenderer } from '../schema/schema-renderer.tsx';
 import type { SchemaWizardController } from '../schema/schema-wizard.tsx';
+import { useHydrated } from '../theme/use-hydrated.ts';
 import { Button } from '../ui/button.tsx';
 import { buttonVariants } from '../ui/button-variants.ts';
 import { Card, CardContent, CardFooter } from '../ui/card.tsx';
@@ -188,6 +189,7 @@ export function ResourceForm({
   className,
 }: ResourceFormProps) {
   const urls = useFilaUrls();
+  const hydrated = useHydrated();
   // Password confirmations (§19.2) are form values too: server errors map onto them.
   const passwords = useMemo(
     () =>
@@ -839,7 +841,9 @@ export function ResourceForm({
   );
 
   const submitButton = (
-    <Button type="submit" disabled={isLoadingRecord || formLoading || isSubmitting}>
+    // Inert until hydrated: before React's `onSubmit` exists, a native submit would send the
+    // inputs to the browser (docs/protocol.md §19.2, review WP2.9 S1).
+    <Button type="submit" disabled={!hydrated || isLoadingRecord || formLoading || isSubmitting}>
       {(formLoading || isSubmitting) && <Spinner aria-hidden data-icon="inline-start" />}
       {submitLabel}
     </Button>
@@ -909,6 +913,7 @@ export function ResourceForm({
       {surfaceLayout ? (
         <form
           noValidate
+          method="post"
           aria-label={title}
           onSubmit={handleFormSubmit}
           className="flex flex-col gap-6"
@@ -936,7 +941,7 @@ export function ResourceForm({
         </form>
       ) : (
         <Card>
-          <form noValidate aria-label={title} onSubmit={handleFormSubmit}>
+          <form noValidate method="post" aria-label={title} onSubmit={handleFormSubmit}>
             <CardContent className="flex flex-col gap-4 pt-6 pb-4">
               {statusBanners}
               {isLoadingRecord ? (
