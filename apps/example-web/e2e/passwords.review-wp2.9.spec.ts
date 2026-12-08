@@ -19,16 +19,15 @@ import { expect, test } from '@playwright/test';
  */
 const SECRET = 'Rv29-prehydration-secret';
 
-test(
-  'S1: before hydration, a native submit never puts the password in the URL',
-  async ({ page }) => {
-    await page.route(/\/_next\/static\/chunks\/.*\.js$/, (route) => route.abort());
-    await page.goto('/admin/users/create', { waitUntil: 'domcontentloaded' });
-    const field = page.locator('input[type="password"]').first();
-    await expect(field).toBeVisible();
-    await field.fill(SECRET);
-    await field.press('Enter');
-    await page.waitForLoadState('domcontentloaded');
-    expect(page.url()).not.toContain(SECRET);
-  },
-);
+test('S1: before hydration, a native submit never puts the password in the URL', async ({
+  page,
+}) => {
+  await page.route(/\/_next\/static\/chunks\/.*\.js$/, (route) => route.abort());
+  await page.goto('/admin/users/create', { waitUntil: 'domcontentloaded' });
+  const field = page.locator('input[type="password"]').first();
+  await expect(field).toBeVisible();
+  await field.fill(SECRET);
+  await field.press('Enter');
+  await page.waitForLoadState('domcontentloaded');
+  expect(page.url()).not.toContain(SECRET);
+});
