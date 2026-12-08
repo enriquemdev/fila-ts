@@ -1,7 +1,7 @@
 # @fila-ts/react
 
 React/Next.js admin panel for fila-ts: renders the resources defined with `@fila-ts/core` on top of
-[Refine](https://refine.dev) (headless) and shadcn/ui tokens. Inspired by
+[Refine](https://refine.dev) (headless) and shadcn/ui primitives. Inspired by
 [Filament](https://filamentphp.com) (MIT); not affiliated with it.
 
 Everything with global React context is a **peer dependency** (`react`, `next`, `@refinedev/*`,
@@ -501,15 +501,23 @@ pnpm add @fila-ts/react @base-ui/react next-themes sonner react react-dom
 `@base-ui/react` (the primitives) is a **peer** too. Plain libraries (`lucide-react`,
 `react-day-picker`, `class-variance-authority`, `cn`) are regular dependencies.
 
-In the host's global stylesheet (Tailwind v4, created by `shadcn init`), add one line after the
-Tailwind imports so Tailwind scans the package's classes:
+In the host's global stylesheet (Tailwind v4), add one line after the Tailwind imports. It
+registers the package's sources with Tailwind (`@source`) and brings the panel's own theme
+(`--fila-*` tokens with neutral light/dark defaults):
 
 ```css
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 @import "@fila-ts/react/styles.css"; /* ← the only line the host adds */
+
+@custom-variant dark (&:is(.dark *));
 ```
+
+`shadcn init` writes the other lines: `tw-animate-css` (open/close animations), `shadcn/tailwind.css`
+(`data-*` variants, `no-scrollbar`…) and the class-based `dark` variant are still needed; the host's
+`@theme inline` tokens (`--primary`…) are not read by the panel. Layers, the unlayered-CSS guard, portals, density and safe areas:
+[`docs/usage.md` → Embedding in a host app](../../docs/usage.md#embedding-in-a-host-app).
 
 Mount the providers **once** in the root layout. The package only consumes them:
 
@@ -531,31 +539,45 @@ export function Providers({ children }: { children: React.ReactNode }) {
 `<html suppressHydrationWarning>` is required by next-themes. If the host already mounts shadcn's
 `<Toaster>`, don't mount `FilaToaster` too: `toast()` from `sonner` renders in whichever one exists.
 
-### Theme tokens (what the host must define)
+### Theme tokens (`--fila-*`)
 
-The package **defines no colors, radii or fonts**. It only uses shadcn's semantic utilities
-(`bg-primary`, `text-muted-foreground`, `rounded-lg`, `bg-sidebar`…), which resolve to the host's CSS
-variables through shadcn's `@theme inline` block. So the host's theme applies as is, and changing
-`--primary` or `--radius` restyles every component. `shadcn init` (any base color) generates all of
-these in `:root` and `.dark`:
+Components read only **`--fila-*`** variables, through the package's own theme keys
+(`bg-fila-primary`, `text-fila-muted-foreground`, `border-fila-border`, `rounded-fila-lg`,
+`font-fila-heading`), never the host's `--primary`, `--muted`, `--radius`… (a host may define those
+with other meanings). `styles.css` gives them shadcn's *neutral* defaults on `:where(:root)` and
+`:where(.dark)` (zero specificity, so any host declaration wins). Set them on `:root`, on a wrapper
+or on the panel root to brand the panel:
 
 | Group | Variables |
 |---|---|
-| Surfaces | `--background` `--foreground` `--card` `--card-foreground` `--popover` `--popover-foreground` |
-| Brand / states | `--primary` `--primary-foreground` `--secondary` `--secondary-foreground` `--muted` `--muted-foreground` `--accent` `--accent-foreground` `--destructive` |
-| Lines / focus | `--border` `--input` `--ring` |
-| Sidebar | `--sidebar` `--sidebar-foreground` `--sidebar-primary` `--sidebar-primary-foreground` `--sidebar-accent` `--sidebar-accent-foreground` `--sidebar-border` `--sidebar-ring` |
-| Shape | `--radius` (the `--radius-sm…4xl` scale is derived from it in `@theme inline`) |
-| Fonts (optional) | `--font-sans`, `--font-heading` (`@theme inline`) |
+| Surfaces | `--fila-background` `--fila-foreground` `--fila-card` `--fila-card-foreground` `--fila-popover` `--fila-popover-foreground` |
+| Brand / states | `--fila-primary` `--fila-primary-foreground` `--fila-secondary` `--fila-secondary-foreground` `--fila-muted` `--fila-muted-foreground` `--fila-accent` `--fila-accent-foreground` `--fila-destructive` |
+| Lines / focus | `--fila-border` `--fila-input` `--fila-ring` |
+| Sidebar | `--fila-sidebar` `--fila-sidebar-foreground` `--fila-sidebar-primary` `--fila-sidebar-primary-foreground` `--fila-sidebar-accent` `--fila-sidebar-accent-foreground` `--fila-sidebar-border` `--fila-sidebar-ring` |
+| Shape | `--fila-radius` (`rounded-fila-sm…4xl` are 0.6×…2.6× of it) |
+| Font (optional) | `--fila-font-heading` (titles; unset: the inherited font) |
 
-Also needed from `shadcn/tailwind.css` (imported by `shadcn init`): the `data-open`, `data-closed`,
-`data-checked`… custom variants and `@custom-variant dark (&:is(.dark *))`. Charts tokens are not
-used yet.
+**Breaking (WP2.11).** These were shadcn's `--primary`, `--radius`… and the classes `bg-primary`,
+`rounded-lg`… A host that themed the panel through its shadcn variables maps them once (a
+compatibility block is in `docs/usage.md`). Code merged into `src/` runs `pnpm tokens:namespace`
+(rewrites shadcn token classes and `var(--token)`), and `pnpm tokens:check` / a unit test fail on
+leftovers. `pnpm registry:local` applies the same rewrite to the upstream registry.
 
-> **Contrast.** With shadcn's default *neutral* light palette, `--muted-foreground` on `--muted`
-> (avatar fallbacks, kbd) measures 4.34:1 and destructive tints (`destructive` badge/button) 4.0:1,
-> slightly under WCAG AA for small text; the dark palette passes. Hosts that need strict AA should
-> darken `--muted-foreground` / `--destructive` in `:root`.
+> **Contrast.** With the default *neutral* light palette, `--fila-muted-foreground` on
+> `--fila-muted` (avatar fallbacks, kbd) measures 4.34:1 and destructive tints 4.0:1, slightly under
+> WCAG AA for small text; the dark palette passes. Hosts that need strict AA darken
+> `--fila-muted-foreground` / `--fila-destructive`.
+
+### Panel root, density and portals
+
+`FilaPanel` renders a `FilaScope` root (`data-fila-scope`, `data-fila-density`) with a portal
+container inside it: dialogs, sheets, menus, popovers, selects and tooltips portal there (not into
+`<body>`), so they inherit tokens set on a wrapper and the density. `FilaPanel` takes
+`density?: 'comfortable' | 'touch'` (default `'comfortable'`; `'touch'`: 44×44 targets, 16 px
+form text, larger hit areas for toggles) and `className`. Outside a panel, wrap fila components in
+`<FilaScope density=…>`; `usePortalContainer()` / `FilaPortalContainerContext` give custom portals
+the same container. The `fila-touch:` variant styles custom components in touch density.
+`MOBILE_BREAKPOINT` (sidebar drawer) is 1024 px (`lg`).
 
 ### Primitives (`ui/`)
 

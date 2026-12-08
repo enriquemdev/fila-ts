@@ -158,11 +158,11 @@ Before the panel files, the host needs four things (details in
    `pnpm add @fila-ts/react @fila-ts/core @base-ui/react @refinedev/core @refinedev/nextjs-router
    @tanstack/react-query @tanstack/react-table react-hook-form @hookform/resolvers next-themes sonner zod`
    (exact ranges in its `package.json` `peerDependencies`; `next`, `react` and `react-dom` too).
-2. **Stylesheet (Tailwind v4, as `shadcn init` creates it).** After the Tailwind imports add
-   `@import "@fila-ts/react/styles.css";` (it registers the package sources with Tailwind). The host
-   must also define shadcn's **theme tokens** in `:root` and `.dark` (`--background`, `--primary`,
-   `--sidebar`, `--radius`, … plus the `@theme inline` block and `@custom-variant dark`): the package
-   defines no colors of its own. `apps/example-web/src/app/globals.css` is a complete reference.
+2. **Stylesheet (Tailwind v4).** After the Tailwind imports add
+   `@import "@fila-ts/react/styles.css";` (it registers the package sources with Tailwind and
+   brings the panel's own theme: `--fila-*` tokens with neutral defaults, light and dark). Map your
+   brand onto the `--fila-*` tokens if you want; see
+   [Embedding in a host app](#embedding-in-a-host-app).
 3. **`<html suppressHydrationWarning>`** in the root layout: next-themes sets the `class` before
    hydration, and React would otherwise warn about the mismatch.
 4. **Providers once in the root layout:** next-themes' `ThemeProvider` (`attribute="class"`) and one
@@ -198,6 +198,182 @@ export default function Page({ params }: PageProps<'/admin/[[...slug]]'>) {
   return <FilaPage params={params} />;
 }
 ```
+
+## Embedding in a host app
+
+The panel is meant to live inside an existing Next.js + Tailwind v4 app with its own design system
+(and its own shadcn-like tokens). It is isolated from the host's CSS in four ways.
+
+### Stylesheet and layers
+
+```css
+/* app/globals.css of the host */
+@import "tailwindcss";
+@import "tw-animate-css";              /* the panel's open/close animations */
+@import "shadcn/tailwind.css";         /* data-* variants and utilities (no-scrollbar…) */
+@import "@fila-ts/react/styles.css";   /* @source of the package + the panel's theme and rules */
+
+@custom-variant dark (&:is(.dark *));  /* class-based dark mode (next-themes attribute="class") */
+
+/* …the host's own tokens, @theme, @layer base, components… */
+```
+
+- **`@source`.** `styles.css` registers the package's `src/` and `dist/` with Tailwind, so the host
+  compiles the panel's classes with its own Tailwind. Nothing else to configure.
+- **Layers.** fila adds no layer of its own: its CSS goes into Tailwind's layers. Default tokens in
+  `theme` (zero specificity), the panel's scope rules in `base`, touch density in `utilities`
+  (two attributes of specificity, so it wins over the components' `h-8`/`text-sm`). With Tailwind's
+  usual order `@layer theme, base, components, utilities;` the host needs no `@layer` statement, and
+  the host's `utilities` (e.g. a `className` on a fila component) beat fila's `base`.
+- **Unlayered host CSS** beats every layer, Tailwind's utilities included. That is how the
+  evaluation's `a { color: var(--brand) }` turned the "New user" link-button green on green. fila
+  ships one unlayered guard: `[data-fila-scope] [data-slot] { all: revert-layer }` drops unlayered
+  declarations on fila's own elements (they all carry `data-slot`) back to the layered ones, and
+  `box-sizing: revert-layer` does the same for every element in the panel (a host
+  `* { box-sizing: content-box }`). Specificity (0,2,0): it beats `a`, `a:hover`, `.prose a`; a host
+  rule with more (an id, three classes) still wins. Prefer moving the host's global element rules
+  into `@layer base`; then Tailwind's utilities win everywhere, inside and outside the panel.
+  Consequence: inside the panel, style fila components with utilities or layered CSS, not with
+  unlayered selectors. Your own markup rendered inside the panel (custom fields, cells, pages)
+  carries no `data-slot`, so it keeps the host's styles; give it utilities if the host's global
+  element rules don't suit it there.
+- **Nothing leaks out.** Every rule of `styles.css` is under `[data-fila-scope]` or
+  `[data-fila-density]`, except the default tokens on `:where(:root)` / `:where(.dark)`, which only
+  define `--fila-*` variables (a test checks it). There is no `a`, `button`, `body` or `*` rule.
+
+### Tokens: `--fila-*`
+
+Components read only `--fila-*` variables (through the package's own theme keys: `bg-fila-primary`,
+`text-fila-muted-foreground`, `rounded-fila-lg`, `font-fila-heading`), never the host's
+`--primary`, `--muted`, `--border` or `--radius`, which a host may define with other meanings.
+Defaults are shadcn's *neutral* palette (light, and dark under `.dark`). Set any `--fila-*` token
+anywhere: on `:root`, on a wrapper around the panel, or on the panel root (`FilaPanel`'s
+`className`/`style`). Utilities read the value where they apply, so the nearest one wins.
+
+| `--fila-*` token | What | Example mapping from a shadcn-style host |
+|---|---|---|
+| `background` / `foreground` | Page and text | `var(--background)` / `var(--foreground)` |
+| `card`, `popover` (+ `-foreground`) | Cards, dialogs, menus | `var(--card)`, `var(--popover)` |
+| `primary` / `primary-foreground` | Primary buttons, checked controls, links | `var(--primary)` / `var(--primary-foreground)` |
+| `secondary`, `accent` (+ `-foreground`) | Secondary buttons, hover, selected items | `var(--secondary)`, `var(--accent)` |
+| `muted` / `muted-foreground` | Read-only surfaces / help text, placeholders | `var(--muted)` / `var(--muted-foreground)` |
+| `destructive` (+ `-foreground`) | Delete, errors | `var(--destructive)` |
+| `border`, `input`, `ring` | Lines, control borders, focus ring | `var(--border)`, `var(--input)`, `var(--ring)` |
+| `sidebar`, `sidebar-foreground`, `sidebar-primary`, `sidebar-primary-foreground`, `sidebar-accent`, `sidebar-accent-foreground`, `sidebar-border`, `sidebar-ring` | Navigation | `var(--card)`, `var(--foreground)`, `var(--primary)`, …, `var(--selected)` for `sidebar-accent` |
+| `chart-1` … `chart-5` | Reserved for widgets | — |
+| `radius` | Base radius; `sm…4xl` are 0.6×…2.6× of it | `var(--radius)` |
+| `font-heading` | Titles' font (unset: the inherited font) | `var(--font-heading)` |
+
+```css
+/* Brand the panel from the host's tokens (unlayered or in @layer base, after the imports). */
+:root {
+  --fila-primary: var(--brand-forest);
+  --fila-primary-foreground: #fff;
+  --fila-ring: var(--brand-forest);
+  --fila-radius: 0.75rem;
+}
+```
+
+**Migrating from 0.0.x (breaking).** Until WP2.11 the components used shadcn's utilities
+(`bg-primary`, `rounded-lg`…) and so read the host's `--primary`, `--radius`… A host that themed
+the panel through those variables must now set the `--fila-*` ones. To keep the old behaviour
+(the panel follows the host's shadcn theme), paste this compatibility block:
+
+```css
+:root, .dark {
+  --fila-background: var(--background); --fila-foreground: var(--foreground);
+  --fila-card: var(--card); --fila-card-foreground: var(--card-foreground);
+  --fila-popover: var(--popover); --fila-popover-foreground: var(--popover-foreground);
+  --fila-primary: var(--primary); --fila-primary-foreground: var(--primary-foreground);
+  --fila-secondary: var(--secondary); --fila-secondary-foreground: var(--secondary-foreground);
+  --fila-muted: var(--muted); --fila-muted-foreground: var(--muted-foreground);
+  --fila-accent: var(--accent); --fila-accent-foreground: var(--accent-foreground);
+  --fila-destructive: var(--destructive); --fila-border: var(--border);
+  --fila-input: var(--input); --fila-ring: var(--ring);
+  --fila-sidebar: var(--sidebar); --fila-sidebar-foreground: var(--sidebar-foreground);
+  --fila-sidebar-primary: var(--sidebar-primary);
+  --fila-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --fila-sidebar-accent: var(--sidebar-accent);
+  --fila-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --fila-sidebar-border: var(--sidebar-border); --fila-sidebar-ring: var(--sidebar-ring);
+  --fila-radius: var(--radius); --fila-font-heading: var(--font-heading);
+}
+```
+
+The host's `@theme inline` token block and its `--primary`, `--muted`… are no longer read by the
+panel. `tw-animate-css`, `shadcn/tailwind.css` (its `data-*` variants and utilities such as
+`no-scrollbar`) and the class-based `dark` variant still are.
+Classes of your own code that customize fila components (`className`) keep working, but to follow
+the panel's theme use the `fila-` names (`bg-fila-muted`). Custom components and lanes merging into
+the package run `pnpm --filter @fila-ts/react tokens:namespace` (rewrites `src/`) and
+`tokens:check` (fails on un-namespaced tokens; also a unit test).
+
+**Dark mode** works as before with next-themes `attribute="class"` (the defaults switch under
+`.dark`). A host with another switch (`[data-theme=dark]`, media query) sets the `--fila-*` tokens
+for its dark theme itself; mapping them to host variables that already switch does it in one place.
+
+### Portals
+
+Base UI portals dialogs, sheets, menus, popovers, selects, comboboxes and tooltips. In fila they
+portal into a container **inside** the panel root (`FilaScope`), not into `<body>`, so they inherit
+the tokens set on a wrapper, the density and the guard. Consequences: don't put the panel inside an
+element with `transform`, `filter`, `contain` or `overflow: hidden` + `position` (fixed popups
+would be positioned or clipped by it); the panel root itself creates no stacking context (popups
+use `z-50`). Outside a panel, wrap fila components in `<FilaScope>` (as `/ui-kit` does).
+`FilaToaster` is mounted by the host outside the panel: it reads the global `--fila-*` defaults (or
+your `:root` mapping).
+
+**Base UI vs Radix.** fila's primitives are shadcn's `base-nova` style on Base UI. A host whose own
+shadcn setup uses Radix works (separate portals and focus management, no shared context), but ships
+two primitive libraries; prefer Base UI for the host's shadcn too when starting fresh.
+
+### Density (`touch`)
+
+```tsx
+<FilaPanel density="touch" … />  {/* 'comfortable' (default) | 'touch' */}
+```
+
+`density` sets `data-fila-density` on the panel root; styles.css does the rest, for every component
+and popup in the panel (no per-component props):
+
+- every interactive target (buttons, links, inputs, selects, menu items, options, tabs,
+  pagination, row action triggers, nav items, dialog close, calendar days, chip remove buttons) is
+  at least 44×44 px (`--fila-target: 2.75rem`);
+- checkboxes, radios and switches keep a compact look (20 px) with a 44×44 hit area (`::after`);
+- inputs, selects, comboboxes and textareas use 16 px text, so iOS does not zoom on focus;
+- the collapsed icon rail widens to fit 44 px items, the sidebar rail (mouse only) is hidden,
+  `touch-action: manipulation` removes the tap delay.
+
+A `fila-touch:` Tailwind variant is available for custom components inside the panel
+(`fila-touch:p-4`). The example app reads a `fila_density=touch` cookie (its e2e touch projects set
+it); a tablet app normally passes `density="touch"` always.
+
+### Responsive layout and safe areas
+
+- **Sidebar.** Below `lg` (1024 px; iPad portrait, phones) it is an off-canvas drawer opened by the
+  header's menu button: a modal sheet with focus trapped, Escape and navigation close it, focus
+  returns to the button. From `lg` it is the collapsible sidebar.
+- **Tables.** The table scrolls sideways inside its own container (never the page) and the actions
+  column is pinned to its right edge. A row with more than one action shows a single "⋮" menu
+  ("Actions for {record}") when the **table** is narrower than 56 rem (`ROW_ACTIONS_INLINE_MIN_WIDTH`,
+  measured on the table, so a table beside the sidebar on an iPad in landscape collapses too); with
+  one action, or a wider table, the buttons stay inline. Below `md` the filters move into a bottom
+  sheet behind a "Filters" button with the active count; the toolbar wraps. The bulk-action bar
+  sticks under the header while the list scrolls. Column priorities (hide a column below a
+  breakpoint) are not available yet: they need a column option in `@fila-ts/core`.
+- **Top bar.** Below `md` the page's header actions (View, Delete, record actions…) move to a
+  second row of the sticky top bar, which scrolls sideways if they still don't fit; the bar's
+  measured height (`--fila-header-height`) keeps the sticky bulk-action bar below it.
+- **Dialogs and sheets** are capped to the viewport and scroll inside; dialog footers (the action
+  modal's buttons) stick to the bottom.
+- **Safe areas.** With `viewport-fit=cover` (Next: `export const viewport = { viewportFit: 'cover' }`
+  in the root layout), the header, sidebar, drawer, sheets and page content pad themselves with
+  `env(safe-area-inset-*)`, so nothing sits under the notch or the home indicator.
+
+Tests: `apps/example-web/e2e/touch/` runs on WebKit at 820×1180, 1180×820 and 390×844 with touch
+(no page-level horizontal scroll, targets ≥ 44×44, controls ≥ 16 px, axe without serious/critical
+violations), and `e2e/host-conflict.spec.ts` mounts a panel under hostile unlayered host CSS at
+`/host-conflict` and compares computed styles inside and outside it.
 
 ## Adding a resource, end to end (`users`)
 
