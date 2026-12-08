@@ -119,7 +119,8 @@ export function AdminShell({
               id={mainId}
               tabIndex={-1}
               className={cn(
-                'flex min-w-0 flex-1 flex-col gap-6 p-4 outline-none md:p-6',
+                // WP2.11: side and bottom safe-area insets (landscape notch, home indicator).
+                'flex min-w-0 flex-1 flex-col gap-6 p-4 pr-[max(1rem,env(safe-area-inset-right))] pb-[max(1rem,env(safe-area-inset-bottom))] outline-none md:p-6 md:pr-[max(1.5rem,env(safe-area-inset-right))] md:pb-[max(1.5rem,env(safe-area-inset-bottom))] pl-[max(1rem,env(safe-area-inset-left))] md:pl-[max(1.5rem,env(safe-area-inset-left))] lg:pl-6',
                 contentClassName,
               )}
             >

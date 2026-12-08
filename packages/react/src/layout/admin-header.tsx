@@ -40,7 +40,8 @@ export function AdminHeader({
   return (
     <header
       className={cn(
-        'sticky top-0 z-10 flex h-14 shrink-0 items-center gap-2 border-b bg-fila-background/95 px-3 backdrop-blur supports-backdrop-filter:bg-fila-background/80 md:px-4',
+        // WP2.11: clear of the notch/status bar and the landscape side insets (`viewport-fit=cover`).
+        'sticky top-0 z-10 flex h-[calc(3.5rem+env(safe-area-inset-top))] shrink-0 items-center gap-2 border-b bg-fila-background/95 pt-[env(safe-area-inset-top)] pr-[max(0.75rem,env(safe-area-inset-right))] pl-[max(0.75rem,env(safe-area-inset-left))] backdrop-blur supports-backdrop-filter:bg-fila-background/80 md:pr-[max(1rem,env(safe-area-inset-right))] md:pl-[max(1rem,env(safe-area-inset-left))]',
         className,
       )}
     >
