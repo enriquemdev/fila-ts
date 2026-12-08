@@ -1,4 +1,4 @@
-import type { Metadata } from 'next';
+import type { Metadata, Viewport } from 'next';
 import { Geist, Geist_Mono } from 'next/font/google';
 import { Providers } from './providers';
 import './globals.css';
@@ -10,6 +10,10 @@ export const metadata: Metadata = {
   title: 'fila-ts example',
   description: 'Example host app for the fila-ts admin panel toolkit.',
 };
+
+// `viewport-fit=cover`: the page draws under the notch and home indicator, and the panel pads
+// itself with env(safe-area-inset-*) (docs/usage.md, "Embedding in a host app").
+export const viewport: Viewport = { width: 'device-width', initialScale: 1, viewportFit: 'cover' };
 
 export default function RootLayout({ children }: LayoutProps<'/'>) {
   return (
