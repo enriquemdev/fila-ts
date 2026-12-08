@@ -43,6 +43,7 @@ import {
   type TableFilterValue,
   type TableFilterValues,
 } from './filters.ts';
+import { FilterArea } from './filters-sheet.tsx';
 import { DEFAULT_TABLE_LOCALE } from './format.ts';
 import { QueryBuilder } from './query-builder.tsx';
 import { fitsCombinedFilterLimits } from './query-builder-model.ts';
@@ -137,38 +138,48 @@ export function TableToolbar({
           resetToken={resetToken}
         />
       )}
-      {resource.table.filters.map((filter) => {
-        const key = filterKey(filter);
-        const filterResetToken =
-          resetToken + (Object.hasOwn(revertTokens, key) ? (revertTokens[key] ?? 0) : 0);
-        return (
-          <FilterControl
-            key={key}
+      {/* WP2.11: inline, or in a bottom sheet on phones. */}
+      <FilterArea
+        label={`Filter ${resource.pluralLabel.toLowerCase()}`}
+        activeCount={
+          Object.values(filters).filter((value) => !isEmptyFilterUiValue(value)).length +
+          (trashedActive ? 1 : 0) +
+          (hasQueryBuilder && queryBuilder !== undefined ? 1 : 0)
+        }
+      >
+        {resource.table.filters.map((filter) => {
+          const key = filterKey(filter);
+          const filterResetToken =
+            resetToken + (Object.hasOwn(revertTokens, key) ? (revertTokens[key] ?? 0) : 0);
+          return (
+            <FilterControl
+              key={key}
+              resource={resource}
+              whitelist={whitelist}
+              filter={filter}
+              value={Object.hasOwn(filters, key) ? filters[key] : undefined}
+              onChange={(value) => handleFilterChange(key, value)}
+              locale={locale}
+              resetToken={filterResetToken}
+            />
+          );
+        })}
+        {hasSoftDeletes && <TrashedFilterControl value={trashed} onChange={onTrashedChange} />}
+        {hasQueryBuilder && (
+          <QueryBuilder
             resource={resource}
             whitelist={whitelist}
-            filter={filter}
-            value={Object.hasOwn(filters, key) ? filters[key] : undefined}
-            onChange={(value) => handleFilterChange(key, value)}
+            value={queryBuilder}
+            onChange={(next) => {
+              setLimitNotice(null);
+              onQueryBuilderChange(next);
+            }}
+            tableFilters={filters}
             locale={locale}
-            resetToken={filterResetToken}
+            resetToken={resetToken}
           />
-        );
-      })}
-      {hasSoftDeletes && <TrashedFilterControl value={trashed} onChange={onTrashedChange} />}
-      {hasQueryBuilder && (
-        <QueryBuilder
-          resource={resource}
-          whitelist={whitelist}
-          value={queryBuilder}
-          onChange={(next) => {
-            setLimitNotice(null);
-            onQueryBuilderChange(next);
-          }}
-          tableFilters={filters}
-          locale={locale}
-          resetToken={resetToken}
-        />
-      )}
+        )}
+      </FilterArea>
       {(active || search.trim() !== '') && (
         <Button variant="ghost" onClick={resetAll}>
           <FilterXIcon data-icon="inline-start" aria-hidden />

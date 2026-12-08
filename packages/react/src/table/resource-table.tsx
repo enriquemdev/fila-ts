@@ -25,6 +25,8 @@ import {
   EyeIcon,
   PencilIcon,
   PlusIcon,
+  RotateCcwIcon,
+  Trash2Icon,
 } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { isBulkActionAllowed, isRecordActionAllowed, isTrashed } from '../actions/action-access.ts';
@@ -38,6 +40,7 @@ import { recordTitleOf } from '../panel/breadcrumbs.ts';
 import { useFilaUrls } from '../panel/context.ts';
 import { PanelLink } from '../panel/panel-link.tsx';
 import type { FilaResourceViewProps } from '../panel/views.ts';
+import { SchemaIcon } from '../schema/schema-icon.tsx';
 import { buttonVariants } from '../ui/button-variants.ts';
 import { Checkbox } from '../ui/checkbox.tsx';
 import { Skeleton } from '../ui/skeleton.tsx';
@@ -52,10 +55,12 @@ import {
 import { isEmptyFilterUiValue, setFilterValue, type TableFilterValue } from './filters.ts';
 import { columnAlignment, columnLabel, DEFAULT_TABLE_LOCALE } from './format.ts';
 import { fitsCombinedFilterLimits } from './query-builder-model.ts';
+import { RowActionsMenu, type RowMenuEntry } from './row-actions-menu.tsx';
 import { TablePagination } from './table-pagination.tsx';
 import { defaultTableQuery, nextSort } from './table-query.ts';
 import { TableToolbar } from './table-toolbar.tsx';
 import { rowKey, useResourceTable } from './use-resource-table.ts';
+import { useElementWidth } from './use-responsive.ts';
 
 export interface ResourceTableProps extends FilaResourceViewProps {
   /**
@@ -91,6 +96,17 @@ export interface ResourceTableProps extends FilaResourceViewProps {
   /** Accessible `aria-label` of the `<table>` element. Default `resource.pluralLabel`. */
   tableLabel?: string;
 }
+
+/**
+ * Below this table width (56rem) a row with more than one action shows them in one "⋮" menu
+ * instead of inline buttons (WP2.11). A container width, not the viewport's: the same table is
+ * narrower beside the sidebar or inside a relation manager.
+ */
+export const ROW_ACTIONS_INLINE_MIN_WIDTH = 896;
+
+/** The actions column stays visible while the table scrolls sideways (WP2.11). */
+const PINNED_ACTIONS =
+  'sticky right-0 z-[1] bg-fila-background shadow-[inset_1px_0_0_var(--fila-border)]';
 
 const ALIGN: Record<'start' | 'center' | 'end', string> = {
   start: 'text-left',
@@ -182,6 +198,9 @@ export function ResourceTable({
     [setState],
   );
   const [deleting, setDeleting] = useState<DeleteTarget | null>(null);
+  const [tableBox, setTableBox] = useState<HTMLDivElement | null>(null);
+  const tableWidth = useElementWidth(tableBox);
+  const compactRowActions = tableWidth !== undefined && tableWidth < ROW_ACTIONS_INLINE_MIN_WIDTH;
   const abilities = useAbilities().forResource(resource.name);
   const canCreate = useCanCreate(resource);
   // One action host for the whole table (dialogs are not mounted per row, review WP1.5 I7).
@@ -373,6 +392,55 @@ export function ResourceTable({
           return null;
       }
     };
+    const rowEntry = (
+      descriptor: ActionDescriptor,
+      record: BaseRecord,
+      id: RecordId,
+    ): RowMenuEntry | null => {
+      const title = titleOf(record);
+      switch (descriptor.builtin) {
+        case 'view':
+          return {
+            key: 'view',
+            label: 'View',
+            icon: <EyeIcon aria-hidden />,
+            href: urls.show(resource, id),
+          };
+        case 'edit':
+          return {
+            key: 'edit',
+            label: 'Edit',
+            icon: <PencilIcon aria-hidden />,
+            href: urls.edit(resource, id),
+          };
+        case 'delete':
+          return {
+            key: 'delete',
+            label: 'Delete',
+            icon: <Trash2Icon aria-hidden />,
+            destructive: true,
+            onSelect: () => setDeleting({ id, title }),
+          };
+        case 'restore':
+        case 'forceDelete':
+        case undefined:
+          return {
+            key: descriptor.name,
+            label: descriptor.label,
+            icon: descriptor.icon ? (
+              <SchemaIcon name={descriptor.icon} />
+            ) : descriptor.builtin === 'restore' ? (
+              <RotateCcwIcon aria-hidden />
+            ) : descriptor.builtin === 'forceDelete' ? (
+              <Trash2Icon aria-hidden />
+            ) : undefined,
+            destructive: descriptor.color === 'danger' || descriptor.builtin === 'forceDelete',
+            onSelect: () => requestRef.current(descriptor, { kind: 'row', id, record }),
+          };
+        default:
+          return null;
+      }
+    };
     const actionsColumn: ColumnDef<BaseRecord>[] = showActionsColumn
       ? [
           {
@@ -381,13 +449,24 @@ export function ResourceTable({
             cell: ({ row }) => {
               const id = row.original.id as RecordId | undefined;
               if (id === undefined) return null;
+              const allowed = rowActions.filter((descriptor) =>
+                isRecordActionAllowed(descriptor, resource, row.original, abilities),
+              );
+              if (compactRowActions && allowed.length > 1) {
+                return (
+                  <div className="flex justify-end">
+                    <RowActionsMenu
+                      title={titleOf(row.original)}
+                      entries={allowed.flatMap(
+                        (descriptor) => rowEntry(descriptor, row.original, id) ?? [],
+                      )}
+                    />
+                  </div>
+                );
+              }
               return (
                 <div className="flex justify-end gap-1">
-                  {rowActions
-                    .filter((descriptor) =>
-                      isRecordActionAllowed(descriptor, resource, row.original, abilities),
-                    )
-                    .map((descriptor) => rowButton(descriptor, row.original, id))}
+                  {allowed.map((descriptor) => rowButton(descriptor, row.original, id))}
                 </div>
               );
             },
@@ -408,6 +487,7 @@ export function ResourceTable({
     disableRecordLinks,
     rowActions,
     abilities,
+    compactRowActions,
   ]);
 
   const onRowSelectionChange = useCallback(
@@ -471,7 +551,11 @@ export function ResourceTable({
             return (
               <TableCell
                 key={cell.id}
-                className={cn(ALIGN[meta?.align ?? 'start'], cell.column.id === '$select' && 'w-8')}
+                className={cn(
+                  ALIGN[meta?.align ?? 'start'],
+                  cell.column.id === '$select' && 'w-8',
+                  cell.column.id === '$actions' && PINNED_ACTIONS,
+                )}
               >
                 {flexRender(cell.column.columnDef.cell, cell.getContext())}
               </TableCell>
@@ -579,8 +663,9 @@ export function ResourceTable({
       ) : (
         <>
           <div
+            ref={setTableBox}
             className={cn(
-              'rounded-fila-lg border border-fila-border transition-opacity',
+              'min-w-0 overflow-hidden rounded-fila-lg border border-fila-border transition-opacity',
               query.isFetching && !initialLoading && 'opacity-60',
             )}
           >
@@ -615,6 +700,7 @@ export function ResourceTable({
                           className={cn(
                             ALIGN[meta?.align ?? 'start'],
                             headerCell.column.id === '$select' && 'w-8',
+                            headerCell.column.id === '$actions' && PINNED_ACTIONS,
                           )}
                         >
                           {flexRender(headerCell.column.columnDef.header, headerCell.getContext())}

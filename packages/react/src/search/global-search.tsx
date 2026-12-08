@@ -287,8 +287,7 @@ export function GlobalSearch({
               inside one (axe aria-required-children, seen once the dialog portals into the panel). */}
           <div
             id={listboxId}
-            role={showingResults ? 'listbox' : undefined}
-            aria-label={showingResults ? 'Search results' : undefined}
+            {...(showingResults ? { role: 'listbox', 'aria-label': 'Search results' } : {})}
             className="max-h-80 overflow-y-auto p-2"
           >
             {draftTooShort ? (
