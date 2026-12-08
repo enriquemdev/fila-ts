@@ -553,6 +553,7 @@ const FORM_FIELD_TYPES: Partial<Record<string, readonly FieldType[]>> = {
   text: ['string'],
   email: ['string'],
   textarea: ['string'],
+  password: ['string'],
   number: ['number'],
   toggle: ['boolean'],
   date: ['date', 'datetime', 'string'],
@@ -630,11 +631,23 @@ function checkInput(
     if (field.kind !== 'object' || field.isList) continue;
     for (const key of field.relationFromFields ?? []) foreignKeyOf.set(key, field.name);
   }
+  // Virtual keys (WP2.9, docs/protocol.md §19.1) are the non-columns that are declared: they must
+  // not collide with a column or relation; any other non-column input key is still an error.
+  const virtual = new Set(resource.virtual ?? []);
+  for (const key of virtual) {
+    const field = getFieldMeta(model, key);
+    if (field) {
+      issues.push(
+        `virtual: "${key}" is a ${field.kind === 'object' ? 'relation' : 'column'} of model ${resource.model}; a virtual field cannot have the name of a real field`,
+      );
+    }
+  }
   for (const [label, schema] of [
     ['input', resource.input],
     ['update', resource.update],
   ] as const) {
     for (const key of Object.keys(schema.shape)) {
+      if (virtual.has(key)) continue;
       const field = getFieldMeta(model, key);
       if (!field) issues.push(`${label}: "${key}" does not exist in model ${resource.model}`);
       else if (field.kind === 'object')

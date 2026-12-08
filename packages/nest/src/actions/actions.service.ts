@@ -33,6 +33,7 @@ import {
   applyFormRules,
   BUILTIN_ACTIONS,
   builtinActionKind,
+  checkPasswordConfirmations,
   evaluateRecordAbilities,
   type FieldErrors,
   FORM_ERROR_KEY,
@@ -41,7 +42,9 @@ import {
   isActionVisible,
   issuesToFieldErrors,
   notFoundError,
+  omitKeys,
   type ParsedActionEnvelope,
+  passwordConfirmations,
   prefixErrors,
   type RecordId,
   type ResourceAbilities,
@@ -523,6 +526,15 @@ export class FilaActionsService {
       can: checker,
     });
     const errors: FieldErrors = { ...rules.errors };
+    // Password confirmations whose key is in the form (docs/protocol.md §19.2): checked on what the
+    // rules left, then dropped so the handler never sees them.
+    const confirmations = checkPasswordConfirmations(
+      passwordConfirmations((definition.fields ?? []) as FormRuleNodes, form),
+      rules.data,
+    );
+    for (const [key, messages] of Object.entries(confirmations.errors)) {
+      errors[key] = [...(errors[key] ?? []), ...messages];
+    }
     const parsed = form.safeParse(rules.data);
     if (!parsed.success) {
       for (const [key, messages] of Object.entries(issuesToFieldErrors(parsed.error.issues))) {
@@ -533,7 +545,10 @@ export class FilaActionsService {
     if (Object.keys(errors).length > 0) {
       throw filaHttpError(validationError(prefixErrors(errors, ACTION_DATA_KEY)));
     }
-    return parsed.success ? parsed.data : undefined;
+    if (!parsed.success) return undefined;
+    return confirmations.drop.length > 0
+      ? omitKeys(parsed.data as Readonly<Record<string, unknown>>, confirmations.drop)
+      : parsed.data;
   }
 
   /** Runs the handler inside the transaction and checks what it returned (a bad value is a 500). */

@@ -3,7 +3,7 @@
  * action handlers, WP2.2) and the generated Prisma metadata. Every resource gets its generated controller under
  * `/api/admin/<name>`, plus `GET /api/admin/_me`.
  */
-import { customers, orders, products, users } from '@fila-ts/example-resources';
+import { customers, orders, products } from '@fila-ts/example-resources';
 import { defineResourceServer, type FilaModuleForRootAsyncOptions } from '@fila-ts/nest';
 import { filaMetadata } from '../generated/fila/metadata.js';
 import type { Prisma } from '../generated/prisma/client.js';
@@ -11,9 +11,16 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { type DemoUser, getDemoUser } from './demo-user.js';
 import { LocalFilaStorage } from './local-storage.js';
 import { orderActions } from './order-actions.js';
-import { adminOnly, orderPolicy, readOnlyForViewers } from './policies.js';
+import { orderPolicy, readOnlyForViewers } from './policies.js';
+import { userServer } from './users.server.js';
 
 export { DEMO_USER, type DemoUser } from './demo-user.js';
+
+/** Emails moved to the reserved `.invalid` domain are undeliverable (RFC 2606). */
+export const UNDELIVERABLE_EMAIL_SUFFIX = '.invalid';
+const UNDELIVERABLE_CUSTOMERS_EXCLUDED = {
+  NOT: { email: { endsWith: UNDELIVERABLE_EMAIL_SUFFIX } },
+} satisfies Prisma.CustomerWhereInput;
 
 // Registered once: `getUser`, every `scope`, policy and hook agree on the user, and hooks get a
 // typed transaction client.
@@ -28,8 +35,15 @@ declare module '@fila-ts/nest' {
 export const exampleServers = [
   defineResourceServer(customers, { policy: readOnlyForViewers }),
   defineResourceServer(products, { policy: readOnlyForViewers }),
-  defineResourceServer(orders, { policy: orderPolicy, actions: orderActions }),
-  defineResourceServer(users, { policy: adminOnly }),
+  defineResourceServer(orders, {
+    policy: orderPolicy,
+    actions: orderActions,
+    // WP2.9 (docs/protocol.md §19.3): a customer whose email was marked undeliverable cannot get
+    // new orders — not offered by the customer picker, and 422 if its id is sent anyway. Stored
+    // orders still show its name (`?ids=` labels the customers' own scope).
+    relations: { customer: { scope: () => UNDELIVERABLE_CUSTOMERS_EXCLUDED } },
+  }),
+  userServer,
 ] as const;
 
 export const filaOptions: FilaModuleForRootAsyncOptions = {

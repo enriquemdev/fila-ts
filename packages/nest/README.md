@@ -129,7 +129,7 @@ instances…) and ANDed with everything:
 | `get`, `update`, `delete` | A record outside it is 404 (`update`/`delete` use `uniqueWhere`) |
 | `bulkDelete` | Ids outside it are not deleted nor counted |
 | `create`, `update` | The written record is read back in the transaction; outside the scope → rollback and **403** `forbidden` |
-| `options/:relation`, foreign keys in a body | The **target** resource's scope: an id outside it → 422 on the foreign key field |
+| `options/:relation`, foreign keys in a body | The **target** resource's scope: an id outside it → 422 on the foreign key field. `relations.<name>.scope` narrows or replaces it per relation (protocol §19.3) |
 
 Reads through a relation (embedded `customer`, `customer.name` filters/sort/search) apply only the
 parent's scope (protocol §11.2).
@@ -157,6 +157,10 @@ defineResourceServer(orders, {
   queues.
 - `beforeCreate`/`beforeUpdate` must return the data to write (an object; otherwise 500) and may add
   columns. Foreign keys are checked against the target's scope before the hook runs.
+- Keys declared in the resource's `virtual` (write-only inputs such as a password) are not in `data`:
+  they arrive in `context.virtual` (frozen; a key that was not sent is absent) for `beforeCreate`,
+  `beforeUpdate` and `afterSave`, and are stripped again from what a hook returns, so they never reach
+  Prisma or a response (protocol §19.1).
 - Order on create: FK check → `beforeCreate` → insert → read back inside the scope → `afterSave`.
   Update: load the current record in the scope (404) → FK check → `beforeUpdate` → update → read
   back → `afterSave`.

@@ -9,6 +9,7 @@ import {
   applyFormRules,
   type BulkResponse,
   bulkRequestSchema,
+  checkPasswordConfirmations,
   type FieldErrors,
   type FormRuleNodes,
   filaError,
@@ -18,11 +19,14 @@ import {
   meUserSchema,
   notFoundError,
   type OptionsResponse,
+  omitKeys,
   parseListQuery,
   parseOptionsQuery,
+  passwordConfirmations,
   type RecordId,
   type ResourceAbilities,
   ResourceDefinitionError,
+  splitVirtual,
   validationError,
   walkSchema,
   writeSchemaKeys,
@@ -38,6 +42,7 @@ import {
 import type {
   FilaModuleOptions,
   FilaUser,
+  RelationServerOptions,
   ResourceHookContext,
   ResourceOperation,
   WhereInput,
@@ -60,10 +65,11 @@ import {
   toOption,
   uniqueWhere,
 } from '../query/compile.ts';
+import { relationScopes } from '../relations/relation-scope.ts';
 import { FilaUploadService, type UploadWriteHandle } from '../storage/upload.service.ts';
 import { FILA_REGISTRY } from './constants.ts';
 import type { FilaRegistry, ResourceRuntime } from './registry.ts';
-import { type FilaRequest, filaHttpError, rawQuery } from './request.ts';
+import { type FilaRequest, filaHttpError, rawQuery, requestUser } from './request.ts';
 import {
   delegateOf,
   hookContext,
@@ -204,7 +210,10 @@ export class FilaResourceService implements OnModuleInit {
     if (!parsed.ok) throw filaHttpError(parsed.error);
     // The target's scope (docs/protocol.md §11.2, §18.2): options never list records the user
     // cannot use; for soft-delete targets `?search=` excludes trash while `?ids=` includes it.
-    const scope = await this.scope(target, call, 'options');
+    // A relation options scope (§19.3) narrows (or replaces) what may be picked; `?ids=` labels
+    // the target's scope or the pickable records.
+    const scopes = await this.relationScopes(runtime, relationName, call, 'options');
+    const scope = parsed.value.ids === undefined ? scopes.pickable : scopes.labels;
     const args = compileOptionsQuery(relation, parsed.value, scope, {
       softDeletes: target.whitelist.softDeletes,
     });
@@ -222,14 +231,18 @@ export class FilaResourceService implements OnModuleInit {
     const runtime = this.runtime(name);
     const subject = this.subject(call);
     await authorize(runtime, subject, 'create');
-    const data = await this.validateWrite(runtime, subject, body);
+    // Columns for Prisma; virtual keys (docs/protocol.md §19.1) only for the hooks.
+    const { columns: data, virtual } = splitVirtual(
+      runtime.resource.virtual ?? [],
+      await this.validateWrite(runtime, subject, body),
+    );
     const scope = await this.scope(runtime, call, 'create');
     const uploadHandle = this.uploads?.reserveForWrite(runtime, data, subject.user);
     let result: JsonRecord;
     try {
       result = await this.transaction(async (tx) => {
-        const context = this.hookContext(runtime, call, 'create', tx);
-        await this.checkForeignKeys(runtime, data, call, tx);
+        const context = { ...this.hookContext(runtime, call, 'create', tx), virtual };
+        await this.checkForeignKeys(runtime, data, call, tx, 'create');
         const toWrite = await this.before(runtime, 'beforeCreate', data, context);
         const created = (await delegateOf(tx, runtime).create({
           data: toWrite,
@@ -271,10 +284,13 @@ export class FilaResourceService implements OnModuleInit {
         if (!current) throw notFound(runtime);
         const stored = runtime.serialize(current);
         await authorize(runtime, subject, 'update', stored);
-        const data = await this.validateWrite(runtime, subject, body, stored);
+        const { columns: data, virtual } = splitVirtual(
+          runtime.resource.virtual ?? [],
+          await this.validateWrite(runtime, subject, body, stored),
+        );
         uploadHandle = this.uploads?.reserveForWrite(runtime, data, subject.user, stored);
-        const context = this.hookContext(runtime, call, 'update', tx);
-        await this.checkForeignKeys(runtime, data, call, tx);
+        const context = { ...this.hookContext(runtime, call, 'update', tx), virtual };
+        await this.checkForeignKeys(runtime, data, call, tx, 'update', stored);
         const toWrite = await this.before(runtime, 'beforeUpdate', data, {
           ...context,
           record: stored,
@@ -535,7 +551,18 @@ export class FilaResourceService implements OnModuleInit {
       canWriteField: (field) =>
         !denied.has(field) && (!stored || accepted === undefined || accepted.has(field)),
     });
-    return this.validateBody(schema, { ...outside, ...rules.data }, rules.errors);
+    // Password confirmations whose key is in the schema (docs/protocol.md §19.2): checked on what
+    // the rules left, reported with the other errors, then dropped (never reach hooks or Prisma).
+    const confirmations = checkPasswordConfirmations(
+      passwordConfirmations(nodes, schema),
+      rules.data,
+    );
+    const validated = await this.validateBody(
+      schema,
+      { ...outside, ...rules.data },
+      mergeErrors(rules.errors, confirmations.errors),
+    );
+    return confirmations.drop.length > 0 ? omitKeys(validated, confirmations.drop) : validated;
   }
 
   /** Fields the field policy denies to this user (on this record, on update). */
@@ -645,7 +672,38 @@ export class FilaResourceService implements OnModuleInit {
     if (typeof result !== 'object' || result === null || Array.isArray(result)) {
       throw new Error(`hooks.${name} of "${runtime.name}" must return the data to write`);
     }
-    return result as Row;
+    // A virtual key never reaches Prisma, even if the hook hands it back (docs/protocol.md §19.1).
+    const virtual = runtime.resource.virtual ?? [];
+    return virtual.length > 0 ? omitKeys(result as Row, virtual) : (result as Row);
+  }
+
+  /** The scopes of a `belongsTo` (docs/protocol.md §11.2, §19.3): pickable and labelled records. */
+  private relationScopes(
+    runtime: ResourceRuntime,
+    relationName: string,
+    call: FilaCall,
+    operation: 'options' | 'create' | 'update',
+    record?: JsonRecord,
+  ) {
+    const relation = runtime.whitelist.relations.get(relationName);
+    if (!relation) throw new Error(`Unknown relation "${relationName}" of "${runtime.name}"`);
+    const target = this.runtime(relation.resource);
+    const servers = runtime.server.relations as
+      | Readonly<Record<string, RelationServerOptions<unknown> | undefined>>
+      | undefined;
+    return relationScopes({
+      options: servers && Object.hasOwn(servers, relationName) ? servers[relationName] : undefined,
+      // `options` is the operation that lists the records one may pick as a foreign key, so the
+      // target's scope sees the same operation for options and for the foreign key of a write
+      // (WP1.2 review I1).
+      targetScope: () => this.scope(target, call, 'options'),
+      user: requestUser(call.request),
+      resource: runtime.name,
+      relation: relationName,
+      operation,
+      record,
+      execution: call.execution,
+    });
   }
 
   /** Runs `afterSave`/`beforeDelete`/`afterDelete` if the resource has it. */
@@ -668,6 +726,8 @@ export class FilaResourceService implements OnModuleInit {
     data: Row,
     call: FilaCall,
     tx: unknown,
+    operation: 'create' | 'update',
+    record?: JsonRecord,
   ): Promise<void> {
     const errors: FieldErrors = {};
     for (const relation of runtime.whitelist.relations.values()) {
@@ -684,12 +744,18 @@ export class FilaResourceService implements OnModuleInit {
         );
         continue;
       }
-      // `options` is the operation that lists the records one may pick as a foreign key, so the
-      // target's scope sees the same operation here as in `options/:relation`, not `create`/`update`
-      // of the *parent* (WP1.2 review I1). Soft-deleted targets are rejected with 422 (§18.2).
-      const scope = await this.scope(target, call, 'options');
+      // The records that may be picked through this relation (docs/protocol.md §19.3): the
+      // target's scope for `options` (WP1.2 review I1) and/or the relation's options scope.
+      // Soft-deleted targets are rejected with 422 (§18.2). Outside or missing: the same 422.
+      const { pickable } = await this.relationScopes(
+        runtime,
+        relation.name,
+        call,
+        operation,
+        record,
+      );
       const found = await delegateOf(tx, target).count({
-        where: andWhere(scope, activeWhere(target.whitelist), { id: parsed.data as RecordId }),
+        where: andWhere(pickable, activeWhere(target.whitelist), { id: parsed.data as RecordId }),
       });
       if (found === 0) {
         addFieldError(
@@ -752,6 +818,18 @@ function hasClosures(nodes: FormRuleNodes): boolean {
     closuresByForm.set(nodes, result);
   }
   return result;
+}
+
+/** Both sets of field errors in one (the first set's messages first). */
+function mergeErrors(first: FieldErrors, second: FieldErrors): FieldErrors {
+  if (Object.keys(second).length === 0) return first;
+  const merged: FieldErrors = {};
+  for (const errors of [first, second]) {
+    for (const [path, messages] of Object.entries(errors)) {
+      for (const message of messages) addFieldError(merged, path, message);
+    }
+  }
+  return merged;
 }
 
 /** A schema 422 with the form-rule errors added (rule messages first); other errors unchanged. */

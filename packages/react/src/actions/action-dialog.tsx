@@ -41,6 +41,11 @@ import { toast } from 'sonner';
 import { isFilaHttpError } from '../data/errors.ts';
 import { FormFieldRenderer } from '../form/form-field-renderer.tsx';
 import { createDefaultValues, type FormValues } from '../form/form-values.ts';
+import {
+  emptyPasswordValues,
+  passwordPlan,
+  withConfirmationKeys,
+} from '../form/password-values.ts';
 import { createFormRulesResolver, type FormRulesSnapshot } from '../form/rules-resolver.ts';
 import { useAbilities } from '../panel/abilities.tsx';
 import { formNodeVisibility, resolveClientFormState } from '../schema/form-state.ts';
@@ -323,7 +328,18 @@ function ActionFormDialog({
   const { descriptor, target } = request;
   const virtual = useMemo(() => formResource(resource, definition), [resource, definition]);
   const nodes = virtual.form.schema;
-  const fieldNames = useMemo(() => virtual.form.fields.map((field) => field.name), [virtual]);
+  const passwords = useMemo(
+    () => passwordPlan(virtual.form.fields, nodes, definition.form as AnyResource['input']),
+    [virtual, nodes, definition.form],
+  );
+  const fieldNames = useMemo(
+    () =>
+      withConfirmationKeys(
+        virtual.form.fields.map((field) => field.name),
+        passwords,
+      ),
+    [virtual, passwords],
+  );
   const record = target.kind === 'row' ? (target.record as AnyValues | undefined) : undefined;
   const abilities = useAbilities().forResource(resource.name);
   const can = useMemo(
@@ -342,11 +358,14 @@ function ActionFormDialog({
     } catch {
       // `fillForm` is UI only: a throwing one leaves the defaults.
     }
-    return values;
-  }, [virtual, definition, record, can, fieldNames]);
+    // Passwords and their confirmations are never prefilled (§19.2), not even by `fillForm`.
+    return { ...values, ...emptyPasswordValues(passwords) };
+  }, [virtual, definition, record, can, fieldNames, passwords]);
 
   // The same rule-aware resolver as `ResourceForm` (WP2.4 review F3): a stale invalid value in a
   // hidden or disabled field never blocks the submit; `Required` and `Invalid option` like the server.
+  // Empty passwords are not sent; confirmations are checked, and sent only when the action's form
+  // declares them (the server checks them too, docs/protocol.md §19.2).
   const rulesRef = useRef<FormRulesSnapshot>({ record, can });
   rulesRef.current = { record, can };
   const resolver = useMemo<Resolver<FormValues>>(
@@ -357,8 +376,9 @@ function ActionFormDialog({
         schema: definition.form as ObjectSchema,
         defaultsSchema: definition.form as ObjectSchema,
         read: () => rulesRef.current,
+        passwords,
       }),
-    [nodes, definition.form],
+    [nodes, definition.form, passwords],
   );
   const form = useForm<FormValues>({ resolver, defaultValues });
   const {
@@ -434,6 +454,12 @@ function ActionFormDialog({
           data[field.name] = values[field.name];
         }
       }
+      // A server-checked confirmation goes with its password (the resolver kept it only then).
+      for (const { field, key, server } of passwords.confirmations) {
+        if (server && Object.hasOwn(data, field) && Object.hasOwn(values, key)) {
+          data[key] = values[key];
+        }
+      }
       try {
         await onRun(data);
         setOpen(false);
@@ -458,7 +484,10 @@ function ActionFormDialog({
         const field = stateRef.current.byName.get(leaf.name);
         return field ? field.writable : true;
       });
-      const names = active.map((leaf) => leaf.name);
+      const names = withConfirmationKeys(
+        active.map((leaf) => leaf.name),
+        passwords,
+      );
       if (names.length === 0) return true;
       // The resolver checks zod, `Required` and `Invalid option` of the step's writable fields.
       if (!(await trigger(names))) {
@@ -468,7 +497,7 @@ function ActionFormDialog({
       }
       return true;
     },
-    [getFieldState, revealField, trigger],
+    [getFieldState, passwords, revealField, trigger],
   );
 
   const handleFormSubmit = (event: FormEvent<HTMLFormElement>) => {
@@ -536,6 +565,7 @@ function ActionFormDialog({
         <form
           id={formId}
           noValidate
+          method="post"
           aria-label={title}
           onSubmit={handleFormSubmit}
           className="flex flex-col gap-4"

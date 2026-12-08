@@ -27,6 +27,10 @@ export function defineResourceServer<
     kind: 'resourceServer',
     resource,
     ...(options.scope ? { scope: options.scope } : {}),
+    // Per-relation options scopes (WP2.9), checked at startup (`checkRelationServers`).
+    ...(options.relations === undefined
+      ? {}
+      : { relations: Object.freeze({ ...options.relations }) }),
     ...(options.hooks
       ? {
           // A hook set to `undefined` is a hook that is off: drop the key.

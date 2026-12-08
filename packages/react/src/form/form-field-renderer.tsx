@@ -1,12 +1,14 @@
 'use client';
 
-import type {
-  AnyResource,
-  FieldState,
-  FormField,
-  RecordId,
-  RelationOption,
-  SelectOption,
+import {
+  type AnyResource,
+  confirmationKey,
+  type FieldState,
+  type FormField,
+  type PasswordField,
+  type RecordId,
+  type RelationOption,
+  type SelectOption,
 } from '@fila-ts/core';
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { type Control, Controller } from 'react-hook-form';
@@ -26,6 +28,7 @@ import {
   resolveSelectOptions,
   toDateTimeLocalInput,
 } from './form-values.ts';
+import { PasswordInput } from './password-input.tsx';
 
 const EMPTY_SELECT_SENTINEL = '__fila_empty__';
 
@@ -92,7 +95,7 @@ export function FormFieldRenderer({
     meta.label
   );
 
-  return (
+  const main = (
     <Controller
       name={field.name}
       control={control}
@@ -162,6 +165,77 @@ export function FormFieldRenderer({
               <FieldDescription id={descriptionId}>{field.helperText}</FieldDescription>
             )}
             <FieldError id={errorId} errors={[error]} />
+          </Field>
+        );
+      }}
+    />
+  );
+
+  if (field.type === 'password' && field.confirm) {
+    return (
+      <>
+        {main}
+        <PasswordConfirmationField
+          field={field}
+          control={control}
+          fieldLabel={meta.label}
+          disabled={disabled}
+          required={required}
+        />
+      </>
+    );
+  }
+  return main;
+}
+
+/**
+ * The "repeat the password" input of `confirm` (docs/protocol.md §19.2): its own form value under
+ * the confirmation key, checked on submit (`preparePasswordValues`), never prefilled.
+ */
+function PasswordConfirmationField({
+  field,
+  control,
+  fieldLabel: passwordLabel,
+  disabled,
+  required,
+}: {
+  field: PasswordField;
+  control: Control<FormValues>;
+  fieldLabel: string;
+  disabled: boolean;
+  required: boolean;
+}) {
+  const inputId = useId();
+  const errorId = useId();
+  const key = confirmationKey(field) ?? `${field.name}Confirmation`;
+  const label =
+    (typeof field.confirm === 'object' ? field.confirm.label : undefined) ??
+    `Confirm ${passwordLabel.toLowerCase()}`;
+  return (
+    <Controller
+      name={key}
+      control={control}
+      render={({ field: controlled, fieldState }) => {
+        const invalid = Boolean(fieldState.error);
+        return (
+          <Field data-invalid={invalid || undefined} data-disabled={disabled || undefined}>
+            <FieldLabel htmlFor={inputId}>{label}</FieldLabel>
+            <PasswordInput
+              id={inputId}
+              name={controlled.name}
+              inputRef={controlled.ref}
+              value={controlled.value}
+              onChange={controlled.onChange}
+              onBlur={controlled.onBlur}
+              autoComplete="new-password"
+              revealable={field.revealable !== false}
+              revealLabel={`Show ${label.toLowerCase()}`}
+              disabled={disabled}
+              invalid={invalid}
+              required={required}
+              describedBy={invalid ? errorId : undefined}
+            />
+            <FieldError id={errorId} errors={[fieldState.error]} />
           </Field>
         );
       }}
@@ -386,6 +460,25 @@ function renderControl({
           required={required}
           describedBy={describedBy}
           initialOption={initialRelationOption}
+        />
+      );
+
+    case 'password':
+      return (
+        <PasswordInput
+          id={inputId}
+          name={rhf.name}
+          inputRef={rhf.ref}
+          value={rhf.value}
+          onChange={(next) => rhf.onChange(next)}
+          onBlur={rhf.onBlur}
+          autoComplete={field.autoComplete ?? 'new-password'}
+          revealable={field.revealable !== false}
+          placeholder={field.placeholder}
+          disabled={disabled}
+          invalid={invalid}
+          required={required}
+          describedBy={describedBy}
         />
       );
 

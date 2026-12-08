@@ -30,6 +30,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import type { FieldError, FieldErrors, Resolver } from 'react-hook-form';
 import { type ResolvedClientFormState, resolveClientFormState } from '../schema/form-state.ts';
 import type { FormValues } from './form-values.ts';
+import { NO_PASSWORDS, type PasswordPlan, preparePasswordValues } from './password-values.ts';
 
 /** What the rules read at validation time (refs: a resolver keeps its identity). */
 export interface FormRulesSnapshot {
@@ -49,6 +50,11 @@ export interface FormRulesResolverOptions {
   /** Its `.default()` values count for the rules (`input` on create, `action.form`). */
   readonly defaultsSchema?: ObjectSchema | undefined;
   readonly read: () => FormRulesSnapshot;
+  /**
+   * Password fields and confirmations (docs/protocol.md §19.2): empty passwords are not sent,
+   * confirmations are checked and sent only to a server that checks them.
+   */
+  readonly passwords?: PasswordPlan | undefined;
 }
 
 /** Top-level field of an error path (`items.0.price` → `items`). */
@@ -103,14 +109,19 @@ export function createFormRulesResolver(options: FormRulesResolverOptions): Reso
     const blocked = new Set(
       state.fields.filter((field) => !field.writable).map((field) => field.name),
     );
-    const submitted: FormValues = {};
+    const writable: FormValues = {};
     for (const key of Object.keys(values)) {
-      if (!blocked.has(key)) submitted[key] = values[key];
+      if (!blocked.has(key)) writable[key] = values[key];
     }
+    const prepared = preparePasswordValues(writable, options.passwords ?? NO_PASSWORDS, blocked);
+    const submitted = prepared.values;
     const result = await validate(submitted, context, resolverOptions);
     const errors: Record<string, unknown> = {};
     for (const [path, error] of Object.entries(result.errors)) {
       if (!blocked.has(rootField(path))) errors[path] = error;
+    }
+    for (const [key, message] of Object.entries(prepared.errors)) {
+      errors[key] ??= { type: 'validate', message } satisfies FieldError;
     }
     for (const field of state.fields) {
       if (!field.writable || errors[field.name] !== undefined) continue;

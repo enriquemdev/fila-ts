@@ -11,7 +11,7 @@ import { users } from './users.ts';
 export { customerInput, customers } from './customers.ts';
 export { ORDER_STATUSES, type OrderStatus, orders } from './orders.ts';
 export { products } from './products.ts';
-export { USER_ROLES, users } from './users.ts';
+export { PASSWORD_MAX, PASSWORD_MIN, USER_ROLES, users } from './users.ts';
 
 /** Every example resource, in navigation order. */
 export const exampleResources = [customers, products, orders, users] as const;

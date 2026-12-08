@@ -36,6 +36,9 @@
 | `POST` | `/:resource/bulk/delete` | `{ ids }` | 200 `{ count }` (§10.3) |
 | `GET` | `/:resource/options/:relation` | — (`?search=` o `?ids=1&ids=2`) | 200 `{ data: { value, label }[] }` (§10.4) |
 
+Las claves de `input`/`update` declaradas en `virtual` se validan pero nunca se escriben ni se devuelven
+(§19.1).
+
 Fase 2 (contratos de WP2.0; los implementan las lanes 2.1–2.6, hasta entonces responden 404):
 
 | Método | Ruta | Cuerpo | Respuesta |
@@ -412,6 +415,8 @@ orden de la respuesta no está garantizado; el cliente reordena por id.
 - Respuesta: `{ data: [{ value: id, label }] }` con `label = String(titleAttribute)`; un título `null` o
   vacío se etiqueta `#<id>` (revisión WP1.0 N8).
 - Aplica el `scope` del resource **destino** (§11.2). Parámetros desconocidos, o `search` repetido → 400.
+- El servidor del padre PUEDE declarar un scope propio por relación (`relations.<name>.scope`), que
+  cambia qué registros se ofrecen y qué FK se aceptan (§19.3).
 
 ## 11. Servidor
 
@@ -468,7 +473,8 @@ excepciones:
   **destino**, siempre con `operation: 'options'` (también al validar la clave foránea de un `create` o
   `update` del padre: el scope del destino no distingue "lo crean" de "lo referencian", WP1.2 I1): un id
   fuera de él → 422 en ese campo. Por eso un destino de `belongsTo` DEBE estar registrado
-  en el módulo.
+  en el módulo. Un scope de options por relación (§19.3) se combina con él (`'and'`) o lo sustituye
+  (`'replace'`).
 - **Una clave foránea solo se escribe a través de un `belongsTo` declarado** (estructural, Gate F1 I1): con
   metadata, una clave de `input`/`update` que sea la FK de una relación del modelo sin `belongsTo` que la
   declare es un `ResourceDefinitionError` al arrancar ("declare `belongsTo` o quítela del input"). Así toda
@@ -489,7 +495,8 @@ excepciones:
 
 `beforeCreate(data, ctx)`, `beforeUpdate(data, ctx + record)`, `afterSave(record, ctx)`,
 `beforeDelete(record, ctx)`, `afterDelete(record, ctx)` (los `mutateFormDataBefore*` y `after*` de las
-páginas de Filament). Se ejecutan dentro de la transacción de la escritura, después de validar. Los
+páginas de Filament). Se ejecutan dentro de la transacción de la escritura, después de validar. Los hooks
+de escritura reciben los campos virtuales aparte, en `ctx.virtual` (§19.1). Los
 `before*` de escritura devuelven los datos a escribir y PUEDEN añadir columnas (`createdById`). Lo que un
 hook añade o cambia **no se vuelve a validar**: las claves foráneas (y cualquier otra columna) que un hook
 escribe son responsabilidad del hook, que es código del host de confianza y corre dentro de la transacción;
@@ -1003,3 +1010,175 @@ semántica de Fase 1); abilities `delete`/`deleteAny`.
 `GET /:id` y `GET /:id/relations/:relation` (como padre, §16) admiten también registros en la papelera (la
 view muestra restaurar, borrar definitivamente y sus relation managers); `PATCH`, `DELETE` y las actions
 custom sobre uno en la papelera → 404. Las relaciones embebidas no filtran por papelera.
+
+## 19. Campos virtuales, campo password y scope de options por relación
+
+Contratos: `ResourceDefinition.virtual` y `PasswordField` (`packages/core/src/resource/types.ts`),
+`packages/core/src/resource/virtual.ts` (comprobaciones, separación y confirmaciones),
+`ResourceServerOptions.relations` y el contexto `virtual` de los hooks
+(`packages/nest/src/contracts.ts`). Implementa: **WP2.9** (2026-12-07).
+
+### 19.1 Campos virtuales (solo escritura)
+
+Un **campo virtual** es una clave del `input` (o del `update`) que **no es una columna**: un `password`
+que un hook convierte en `passwordHash`, un `sendWelcomeEmail` que decide un efecto. Se declaran en el
+resource compartido con la lista de sus nombres:
+
+```ts
+defineResource('users', {
+  input: z.object({ name: …, email: …, password: z.string().min(8).max(128).optional() }),
+  virtual: ['password'],
+  …
+});
+```
+
+Decisión de diseño (WP2.9): una **lista en el resource** que nombra claves del `input`, no un segundo
+schema ni un flag del campo del form:
+- el `input` sigue siendo el **único** schema de escritura: las claves virtuales se validan con él
+  (cliente y servidor, mismos mensajes), el `update` derivado (§2) las hace opcionales y sin default
+  (ausente = sin cambios) y las refinements que comparan claves siguen viendo todo el cuerpo;
+- un campo del form es UI (§14.3): un flag en él no cubriría una clave virtual sin campo (un cliente
+  de API) ni un form con layout; y un segundo schema duplicaría la validación;
+- los nombres viajan como literales: el `data` de los hooks se tipa **sin** las claves virtuales
+  (`InferCreateColumns`/`InferUpdateColumns`, una clave virtual es `never`). `context.virtual` se tipa
+  `Readonly<Record<string, unknown>>` y se estrecha con `InferVirtualCreateData<R>`/`…UpdateData<R>`:
+  un contexto tipado por resource rompería la asignabilidad de un servidor tipado a
+  `AnyResourceServer` (el registro de servidores), y los valores ya llegan validados por el schema.
+
+Reglas al arrancar (`ResourceDefinitionError`):
+- cada nombre DEBE ser una clave de `input` o de `update`, válido como campo (§1) y sin repetir;
+- NO PUEDE ser `id`, una clave del `schema` del record, el nombre de una relación ni (con metadata) un
+  campo del modelo de Prisma, columna o relación: un virtual que choca con algo real es un error;
+- NO PUEDE ser un campo `file` (§ WP2.7: sus claves se ligan a una columna) ni un `belongsTo` (una FK
+  es una columna);
+- una clave de `input`/`update` que no es columna y **no** está en `virtual` sigue siendo un error de
+  arranque (§3), como antes.
+
+Como las rutas de lectura, la whitelist (§3), las columnas, filtros, búsqueda, orden, query builder,
+infolist, búsqueda global y relation managers solo admiten claves del `schema` del record, un virtual
+**nunca** es filtrable, ordenable ni buscable, nunca sale en un `select` y nunca es columna ni entrada:
+nombrarlo en un query → 400 `invalid_query` (no está en la whitelist), en la definición → error de
+arranque.
+
+**Escritura** (`POST`, `PATCH`; mismo orden que §12.2):
+1. policy (403) y `policy.fields`: una regla `fields.<virtual>` funciona igual que en una columna (la
+   clave denegada se quita del cuerpo antes de validar, §12.6);
+2. `applyFormRules` (§14.2) y validación con `input`/`update` (422);
+3. confirmaciones de password (§19.2) y **separación**: las claves virtuales presentes en los datos
+   validados salen de `data` y van a `context.virtual` (objeto congelado; `{}` si no hay ninguna). Una
+   clave ausente del cuerpo está **ausente** en `virtual` (`Object.hasOwn`), nunca `undefined`;
+4. hooks dentro de la transacción: `beforeCreate(data, { …, virtual })`,
+   `beforeUpdate(data, { …, record, virtual })` y `afterSave(record, { …, virtual })`. `data` solo trae
+   columnas. Lo que devuelve un `before*` se escribe tras quitarle **otra vez** las claves virtuales:
+   aunque un hook las devuelva (`{ ...data, password }`), nunca llegan a Prisma (tampoco a sus mensajes
+   de error ni a su log);
+5. la respuesta es el record (§2): sin virtuales.
+
+**Nunca se devuelven** por ninguna ruta de lectura: list, get, getMany, options, relation managers,
+búsqueda global, respuesta de una action, `$abilities` (solo nombres de campo con booleanos), el
+cuerpo de un 422 (los mensajes de validación PUEDEN nombrar el campo pero el servidor nunca copia el
+valor enviado; un host que escriba mensajes propios en zod NO DEBE interpolar `input`), el mapeo de
+errores de Prisma (§9; los virtuales no llegan a Prisma) ni el log del servidor (el filtro de
+excepciones registra el error, nunca el cuerpo; de un error de Prisma solo registra el nombre, el código
+y la pila, nunca su mensaje, que puede citar los argumentos de la llamada: revisión WP2.9 N4).
+
+**Actions**: todas las claves del `form` de una action son, por naturaleza, virtuales (no hay columnas):
+llegan solo al handler (`data`) y nunca se devuelven. No se declaran en `virtual`.
+
+### 19.2 Campo `password`
+
+`{ type: 'password', name, autoComplete?, confirm?, revealable? }` en forms de resource y de action. Su
+clave DEBE ser string en el schema (`text`), y en un resource lo normal es que sea virtual.
+
+- Input enmascarado con un botón mostrar/ocultar (`revealable`, por defecto `true`): `type="button"`
+  (nunca envía el form), nombre accesible fijo "Show password" (el de la confirmación, "Show <su label>")
+  y el estado en `aria-pressed`; `aria-controls` apunta al input. Vuelve a enmascarar cuando el form lo
+  vacía (tras guardar o resetear).
+- `autoComplete`: `'new-password'` (por defecto: crear, fijar) o `'current-password'` si se declara.
+- **Nunca se rellena**: en edit el valor inicial es `''` (el record no lo trae) y tras guardar vuelve a
+  `''`; ni el `default` del campo ni un `.default()` de zod lo rellenan en create (se ignoran). Un valor
+  vacío (`''`) no se envía: en edit significa "sin cambios" (§19.1) y en create deja que el schema decida
+  (opcional, o `Required`).
+- **Antes de hidratar** (revisión WP2.9 S1): los `<form>` del panel son `method="post"`, el botón de
+  enviar está deshabilitado y los inputs de password y de confirmación no llevan `name` hasta que React
+  hidrata. Un envío nativo (Enter antes de que carguen los chunks) nunca pone un valor en la URL ni manda
+  el password.
+- **Sin copias en el cliente** (revisión WP2.9 M2): tras guardar, el form quita los passwords y sus
+  confirmaciones de las `variables` de la mutación y la mutación sale de la caché de React Query
+  (`gcTime: 0`).
+- `confirm`: un segundo input que debe coincidir.
+  - `confirm: true` o `{ label? }`: confirmación **solo de cliente**; su valor vive en el form bajo
+    `<name>Confirmation` y nunca se envía.
+  - `confirm: { name: 'passwordConfirmation', label? }` con esa clave **en el schema** (el `input` del
+    resource, declarada en `virtual`, o el `form` de la action): se envía y el servidor la comprueba.
+    Tras validar, si el password está en los datos la confirmación DEBE ser igual (si no, 422
+    `Passwords do not match` en la clave de confirmación, junto con los demás errores); después la
+    clave de confirmación se **quita** siempre: no llega a `virtual`, a los hooks, al handler ni a la base
+    de datos. Si el password no está (ausente en un `PATCH`, o quitado por las reglas o la policy), la
+    confirmación se descarta sin error.
+  - La clave de confirmación no puede ser otro campo del form ni el propio `name` (arranque).
+  - En un resource, si la clave de confirmación es una clave de `input`/`update` (confirmación de
+    servidor) DEBE estar declarada en `virtual`; si no, `ResourceDefinitionError` (revisión WP2.9 M3:
+    una columna real usada como confirmación dejaría de escribirse). Una clave fuera del schema es una
+    confirmación solo de cliente. En una action no aplica: todo su `form` es virtual.
+- El cliente comprueba la coincidencia antes de enviar con el mismo mensaje.
+
+### 19.3 Scope de options por relación
+
+Por defecto (§10.4, §11.2) las options de un `belongsTo` y la FK aceptada en una escritura usan el
+`scope` del resource **destino**. El servidor del resource **padre** PUEDE declarar, por relación, un
+scope propio:
+
+```ts
+defineResourceServer(sales, {
+  relations: {
+    rep: {
+      // `where` de Prisma sobre el modelo destino (como `scope`), o `undefined` (sin restricción).
+      scope: ({ user, operation, record }) => ({ role: { in: ['REP', 'ADMIN', 'SUPER_ADMIN'] } }),
+      targetScope: 'replace', // 'and' (por defecto): además del scope del destino
+    },
+  },
+});
+```
+
+- `scope(ctx)` recibe `{ user, resource, relation, operation, record?, execution }`: `operation` es
+  `'options'` (endpoint de options), `'create'` o `'update'` (comprobación de la FK); `record` es el
+  registro **guardado** del padre en `update` (no los valores nuevos del mismo `PATCH`). En `options`
+  no hay `record` (el endpoint no sabe desde qué registro se pide, revisión WP2.9 N6): un scope que
+  depende del registro del padre debe ser también válido sin él, o el picker del edit ofrecerá ids que
+  el `PATCH` rechaza con 422. El endpoint tampoco distingue el picker de un form del desplegable de un
+  filtro (los dos son `operation: 'options'`). El resultado pasa por `assertWhere` (falla cerrado como un
+  `scope`, §11.2). Es código del servidor: el cliente no puede aportar ni cambiar nada (el query de
+  options sigue siendo solo `search`/`ids`, cualquier otro parámetro → 400) y la respuesta sigue siendo
+  `{ value, label }` del `titleAttribute` (los atributos de la whitelist de la relación).
+- Conjunto **elegible** `P`: `targetScope: 'and'` → scope del destino (`operation: 'options'`, como
+  hoy) AND scope de la relación; `'replace'` → solo el de la relación (el host del padre decide qué
+  registros del destino se pueden elegir desde aquí, p. ej. "todo usuario que haya vendido" aunque el
+  scope de `users` le muestre solo REPs). En los dos casos se excluyen los registros en la papelera
+  (§18.2).
+  - **Cuidado con `'replace'`** (revisión WP2.9 N1): descarta **todo** el scope del destino, también
+    la condición de tenant o de pertenencia que ese scope impone. Un host multi-tenant DEBE repetirla
+    en el scope de la relación (`{ AND: [{ tenantId: user.tenantId }, …] }`). Y con `'replace'` un
+    scope que devuelve `undefined` ofrece **todos** los registros del modelo destino (activos).
+- `?search=` (y la lista sin `search`) devuelve registros de `P`.
+- **Escritura**: una FK de esa relación en `POST`/`PATCH` DEBE estar en `P`; si no — o si no existe —
+  422 en ese campo con el **mismo** mensaje (`The selected <label> does not exist`), así que no es un
+  oráculo de existencia. Se comprueba dentro de la transacción, después de 401 → 404 → 403 y con los
+  demás errores de validación (§12.2). Se comprueba siempre que la FK esté en el cuerpo, aunque no
+  cambie: un registro cuya FK guardada ya no es elegible se puede editar mientras no se reenvíe (el
+  panel solo envía los campos modificados, §2).
+- `?ids=` (etiquetas de valores ya guardados) resuelve los ids que estén en el scope del destino **o**
+  en `P` (con papelera incluida, §18.2): con `'and'` es exactamente el comportamiento anterior; con
+  `'replace'` también resuelve los elegibles fuera del scope del destino (el filtro "Rep" muestra el
+  nombre de un ADMIN que vendió). Con `'replace'` puede etiquetar más que lo que devuelve `search`
+  (registros del scope del destino que no son elegibles, y elegibles en la papelera), pero nunca algo
+  que el usuario no pueda ver ya por otra vía: el scope del destino o el conjunto elegible (revisión
+  WP2.9 N2).
+- **Filtros de la lista del padre** sobre esa relación (`select` con `relation`, o el query builder
+  sobre la FK): sus **opciones** salen del mismo endpoint (`P`); el **valor** del filtro solo pasa el
+  codec del id (§5.1, §11.2: las lecturas por una relación aplican el scope del padre), así que filtrar
+  por un id fuera de `P` solo estrecha filas que el usuario ya ve. Decisión: el scope de options no
+  restringe los valores de filtro.
+- Arranque: cada clave de `relations` DEBE ser una relación `belongsTo` del resource, con `scope`
+  función y `targetScope` `'and'`/`'replace'`; cualquier otra clave → `ResourceDefinitionError`.
+- Las actions no tienen `belongsTo` (§13.1): su handler valida las FKs de su `form` con `tx`.

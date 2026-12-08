@@ -8,9 +8,9 @@ import type {
   ActionHandlerResult,
   AnyResource,
   Bivariant,
-  InferCreateData,
+  InferCreateColumns,
   InferRecord,
-  InferUpdateData,
+  InferUpdateColumns,
   KeysOf,
   MeUser,
   ModelMetadata,
@@ -139,6 +139,24 @@ export interface ResourceHookContext<TUser> extends ResourceContext<TUser> {
 }
 
 /**
+ * Context of the write hooks (`beforeCreate`, `beforeUpdate`, `afterSave`; WP2.9, docs/protocol.md
+ * §19.1): the hook context plus `virtual`, the resource's virtual (non-column) keys present in the
+ * validated body — frozen, never written, never returned (`{}` when there are none). An absent key
+ * is absent (on update: unchanged), never `undefined`.
+ *
+ * `virtual` is typed loosely in `ResourceHooks` on purpose: a type that depends on the resource
+ * would make a typed server stop being assignable to `AnyResourceServer`. Narrow it with
+ * `InferVirtualCreateData<typeof users>` / `InferVirtualUpdateData<…>` from `@fila-ts/core`
+ * (the values were validated by the input schema), or check them with `typeof`.
+ */
+export type ResourceWriteContext<
+  TUser,
+  V = Readonly<Record<string, unknown>>,
+> = ResourceHookContext<TUser> & {
+  readonly virtual: Readonly<V>;
+};
+
+/**
  * Lifecycle hooks (Filament's `mutateFormDataBefore*` and `after*` page hooks). All of them run
  * **inside the transaction of the write**, after validation: throwing aborts the write and rolls
  * everything back (an `HttpException` keeps its status, e.g. 409 `conflict` to veto a delete), so
@@ -147,18 +165,30 @@ export interface ResourceHookContext<TUser> extends ResourceContext<TUser> {
  * to `AnyResourceServer`.
  */
 export interface ResourceHooks<R extends AnyResource, TUser> {
-  /** Validated create input → data for `prisma.<model>.create` (may add columns: `createdById`). */
+  /**
+   * Validated create input → data for `prisma.<model>.create` (may add columns: `createdById`).
+   * `data` holds columns only; the virtual keys are in `context.virtual` (hash a password there).
+   * Virtual keys in the returned object are dropped before Prisma (docs/protocol.md §19.1).
+   */
   beforeCreate?(
-    data: InferCreateData<R>,
-    context: ResourceHookContext<TUser>,
-  ): Awaitable<InferCreateData<R> & ExtraData>;
-  /** Validated (partial) update input → data for `prisma.<model>.update`. `record` is the current one. */
+    data: InferCreateColumns<R>,
+    context: ResourceWriteContext<TUser>,
+  ): Awaitable<InferCreateColumns<R> & ExtraData>;
+  /**
+   * Validated (partial) update input → data for `prisma.<model>.update`. `record` is the current one;
+   * `context.virtual` only has the virtual keys the body sent.
+   */
   beforeUpdate?(
-    data: InferUpdateData<R>,
-    context: ResourceHookContext<TUser> & { readonly record: InferRecord<R> },
-  ): Awaitable<InferUpdateData<R> & ExtraData>;
-  /** After create or update, with the record as the API returns it. */
-  afterSave?(record: InferRecord<R>, context: ResourceHookContext<TUser>): Awaitable<void>;
+    data: InferUpdateColumns<R>,
+    context: ResourceWriteContext<TUser> & {
+      readonly record: InferRecord<R>;
+    },
+  ): Awaitable<InferUpdateColumns<R> & ExtraData>;
+  /**
+   * After create or update, with the record as the API returns it (`operation` tells which) and the
+   * virtual keys of the body in `context.virtual`.
+   */
+  afterSave?(record: InferRecord<R>, context: ResourceWriteContext<TUser>): Awaitable<void>;
   /**
    * Before each delete, single or bulk; throw (e.g. 409 `conflict`) to veto it. `operation` is
    * `'delete'` (`DELETE /:id`), `'bulkDelete'` (`POST /bulk/delete`), or `'forceDelete'` (permanent
@@ -234,8 +264,46 @@ export type ActionHandlers<R extends AnyResource, TUser, TWhere extends object =
   readonly [N in KeysOf<R['actions']>]: ActionHandler<R, R['actions'][N], TUser, TWhere>;
 };
 
+/**
+ * Context of a relation's options scope (WP2.9, docs/protocol.md §19.3): `'options'` on
+ * `GET /:resource/options/:relation`, `'create'`/`'update'` when the foreign key of a write is
+ * checked (`record`: the parent as stored, on update).
+ */
+export interface RelationScopeContext<TUser, Rec = Readonly<Record<string, unknown>>> {
+  readonly user: TUser;
+  /** The parent resource (the one that declares the relation). */
+  readonly resource: string;
+  readonly relation: string;
+  readonly operation: 'options' | 'create' | 'update';
+  readonly record?: Rec;
+  readonly execution: ExecutionContext;
+}
+
+/**
+ * Server options of one `belongsTo` of the resource (WP2.9, docs/protocol.md §19.3): which target
+ * records may be picked through it (options list and foreign keys accepted on write).
+ */
+export interface RelationServerOptions<TUser, Rec = Readonly<Record<string, unknown>>> {
+  /**
+   * A Prisma `where` on the **target** model (or `undefined`: no restriction), checked like a
+   * `scope` (fails closed). Server code only: the client can neither send nor change it.
+   */
+  // Method syntax on purpose (bivariant): a server for a concrete resource stays assignable to
+  // `AnyResourceServer`.
+  scope(context: RelationScopeContext<TUser, Rec>): Awaitable<WhereInput | undefined>;
+  /**
+   * `'and'` (default): the target resource's scope still applies too. `'replace'`: only this scope
+   * decides what may be picked here (trashed records stay excluded).
+   */
+  targetScope?: 'and' | 'replace';
+}
+
 export interface ResourceServerOptions<R extends AnyResource, TUser, TWhere extends object> {
   scope?: ResourceScope<TUser, TWhere>;
+  /** Per-`belongsTo` server options, e.g. an options scope (WP2.9, docs/protocol.md §19.3). */
+  relations?: {
+    readonly [K in KeysOf<R['relations']>]?: RelationServerOptions<TUser, InferRecord<R>>;
+  };
   hooks?: ResourceHooks<R, TUser>;
   /**
    * Who may do what (docs/protocol.md §12; enforced since WP2.1). Evaluated on every request; the

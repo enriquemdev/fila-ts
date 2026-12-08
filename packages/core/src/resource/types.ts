@@ -410,6 +410,25 @@ export interface FileField<N extends string = string, V = AnyValues, Rec = AnyVa
   readonly multiple?: boolean;
 }
 
+/**
+ * Masked password input (WP2.9, docs/protocol.md §19.2) with a show/hide toggle. Never prefilled and
+ * never sent empty: on edit an empty value means "unchanged". Its input key is usually `virtual`.
+ */
+export interface PasswordField<N extends string = string, V = AnyValues, Rec = AnyValues>
+  extends FieldBase<N, V, Rec> {
+  readonly type: 'password';
+  /** Default `'new-password'` (create / set password); `'current-password'` to ask for the current one. */
+  readonly autoComplete?: 'new-password' | 'current-password';
+  /**
+   * A second input that must match. `true` / `{ label }`: checked in the browser only (its value,
+   * under `<name>Confirmation`, is never sent). `{ name }` naming a key of the schema: sent and
+   * checked by the server too, then dropped before hooks, handlers and the database.
+   */
+  readonly confirm?: boolean | { readonly name?: string; readonly label?: string };
+  /** Show the show/hide toggle. Default `true`. */
+  readonly revealable?: boolean;
+}
+
 /** The field types of one field name (each closure typed for that name). */
 type FieldsNamed<N extends string, R extends string, V, Rec> =
   | TextField<N, V, Rec>
@@ -420,7 +439,8 @@ type FieldsNamed<N extends string, R extends string, V, Rec> =
   | ToggleField<N, V, Rec>
   | DateField<N, V, Rec>
   | BelongsToField<N, R, V, Rec>
-  | FileField<N, V, Rec>;
+  | FileField<N, V, Rec>
+  | PasswordField<N, V, Rec>;
 
 /**
  * A form field. Distributes over the names, so `default` and `afterStateUpdated` are typed for the
@@ -537,6 +557,7 @@ export interface ResourceDefinition<
   Id extends IdCodec,
   U extends ObjectSchema,
   Act,
+  V extends string = never,
 > {
   /** Prisma model name (`Customer`). */
   readonly model: string;
@@ -561,6 +582,12 @@ export interface ResourceDefinition<
   readonly input: I;
   /** Update (PATCH) payload. Default: `deriveUpdateSchema(input)`. */
   readonly update?: U;
+  /**
+   * Keys of `input`/`update` that are **not columns** (WP2.9, docs/protocol.md §19.1): validated
+   * like any input, handed to the write hooks as `context.virtual`, never written to the database
+   * and never returned. Default: none.
+   */
+  readonly virtual?: readonly V[];
   readonly relations?: Rel;
   readonly table: TableDefinition<
     NoInfer<PathsOf<S, Rel>>,
@@ -602,6 +629,7 @@ export interface Resource<
   Id extends IdCodec = IdCodec,
   U extends ObjectSchema = ObjectSchema,
   Act extends ActionMap = ActionMap,
+  V extends string = string,
 > {
   readonly name: Name;
   readonly model: string;
@@ -612,6 +640,8 @@ export interface Resource<
   readonly schema: S;
   readonly input: I;
   readonly update: U;
+  /** Non-column input keys (docs/protocol.md §19.1); empty when the resource declares none. */
+  readonly virtual: readonly V[];
   readonly relations: Rel;
   readonly table: ResolvedTable<PathsOf<S, Rel>, SearchPathsOf<S, Rel>, KeysOf<Rel>>;
   /**
@@ -663,6 +693,26 @@ export type InferInput<R extends AnyResource> = z.input<R['input']>;
 export type InferCreateData<R extends AnyResource> = z.output<R['input']>;
 /** Validated update payload. */
 export type InferUpdateData<R extends AnyResource> = z.output<R['update']>;
+/** Names of the virtual (non-column) input keys of a resource (docs/protocol.md §19.1). */
+export type InferVirtualKeys<R extends AnyResource> = R['virtual'][number];
+/**
+ * The virtual keys as absent (`never`) props: intersected with a payload type, they hide the keys
+ * the server moves to `context.virtual`. A plain mapped type over `R['virtual']` (no `Omit`/key
+ * filtering), so hooks of a concrete resource stay assignable to `AnyResourceServer`.
+ */
+type AbsentVirtual<R extends AnyResource> = { readonly [K in InferVirtualKeys<R>]?: never };
+/** Validated create payload without the virtual keys: what `beforeCreate` receives. */
+export type InferCreateColumns<R extends AnyResource> = InferCreateData<R> & AbsentVirtual<R>;
+/** Validated update payload without the virtual keys: what `beforeUpdate` receives. */
+export type InferUpdateColumns<R extends AnyResource> = InferUpdateData<R> & AbsentVirtual<R>;
+/** The virtual keys of a validated create payload (`context.virtual` of create hooks). */
+export type InferVirtualCreateData<R extends AnyResource> = {
+  readonly [K in InferVirtualKeys<R>]?: z.output<R['input']['shape'][K]>;
+};
+/** The virtual keys present in a validated update payload (absent = unchanged). */
+export type InferVirtualUpdateData<R extends AnyResource> = {
+  readonly [K in InferVirtualKeys<R>]?: z.output<R['update']['shape'][K]>;
+};
 /** Primary key type (`number` for `intId()`, `string` for `uuidId()`/`stringId()`). */
 export type InferId<R extends AnyResource> =
   R['id'] extends IdCodec<IdKind, infer T> ? T : RecordId;

@@ -11,6 +11,7 @@
  *   transport stays the CRUD endpoints (`DELETE /:id`, `POST /bulk/delete`) or the action endpoint
  *   (`restore`, `forceDelete`).
  */
+
 import type { z } from 'zod';
 import type { Ability, PolicyCheck } from '../policy/abilities.ts';
 import type { RecordId } from '../protocol/ids.ts';
@@ -33,6 +34,7 @@ import type {
   KeysOf,
   ObjectSchema,
 } from './types.ts';
+import { checkPasswordFields } from './virtual.ts';
 
 export const ACTION_KINDS = ['header', 'row', 'bulk'] as const;
 /**
@@ -560,6 +562,11 @@ export function checkActions(
       if (seen.has(field.name)) issues.push(`${where}.fields: "${field.name}" appears twice`);
       seen.add(field.name);
     }
+    // Password fields (WP2.9, docs/protocol.md §19.2): `confirm` options and its key.
+    const leaves = flattenSchema(fields) as readonly { type: string; name: string }[];
+    issues.push(
+      ...checkPasswordFields(leaves, (index) => `${where}.fields: "${leaves[index]?.name}"`),
+    );
   }
   const lists: [string, readonly string[] | undefined, readonly string[]][] = [
     ['table.headerActions', table.headerActions, BUILTIN_HEADER_ACTIONS],

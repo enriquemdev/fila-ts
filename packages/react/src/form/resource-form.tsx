@@ -48,6 +48,7 @@ import {
 } from '../schema/form-state.ts';
 import { hasSurfaceLayout, isWizardSchema, SchemaRenderer } from '../schema/schema-renderer.tsx';
 import type { SchemaWizardController } from '../schema/schema-wizard.tsx';
+import { useHydrated } from '../theme/use-hydrated.ts';
 import { Button } from '../ui/button.tsx';
 import { buttonVariants } from '../ui/button-variants.ts';
 import { Card, CardContent, CardFooter } from '../ui/card.tsx';
@@ -62,6 +63,7 @@ import {
   recordToFormValues,
   resolveFieldMeta,
 } from './form-values.ts';
+import { passwordPlan, scrubPasswordValues, withConfirmationKeys } from './password-values.ts';
 import {
   createFormRulesResolver,
   type FormRulesSnapshot,
@@ -170,9 +172,30 @@ export function ResourceForm({
   className,
 }: ResourceFormProps) {
   const urls = useFilaUrls();
+  const hydrated = useHydrated();
+  // Password confirmations (§19.2) are form values too: server errors map onto them.
+  const passwords = useMemo(
+    () =>
+      passwordPlan(
+        resource.form.fields,
+        resource.form.schema,
+        action === 'create' ? resource.input : resource.update,
+      ),
+    [action, resource],
+  );
+  const passwordsRef = useRef(passwords);
+  passwordsRef.current = passwords;
+  const scrubVariables = useCallback(
+    (variables: unknown) => scrubPasswordValues(variables, passwordsRef.current),
+    [],
+  );
   const fieldNames = useMemo(
-    () => resource.form.fields.map((field) => field.name),
-    [resource.form.fields],
+    () =>
+      withConfirmationKeys(
+        resource.form.fields.map((field) => field.name),
+        passwords,
+      ),
+    [resource.form.fields, passwords],
   );
   const fieldNameSet = useMemo(() => new Set(fieldNames), [fieldNames]);
   const { setWarnWhen } = useWarnAboutChange();
@@ -198,6 +221,16 @@ export function ResourceForm({
     redirect,
     queryOptions: {
       enabled: action === 'edit' && id !== undefined,
+    },
+    // The form never reads a mutation back from the cache: drop it as soon as it settles, and
+    // scrub password values from its variables before it does (review WP2.9 M2, §19.2).
+    createMutationOptions: {
+      gcTime: 0,
+      onSettled: (_data, _error, variables) => scrubVariables(variables),
+    },
+    updateMutationOptions: {
+      gcTime: 0,
+      onSettled: (_data, _error, variables) => scrubVariables(variables),
     },
     successNotification: (data) => ({
       type: 'success',
@@ -306,8 +339,9 @@ export function ResourceForm({
         schema: action === 'create' ? resource.input : resource.update,
         defaultsSchema: resource.input,
         read: () => rulesRef.current,
+        passwords,
       }),
-    [action, resource],
+    [action, resource, passwords],
   );
 
   // Feed loaded server values via RHF `values` + `keepDirtyValues` + `keepDirty`: establishes
@@ -590,9 +624,12 @@ export function ResourceForm({
   // The resolver checks zod and the rules (`required`, `options`) of the step's writable fields.
   const validateWizardStep = useCallback(
     async (leaves: readonly FormField[]): Promise<boolean> => {
-      const stepNames = leaves
-        .filter((leaf) => clientFormStateRef.current?.byName.get(leaf.name)?.writable !== false)
-        .map((leaf) => leaf.name);
+      const stepNames = withConfirmationKeys(
+        leaves
+          .filter((leaf) => clientFormStateRef.current?.byName.get(leaf.name)?.writable !== false)
+          .map((leaf) => leaf.name),
+        passwords,
+      );
       if (stepNames.length === 0) return true;
       if (await trigger(stepNames)) return true;
       const target = stepNames.find((name) => Boolean(getFieldState(name).error));
@@ -602,7 +639,7 @@ export function ResourceForm({
       }
       return false;
     },
-    [getFieldState, requestReveal, trigger],
+    [getFieldState, passwords, requestReveal, trigger],
   );
 
   /** Runs a field's `afterStateUpdated` after the user changes it (UI only, docs/protocol.md §14.3). */
@@ -750,7 +787,9 @@ export function ResourceForm({
   );
 
   const submitButton = (
-    <Button type="submit" disabled={isLoadingRecord || formLoading || isSubmitting}>
+    // Inert until hydrated: before React's `onSubmit` exists, a native submit would send the
+    // inputs to the browser (docs/protocol.md §19.2, review WP2.9 S1).
+    <Button type="submit" disabled={!hydrated || isLoadingRecord || formLoading || isSubmitting}>
       {(formLoading || isSubmitting) && <Spinner aria-hidden data-icon="inline-start" />}
       {submitLabel}
     </Button>
@@ -820,6 +859,7 @@ export function ResourceForm({
       {surfaceLayout ? (
         <form
           noValidate
+          method="post"
           aria-label={title}
           onSubmit={handleFormSubmit}
           className="flex flex-col gap-6"
@@ -847,7 +887,7 @@ export function ResourceForm({
         </form>
       ) : (
         <Card>
-          <form noValidate aria-label={title} onSubmit={handleFormSubmit}>
+          <form noValidate method="post" aria-label={title} onSubmit={handleFormSubmit}>
             <CardContent className="flex flex-col gap-4 pt-6 pb-4">
               {statusBanners}
               {isLoadingRecord ? (

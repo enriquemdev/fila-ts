@@ -509,6 +509,117 @@ submit); a failure that means the page is stale (403, 404, 409) refreshes the li
 to the button, or to its row when the action removed it. An action modal validates like a resource
 form: a hidden field never blocks the submit.
 
+#### Virtual fields, password fields and relation options scope
+
+Normative rules: [`protocol.md`](protocol.md) §19.
+
+**Virtual (write-only) fields.** A key of `input` that is not a column — a password to hash, a "send
+welcome email" flag — is declared in `virtual`. It is validated by `input` (and by the derived `update`,
+where it is optional: absent means unchanged), handed to the write hooks apart from the column data,
+and never reaches Prisma or any response.
+
+```ts
+// apps/example-resources/src/users.ts
+input: z.object({ name: …, email: …, password: password.optional() }),
+virtual: ['password'],
+```
+
+```ts
+// apps/example-api/src/fila/users.server.ts — the hash column is not in `schema`, so never returned
+export const userHooks: ResourceHooks<typeof users, DemoUser> = {
+  async beforeCreate(data, { virtual }) {
+    // `data` has the columns only; `virtual` the validated virtual keys that were sent.
+    const password = typeof virtual.password === 'string' ? virtual.password : undefined;
+    return password === undefined ? data : { ...data, passwordHash: await hashPassword(password) };
+  },
+  async beforeUpdate(data, { virtual }) { /* same: no `password` key → hash unchanged */ },
+};
+```
+
+- `context.virtual` is a frozen object; a key that was not sent is absent (`Object.hasOwn`). It is
+  typed `Readonly<Record<string, unknown>>`: narrow it with `InferVirtualCreateData<typeof users>`.
+- Whatever a `before*` hook returns is written without its virtual keys, so returning
+  `{ ...data, password }` by mistake never writes or leaks it.
+- A virtual name is never filterable, sortable, searchable or selectable (400), and `policy.fields`
+  rules work on it as on a column. An undeclared non-column input key is still a startup error, and a
+  virtual name that is a column, a relation, a record key or `id` is one too.
+- The hash itself must stay out of `schema` and `input` (see "`users` in production" below).
+- The demo hashes inside the write transaction (in `beforeCreate`/`beforeUpdate`): the connection is
+  held for the hash (~100 ms or more at these parameters) and a write that then fails, e.g. on a
+  duplicate email, has paid for it. Fine for an admin panel; for heavy write traffic, hash before the
+  request reaches the CRUD.
+- Hashing: prefer your auth module's own function. The demo's `passwords.ts` is a reasonable
+  starting point if you have none: scrypt with the OWASP minimum (N=2^17, r=8, p=1, `maxmem` raised
+  to fit), a random 16-byte salt, the parameters stored in the hash (`scrypt$N$r$p$salt$key`, so the
+  cost can be raised without breaking old hashes), and a `verifyPassword` that parses the stored
+  value strictly and returns `false` for anything malformed or out of range before a constant-time
+  comparison of equal-length keys.
+
+**Password fields.** `{ type: 'password', name, confirm?, autoComplete?, revealable? }`, in resource
+forms and action forms: a masked input with a show/hide button (`type="button"`, `aria-pressed`), never
+prefilled (edit starts empty and empties again after saving; `default`s are ignored), and an empty
+value is not sent. Until the page hydrates the form is inert (`method="post"`, submit disabled,
+password inputs without `name`), and after a save no copy stays in the React Query mutation cache.
+
+- `confirm: true` (or `{ label }`): a second input checked in the browser; its value
+  (`<name>Confirmation`) is never sent.
+- `confirm: { name: 'passwordConfirmation' }` with that key in the schema: sent, checked by the server
+  too (422 `Passwords do not match` under the confirmation key), then dropped before hooks, handlers
+  and the database. In a resource the confirmation key must then be declared in `virtual` too
+  (startup error otherwise). The "Set password" row action of `users` does this:
+
+```ts
+setPassword: action({
+  kind: 'row',
+  label: 'Set password',
+  icon: 'key',
+  form: z.object({ password, passwordConfirmation: z.string().optional() }),
+  fields: [{
+    type: 'password',
+    name: 'password',
+    label: 'New password',
+    confirm: { name: 'passwordConfirmation', label: 'Confirm new password' },
+  }],
+}),
+// API: setPassword: async ({ tx, record, data }) =>
+//   tx.user.update({ where: { id: record.id }, data: { passwordHash: await hashPassword(data.password) } })
+```
+
+**Relation options scope.** By default a `belongsTo` offers, and accepts on write, the records of the
+target resource's own `scope`. The parent's server can narrow (or replace) that per relation:
+
+```ts
+// apps/example-api/src/fila/fila.config.ts — no new orders for undeliverable customers
+defineResourceServer(orders, {
+  policy: orderPolicy,
+  actions: orderActions,
+  relations: {
+    customer: {
+      scope: ({ user, operation, record }) => ({ NOT: { email: { endsWith: '.invalid' } } }),
+      // targetScope: 'replace', // offer these INSTEAD of the target's scope (default 'and')
+    },
+  },
+});
+```
+
+- `scope` gets `{ user, resource, relation, operation: 'options' | 'create' | 'update', record? }`
+  (`record` is the stored parent on update) and returns a Prisma `where` on the target model, or
+  `undefined`. It is server code; the client cannot widen it (unknown query params → 400).
+- `?search=` of `options/:relation` offers only the pickable records; sending another id on
+  create/update is a 422 under the foreign key with the same message as a nonexistent id.
+- `targetScope: 'replace'` drops the target's scope entirely, **tenancy included**: repeat your
+  tenant condition in the relation scope (`{ AND: [{ tenantId: user.tenantId }, …] }`). With
+  `'replace'`, a scope that returns `undefined` offers every (non-trashed) record of the target model.
+- `?ids=` still labels stored values (an old order keeps showing its customer's name): it resolves
+  ids in the target's scope or in the pickable set, so with `'replace'` it can label records that
+  `?search=` would not offer, never records the user cannot see otherwise. List filters are not
+  restricted by the options scope: they only narrow rows the user already sees.
+- On `options` the scope gets no `record` (the endpoint does not know which record the picker is
+  for); on `update` it gets the **stored** record, not the new values of that `PATCH`. A scope that
+  depends on the parent record must also make sense without it, or the edit picker offers ids the
+  save then rejects.
+- The check runs whenever the foreign key is in the body; the edit form only sends changed fields.
+
 ### 3. Register it — one line
 
 ```ts
@@ -531,11 +642,12 @@ defineResourceServer<typeof users, AppUser, Prisma.UserWhereInput>(users, {
 > **`users` in production — what the demo leaves open.** `users` is a demo: the API is open
 > (`getUser: () => DEMO_USER`) and `role` is a normal editable field. Before copying it into a real app:
 >
-> - **Never put credentials in the resource.** `passwordHash`, tokens, API keys and reset codes must
->   not appear in `schema` (it is the `select`, so they would be returned), in `input` (they would be
->   writable through `POST`/`PATCH`), in table columns, filters or `search`. Fields that are in none of
->   them stay out of the response and cannot be written, filtered or sorted by: keep it that way, and
->   handle passwords in your auth module, not through the generic CRUD.
+> - **Never put stored credentials in the resource.** `passwordHash`, tokens, API keys and reset codes
+>   must not appear in `schema` (it is the `select`, so they would be returned), in `input` (they would
+>   be writable through `POST`/`PATCH`), in table columns, filters or `search`. Fields that are in none
+>   of them stay out of the response and cannot be written, filtered or sorted by: keep it that way. To
+>   set a password from the panel, accept a **virtual** `password` and hash it in a hook (above), as the
+>   demo does; login, rate limiting and resets still belong to your auth module.
 > - **`role` is a privilege.** As written, any caller of `PATCH /users/:id` can make themselves
 >   `admin`. Leave `role` out of `input`, or guard it with a field policy
 >   (`policy: { …, fields: { role: (user) => user.role === 'admin' } }`), and block self-delete and
@@ -553,10 +665,14 @@ defineResourceServer<typeof users, AppUser, Prisma.UserWhereInput>(users, {
 - `apps/example-api/test/users.e2e-spec.ts`: the generated endpoints against Postgres.
 - `apps/example-web/e2e/admin-smoke.spec.ts`: list, create, search, edit and delete through the panel,
   one entry per resource.
+- `apps/example-api/test/fila-virtual-fields.e2e-spec.ts` and `fila-relation-scope.e2e-spec.ts`: the
+  virtual password never comes back (any read path, errors, logs) and the options scope cannot be
+  bypassed; `apps/example-web/e2e/passwords.spec.ts`: the same through the panel.
 
 ### Cost
 
-`users` is 51 lines in one file plus 2 changed lines in `index.ts`; no migration, no API code, no
-route files. For comparison: `customers` 67, `products` 73, `orders` 98 lines (with a `belongsTo`
+`users` was 51 lines in one file plus 2 changed lines in `index.ts`; no migration, no API code, no
+route files. WP2.9 grew it to 101 lines (a virtual password and the "Set password" action), plus the
+API's hashing hooks (`users.server.ts`, `passwords.ts`) and one migration for `passwordHash`. For comparison: `customers` 67, `products` 73, `orders` 98 lines (with a `belongsTo`
 and a relation filter). What repeats across the four, and what the Fase 3 DSL should remove, is in
 [`PLAN.md` §6](PLAN.md#patrones-repetidos-en-fase-1--candidatos-a-dsl).

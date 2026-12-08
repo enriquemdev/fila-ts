@@ -11,6 +11,7 @@ import {
   type FormField,
   fieldLabel,
   formContext,
+  passwordConfirmations,
   type RelationOption,
   type SelectField,
   type SelectOption,
@@ -163,6 +164,8 @@ export function createDefaultValues(
     if (prefill && Object.hasOwn(prefill, field.name) && prefill[field.name] !== undefined) {
       continue;
     }
+    // A password is never prefilled, not even by its own `default` (§19.2, review WP2.9 N3).
+    if (field.type === 'password') continue;
     const initial: unknown = field.default;
     if (initial === undefined) continue;
     let value: unknown = initial;
@@ -182,7 +185,7 @@ function baseDefaultValues(resource: AnyResource): FormValues {
   const values: FormValues = {};
   for (const field of resource.form.fields) {
     const meta = resolveFieldMeta(resource, field);
-    if (meta.hasDefault) {
+    if (meta.hasDefault && field.type !== 'password') {
       values[field.name] = meta.defaultValue;
       continue;
     }
@@ -210,7 +213,19 @@ function baseDefaultValues(resource: AnyResource): FormValues {
       case 'file':
         values[field.name] = field.multiple ? [] : meta.info.nullable ? null : '';
         break;
+      case 'password':
+        values[field.name] = '';
+        break;
     }
+  }
+  return withEmptyConfirmations(resource, values);
+}
+
+/** Confirmation inputs of `password` fields start empty (docs/protocol.md §19.2). */
+function withEmptyConfirmations(resource: AnyResource, values: FormValues): FormValues {
+  if (!resource.form.fields.some((field) => field.type === 'password')) return values;
+  for (const { key } of passwordConfirmations(resource.form.schema, resource.input)) {
+    values[key] = '';
   }
   return values;
 }
@@ -270,9 +285,13 @@ export function recordToFormValues(
             typeof raw === 'string' && raw.length > 0 ? raw : meta.info.nullable ? null : '';
         }
         break;
+      case 'password':
+        // Never prefilled, whatever the record has (§19.2).
+        values[field.name] = '';
+        break;
     }
   }
-  return values;
+  return withEmptyConfirmations(resource, values);
 }
 
 /**
@@ -291,6 +310,17 @@ export function pickDirtyPatch(
     if (!dirtyFields[field.name]) continue;
     if (Object.hasOwn(values, field.name)) {
       patch[field.name] = values[field.name];
+    }
+  }
+  // A server-checked password confirmation goes with its password (§19.2).
+  if (resource.form.fields.some((field) => field.type === 'password')) {
+    for (const { field, key, server } of passwordConfirmations(
+      resource.form.schema,
+      resource.update,
+    )) {
+      if (server && Object.hasOwn(patch, field) && Object.hasOwn(values, key)) {
+        patch[key] = values[key];
+      }
     }
   }
   return patch;
