@@ -252,6 +252,56 @@ describe('evaluateResourceAbilities / evaluateRecordAbilities', () => {
     expect(closedAbilities.update).toBe(false);
     expect(closedAbilities.actions.close).toBe(false);
   });
+
+  it('combines the policy with the trash state: trashed → no update/delete/actions, active → no restore/forceDelete (WP2.6 M1)', async () => {
+    const calls: string[] = [];
+    const spy: Policy = {
+      before: (_user, check) => {
+        calls.push(check);
+        return true;
+      },
+    };
+    const trashed = { ...open, deletedAt: '2026-02-01T00:00:00.000Z' };
+    const inTrash = await evaluateRecordAbilities(spy, admin, trashed, {
+      softDeletes: true,
+      trashed: true,
+      actions: ['close'],
+      isActionVisible: () => true,
+    });
+    expect(inTrash).toEqual({
+      view: true,
+      update: false,
+      delete: false,
+      restore: true,
+      forceDelete: true,
+      actions: { close: false },
+    });
+    // The rules that cannot apply are not called.
+    expect(calls).toEqual(['view', 'restore', 'forceDelete']);
+
+    calls.length = 0;
+    const active = await evaluateRecordAbilities(spy, admin, open, {
+      softDeletes: true,
+      trashed: false,
+      actions: ['close'],
+      isActionVisible: (_name, can) => can('update') && !can('restore'),
+    });
+    expect(active).toEqual({
+      view: true,
+      update: true,
+      delete: true,
+      restore: false,
+      forceDelete: false,
+      actions: { close: true },
+    });
+    expect(calls).toEqual(['view', 'update', 'delete', 'action.close']);
+
+    // Unknown state (`trashed` omitted) or no soft deletes: the policy alone, as before.
+    const unknown = await evaluateRecordAbilities(spy, admin, open, { softDeletes: true });
+    expect(unknown).toMatchObject({ update: true, delete: true, restore: true, forceDelete: true });
+    const plain = await evaluateRecordAbilities(spy, admin, open, { trashed: true });
+    expect(plain).toEqual({ view: true, update: true, delete: true, actions: {} });
+  });
 });
 
 describe('client helpers', () => {

@@ -258,13 +258,17 @@ describe('Soft deletes (WP2.6, §18)', () => {
         'afterDelete:delete:1',
       ]);
 
-      // §18.5: GET /:id works on trashed record with $abilities including restore/forceDelete + fields.
+      // §18.5: GET /:id works on trashed record with $abilities including restore/forceDelete + fields;
+      // §12.4: update, delete and row actions are false in the trash (they would be 404).
       const got = await as('admin').get(`${CUSTOMERS}/1`).expect(200);
       expect(got.body.deletedAt).toEqual(expect.any(String));
       expect(got.body.$abilities).toMatchObject({
         view: true,
+        update: false,
+        delete: false,
         restore: true,
         forceDelete: true,
+        actions: { touch: false },
         fields: {},
       });
 
@@ -359,7 +363,8 @@ describe('Soft deletes (WP2.6, §18)', () => {
       expect(res.body.record).toMatchObject({
         id: 3,
         deletedAt: null,
-        $abilities: { view: true, restore: true, forceDelete: true, fields: {} },
+        // Active again: update/delete per policy, restore/forceDelete false (§12.4).
+        $abilities: { view: true, update: true, restore: false, forceDelete: false, fields: {} },
       });
       expect(events).toEqual([
         'scope:restore:admin',
@@ -417,6 +422,35 @@ describe('Soft deletes (WP2.6, §18)', () => {
       } finally {
         await prisma.$executeRawUnsafe('DROP INDEX IF EXISTS "Customer_active_phone_idx"');
       }
+    });
+
+    it('the example email index is partial: a trashed customer frees its email, restoring the old one is 422 on email (review WP2.6 M4)', async () => {
+      const ada = await prisma.customer.findUniqueOrThrow({ where: { id: 1 } });
+      await as('admin').delete(`${CUSTOMERS}/1`).expect(200);
+      // A new active customer may take the email of a trashed one…
+      const created = await as('admin')
+        .post(CUSTOMERS)
+        .send({ name: 'Ada Again', email: ada.email })
+        .expect(201);
+      // …and a second active one may not (the index still covers active rows).
+      const duplicate = await as('admin')
+        .post(CUSTOMERS)
+        .send({ name: 'Ada Thrice', email: ada.email })
+        .expect(422);
+      expect(duplicate.body).toMatchObject({
+        code: 'unique',
+        errors: { email: expect.any(Array) },
+      });
+      // Restoring the trashed one collides with the active one: P2002 → 422 on `email`.
+      const restored = await as('admin')
+        .post(`${CUSTOMERS}/actions/restore`)
+        .send({ id: 1 })
+        .expect(422);
+      expect(restored.body).toMatchObject({ code: 'unique', errors: { email: expect.any(Array) } });
+      expect((await prisma.customer.findUnique({ where: { id: 1 } }))?.deletedAt).not.toBeNull();
+      // Once the new one is gone for good, the restore goes through.
+      await prisma.customer.delete({ where: { id: created.body.id } });
+      await as('admin').post(`${CUSTOMERS}/actions/restore`).send({ id: 1 }).expect(200);
     });
 
     it('row & bulk forceDelete permanently remove trashed rows, run hooks with operation "forceDelete", and map P2003 → 409', async () => {

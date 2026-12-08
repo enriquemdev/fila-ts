@@ -233,7 +233,9 @@ export {
   type FilaRoute,
   type FilaUrls,
   normalizeBasePath,
+  RETURN_TO_PARAM,
   resolveFilaRoute,
+  resolveReturnPath,
   routeKey,
 } from './routing/routes.ts';
 // ── Schema layouts (WP2.3): shared SchemaNode renderer for forms, infolists and action modals ───

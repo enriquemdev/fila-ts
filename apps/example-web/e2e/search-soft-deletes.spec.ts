@@ -112,3 +112,28 @@ test('find a customer with Cmd+K, delete it, see it in the trash and restore it'
   await expect(page.getByRole('option', { name: new RegExp(customerName) })).toBeVisible();
   await page.keyboard.press('Escape');
 });
+
+test('a trashed customer cannot be edited: its Edit page is closed and its View offers only restore', async ({
+  page,
+  request,
+}) => {
+  expect(customerId).toBeDefined();
+  const trashed = await request.delete(`${API_URL}/customers/${customerId}`);
+  expect(trashed.status()).toBe(200);
+  try {
+    // The record's abilities follow the trash (§12.4): no update, no delete, restore allowed.
+    const record = await (await request.get(`${API_URL}/customers/${customerId}`)).json();
+    expect(record.$abilities).toMatchObject({ update: false, delete: false, restore: true });
+
+    await page.goto(`/admin/customers/${customerId}/edit`);
+    await expect(page.getByRole('heading', { name: 'Not allowed' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Save' })).toHaveCount(0);
+
+    await page.goto(`/admin/customers/${customerId}`);
+    await expect(page.getByRole('heading', { name: customerName })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Restore' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Edit' })).toHaveCount(0);
+  } finally {
+    await request.post(`${API_URL}/customers/actions/restore`, { data: { id: customerId } });
+  }
+});

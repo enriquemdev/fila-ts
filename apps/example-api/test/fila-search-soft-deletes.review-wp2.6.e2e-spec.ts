@@ -142,6 +142,10 @@ describe('Review WP2.6: global search and soft deletes', () => {
           .send({ ids: [1, 3] })
           .expect(422);
         expect(res.body.code).toBe('unique');
+        // Under `_form`, not a field (N8, fixed in wp/2.15): a bulk has no form to point at.
+        expect(res.body.errors).toEqual({
+          _form: [expect.stringContaining('Nothing was restored')],
+        });
         expect(await trashedIds()).toEqual([1, 3]);
       } finally {
         await prisma.$executeRawUnsafe('DROP INDEX IF EXISTS "Customer_review_phone_idx"');
@@ -197,11 +201,10 @@ describe('Review WP2.6: global search and soft deletes', () => {
   });
 
   describe('§12.4 `$abilities` of trashed and active records', () => {
-    // Finding M1 of docs/reviews/wp2.6.md: the abilities are the policy alone, so a trashed record
-    // reports `update`/`delete` true (PATCH/DELETE answer 404, §18.5) and an active one reports
-    // `restore`/`forceDelete` true (both 404). The panel hides the buttons with `appliesTo`, but the
-    // edit route (gated on `$abilities.update`) still opens for a trashed record.
-    it.fails('a trashed record reports update/delete false; an active one restore/forceDelete false', async () => {
+    // Finding M1 of docs/reviews/wp2.6.md (fixed in wp/2.15): the abilities combine the policy with
+    // the trash state, so a trashed record reports `update`/`delete` false (PATCH/DELETE answer
+    // 404, §18.5) and an active one `restore`/`forceDelete` false (both 404).
+    it('a trashed record reports update/delete false; an active one restore/forceDelete false', async () => {
       await trash([1]);
       const trashed = await as('admin').get(`${CUSTOMERS}/1`).expect(200);
       expect(trashed.body[ABILITIES_KEY]).toMatchObject({ update: false, delete: false });

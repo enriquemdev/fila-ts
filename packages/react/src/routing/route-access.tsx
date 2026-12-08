@@ -2,11 +2,17 @@
 
 /**
  * Which panel pages the user may open (WP2.1): the list needs `viewAny`, create needs `create`
- * (from `GET /_me`), edit needs the record's `$abilities.update`. Advisory only — the server answers
- * 403 to the requests anyway — and optimistic while unknown (see `useAbilities`), so a page renders
- * until the abilities that deny it arrive.
+ * (from `GET /_me`), edit needs the record's `$abilities.update` and a record that is not in the
+ * trash (docs/protocol.md §18.5: a trashed record cannot be saved). Advisory only — the server
+ * answers 403/404 to the requests anyway — and optimistic while unknown (see `useAbilities`), so a
+ * page renders until the abilities that deny it arrive.
  */
-import { getRecordAbilities, type RecordId } from '@fila-ts/core';
+import {
+  type AnyResource,
+  getRecordAbilities,
+  isTrashedRecord,
+  type RecordId,
+} from '@fila-ts/core';
 import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useSyncExternalStore } from 'react';
 import { PageHeader } from '../layout/page-header.tsx';
@@ -21,7 +27,7 @@ export function useRouteAccess(route: FilaRoute): 'allowed' | 'forbidden' {
   const abilities = useAbilities();
   const resource = route.page === 'not-found' || route.page === 'home' ? undefined : route.resource;
   const recordId = route.page === 'edit' ? route.id : undefined;
-  const update = useCachedRecordAbility(resource?.name, recordId, 'update');
+  const update = useCachedRecordAbility(resource, recordId, 'update');
   switch (route.page) {
     case 'list':
       return abilities.allows(route.resource.name, 'viewAny') ? 'allowed' : 'forbidden';
@@ -37,13 +43,16 @@ export function useRouteAccess(route: FilaRoute): 'allowed' | 'forbidden' {
 /**
  * A record ability from the record the page itself loaded (Refine's `getOne` query of that record
  * in the panel's QueryClient: `['data', provider, resource, 'one', id, …]`), without another
- * request. `undefined` until the record (with its `$abilities`) is in the cache.
+ * request. `undefined` until the record (with its `$abilities`) is in the cache. `update` and
+ * `delete` are `false` for a record in the trash whatever its `$abilities` say (a server older than
+ * the trash-aware abilities of §12.4 reports them from the policy alone).
  */
 function useCachedRecordAbility(
-  resource: string | undefined,
+  resourceDefinition: AnyResource | undefined,
   id: RecordId | undefined,
   ability: 'view' | 'update' | 'delete',
 ): boolean | undefined {
+  const resource = resourceDefinition?.name;
   const cache = useQueryClient().getQueryCache();
   const subscribe = useCallback(
     (onChange: () => void) =>
@@ -70,11 +79,18 @@ function useCachedRecordAbility(
       const [scope, , name, action, queryId] = query.queryKey;
       if (scope !== 'data' || name !== resource || action !== 'one' || queryId !== key) continue;
       const record = (query.state.data as { data?: unknown } | undefined)?.data;
+      if (
+        ability !== 'view' &&
+        resourceDefinition !== undefined &&
+        isTrashedRecord(resourceDefinition, record)
+      ) {
+        return false;
+      }
       const value = getRecordAbilities(record)?.[ability];
       if (value !== undefined) return value;
     }
     return undefined;
-  }, [cache, resource, id, ability]);
+  }, [cache, resource, resourceDefinition, id, ability]);
   return useSyncExternalStore(subscribe, read, () => undefined);
 }
 

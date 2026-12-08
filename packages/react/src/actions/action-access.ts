@@ -14,6 +14,7 @@ import {
   getRecordAbilities,
   isActionVisible,
   isRecordAbility,
+  isTrashedRecord,
   type RecordAbilities,
   type ResourceAbilities,
 } from '@fila-ts/core';
@@ -53,10 +54,7 @@ export function isBulkActionAllowed(
 
 /** Whether a record is in the trash (only resources with soft deletes have one). */
 export function isTrashed(resource: AnyResource, record: unknown): boolean {
-  const field = resource.softDeletes?.field;
-  if (field === undefined || typeof record !== 'object' || record === null) return false;
-  const value = (record as Record<string, unknown>)[field];
-  return value !== null && value !== undefined;
+  return isTrashedRecord(resource, record);
 }
 
 function appliesTo(descriptor: ActionDescriptor, resource: AnyResource, record: unknown): boolean {

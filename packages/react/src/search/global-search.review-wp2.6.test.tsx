@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 /**
  * Review WP2.6 (docs/reviews/wp2.6.md): Cmd+K palette accessibility and stale-result findings.
- * `it.fails` = a finding that still reproduces; it flips to a plain `it` when fixed.
+ * `it.fails` = a finding that still reproduces; it flips to a plain `it` when fixed (all fixed in
+ * wp/2.15).
  */
 import { type AnyResource, defineResource } from '@fila-ts/core';
 import { render, screen } from '@testing-library/react';
@@ -119,7 +120,7 @@ describe('GlobalSearch review WP2.6', () => {
     expect(results.violations.map((v) => v.id)).toEqual([]);
   });
 
-  it.fails('keeps listbox options out of the Tab order (combobox pattern: focus stays on the input)', async () => {
+  it('keeps listbox options out of the Tab order (combobox pattern: focus stays on the input)', async () => {
     const user = userEvent.setup({ pointerEventsCheck: 0 });
     renderSearch();
     await user.click(await screen.findByRole('button', { name: 'Search' }));
@@ -129,7 +130,7 @@ describe('GlobalSearch review WP2.6', () => {
     for (const option of options) expect(option.tabIndex).toBe(-1);
   });
 
-  it.fails('Enter does not open a result of the previous query while the new one is debouncing', async () => {
+  it('Enter does not open a result of the previous query while the new one is debouncing', async () => {
     const user = userEvent.setup({ pointerEventsCheck: 0 });
     renderSearch();
     await user.click(await screen.findByRole('button', { name: 'Search' }));

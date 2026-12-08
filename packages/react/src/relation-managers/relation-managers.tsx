@@ -9,8 +9,11 @@
  *   delete, custom and bulk actions while keeping record view links.
  * - Read-only on every page (View and Edit, with no record links at all) when the target has
  *   `controller: false` (absent from `FilaPanel.resources` or omitted by a loaded `GET /_me`).
+ * - Read-only on every page when the parent is in the trash (`readOnly`: nothing can be written
+ *   under it, docs/protocol.md §18.5).
  * - Hidden when a loaded `GET /_me` denies `viewAny` on the target resource.
- * - "Create" opens the target's create page with `?<foreignKey>=<id>` prefilled.
+ * - "Create" opens the target's create page with `?<foreignKey>=<id>` prefilled and
+ *   `&returnTo=<parent page>`, so saving (or cancelling) comes back to the parent.
  */
 import {
   type AnyResource,
@@ -25,7 +28,7 @@ import { useId } from 'react';
 import { ResourceListActions } from '../actions/action-buttons.tsx';
 import { useAbilities } from '../panel/abilities.tsx';
 import { useFilaPanel } from '../panel/context.ts';
-import type { FilaUrls } from '../routing/routes.ts';
+import { type FilaUrls, RETURN_TO_PARAM } from '../routing/routes.ts';
 import { DEFAULT_TABLE_LOCALE } from '../table/format.ts';
 import { ResourceTable } from '../table/resource-table.tsx';
 
@@ -38,15 +41,21 @@ export interface ResolvedRelationManager {
   readonly readOnlyOnView: boolean;
 }
 
-/** Builds the target's create URL with the parent's foreign key prefilled (`?<fk>=<id>`, §16). */
+/**
+ * Builds the target's create URL with the parent's foreign key prefilled (`?<fk>=<id>`, §16) and,
+ * when given, the parent page to return to after saving (`&returnTo=<path>`, see
+ * `resolveReturnPath`).
+ */
 export function relationCreateHref(
   urls: Pick<FilaUrls, 'create'>,
   parent: AnyResource,
   id: RecordId,
   target: AnyResource,
   foreignKey: string,
+  returnTo?: string,
 ): string {
   const params = new URLSearchParams([[foreignKey, parent.id.format(id)]]);
+  if (returnTo !== undefined) params.set(RETURN_TO_PARAM, returnTo);
   return `${urls.create(target)}?${params.toString()}`;
 }
 
@@ -101,6 +110,11 @@ export interface RelationManagerTableProps {
   readonly manager: HasManyRelation;
   /** Which parent page hosts this table (`'view'` or `'edit'`). */
   readonly page: RelationManagerPage;
+  /**
+   * Force read-only (no create, edit or actions; record view links kept), e.g. for a parent in the
+   * trash. Default `false`.
+   */
+  readonly readOnly?: boolean;
   /** Locale for numbers, money and dates (`Intl`). Default `'en-US'`. */
   readonly locale?: string;
   readonly className?: string;
@@ -113,6 +127,7 @@ export function RelationManagerTable({
   name,
   manager,
   page,
+  readOnly: forceReadOnly = false,
   locale = DEFAULT_TABLE_LOCALE,
   className,
 }: RelationManagerTableProps) {
@@ -148,12 +163,21 @@ export function RelationManagerTable({
     targetInPanel &&
     !(abilities.status === 'ready' && abilities.forResource(target.name) === undefined);
 
-  const readOnly = !targetHasController || (page === 'view' && (manager.readOnlyOnView ?? true));
+  const readOnly =
+    forceReadOnly || !targetHasController || (page === 'view' && (manager.readOnlyOnView ?? true));
   const disableRecordLinks = !targetHasController;
   const listPath = relationManagerPath(resource.name, resource.id.format(id), name);
+  // After saving the new child, come back to this parent page (review WP2.5 M1).
   const createHref = readOnly
     ? undefined
-    : relationCreateHref(panel.urls, resource, id, target, inverse.foreignKey);
+    : relationCreateHref(
+        panel.urls,
+        resource,
+        id,
+        target,
+        inverse.foreignKey,
+        page === 'edit' ? panel.urls.edit(resource, id) : panel.urls.show(resource, id),
+      );
   const heading = manager.label ?? target.pluralLabel;
 
   return (
@@ -194,6 +218,8 @@ export interface ResourceRelationManagersProps {
   readonly resource: AnyResource;
   readonly id: RecordId;
   readonly page: RelationManagerPage;
+  /** Every manager read-only (e.g. the parent is in the trash). Default `false`. */
+  readonly readOnly?: boolean;
   readonly locale?: string;
   readonly className?: string;
 }
@@ -203,6 +229,7 @@ export function ResourceRelationManagers({
   resource,
   id,
   page,
+  readOnly = false,
   locale = DEFAULT_TABLE_LOCALE,
   className,
 }: ResourceRelationManagersProps) {
@@ -218,6 +245,7 @@ export function ResourceRelationManagers({
           name={entry.name}
           manager={entry.manager}
           page={page}
+          readOnly={readOnly}
           locale={locale}
         />
       ))}

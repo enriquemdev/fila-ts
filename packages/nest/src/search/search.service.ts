@@ -4,7 +4,8 @@
  * navigation order, omitting empty groups.
  *
  * Each resource applies its own `scope` (`operation: 'search'`), excludes trashed records (when
- * soft deletes are enabled), splits `q` with its own `table.splitSearchTerms`, orders by
+ * soft deletes are enabled), drops the records whose `view` the policy denies, splits `q` with
+ * its own `table.splitSearchTerms`, orders by
  * `recordTitle` asc then `id` asc, limits to `globalSearch.limit`, and truncates `title` and every
  * `details` value to `MAX_GLOBAL_SEARCH_DETAIL_LENGTH` so responses always pass
  * `globalSearchResponseSchema`.
@@ -68,10 +69,15 @@ export class FilaSearchService {
       const scope = await this.scope(runtime, call);
       const args = runtime.compiler.globalSearch(terms, { scope });
       const rows = await delegateOf(this.moduleOptions.prisma, runtime).findMany(args);
-      if (rows.length === 0) continue;
-      const results: GlobalSearchResult[] = rows.map((row) =>
-        toSearchResult(runtime, runtime.serialize(row)),
-      );
+      const results: GlobalSearchResult[] = [];
+      for (const row of rows) {
+        const record = runtime.serialize(row);
+        // A result never links to a page the user may not open (review WP2.6 M6): the rows whose
+        // `view` the policy denies are left out (the group may then hold fewer than `limit`).
+        if (!(await can(runtime, subject, 'view', record))) continue;
+        results.push(toSearchResult(runtime, record));
+      }
+      if (results.length === 0) continue;
       groups.push({
         resource: runtime.name,
         label: runtime.resource.pluralLabel,

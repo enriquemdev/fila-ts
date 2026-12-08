@@ -490,6 +490,27 @@ excepciones:
   declare es un `ResourceDefinitionError` al arrancar ("declare `belongsTo` o quítela del input"). Así toda
   FK aceptada en una escritura pasa por la comprobación del scope del destino (arriba).
 - `undefined` = sin restricción. Si lanza, la petición se aborta.
+- **Operaciones** (`ResourceContext.operation`, revisiones WP2.5 M3 / WP2.6 M5). El scope de un resource
+  se evalúa con una de estas, según qué pide el servidor:
+
+  | `operation` | Dónde |
+  |---|---|
+  | `list` | `GET /:resource` (y su `count`), `getMany` (`?ids=`), la exportación CSV (§20) |
+  | `get` | `GET /:id`; el padre de `GET /:id/relations/:relation` (§16); leer la URL de un archivo subido (WP2.7) |
+  | `create` | `POST /:resource` (el registro escrito debe seguir dentro) |
+  | `update` | `PATCH /:id`; subir un archivo con `?id=` |
+  | `delete` / `bulkDelete` | `DELETE /:id` / `POST /bulk/delete` (también en soft delete, §18.3) |
+  | `options` | el resource **destino** en `options/:relation` y al validar una FK escrita (arriba) |
+  | `relation` | el resource **destino** en la lista de un relation manager (§16), con AND sobre la FK del padre |
+  | `search` | cada resource en `GET /_search` (§17) |
+  | `restore` / `forceDelete` | `POST /actions/restore` / `POST /actions/forceDelete` (§18.4) |
+  | `action` | `POST /actions/:action` de una action custom (§13) |
+
+  Un scope DEBERÍA ser el mismo en todas las operaciones (tenencia, propiedad) y depender de
+  `operation` solo para **estrechar** (p. ej. `delete` más estricto que `list`). Un scope que solo
+  restringe `list` y `get` deja ver o tocar registros por `relation`, `search`, `options`, `action`,
+  `restore` o `forceDelete`: es el error que esta tabla quiere evitar. Lo que una operación nueva
+  añada en el futuro se documenta aquí.
 - **Restricciones de la base de datos** (Gate F1 N1): un `unique` (422) o una clave foránea (409) se
   comprueban en la base de datos, no en el scope: pueden revelar que existe un registro fuera de él (un
   email repetido de otro tenant). Es inherente a los constraints; un host que no pueda aceptarlo lo trata en
@@ -645,6 +666,13 @@ queda para Fase 3 (re-check R-N1).
   optimista** (muestra los botones de fila filtrados por `isActionVisible` con
   `abilityChecker(resourceAbilities, undefined, { fallbackRecordAbilities: true })` y por `appliesTo`); el
   servidor sigue siendo la autoridad (403).
+- **Papelera** (resources con soft deletes, §18; revisión WP2.6 M1): las abilities de un registro dicen lo
+  que el servidor respondería, no solo lo que permite la policy. En la papelera: `update`, `delete` y
+  todas las actions custom de fila son `false` (serían 404, §18.5), `view`, `restore` y `forceDelete`
+  según la policy. Activo: `restore` y `forceDelete` son `false`. Las reglas que no pueden aplicar no se
+  llaman. `evaluateRecordAbilities` lo hace con `{ softDeletes: true, trashed }` (`trashed` sin definir =
+  solo la policy, como antes) e `isTrashedRecord(resource, record)` lee el estado. El panel además no abre
+  Edit de un registro en la papelera aunque un servidor anterior diga `update: true`.
 - `ABILITIES_KEY`, `getRecordAbilities(record)` y `recordAbilitiesSchema` son la única forma de leerla. El
   data provider NO DEBE reenviarla en un cuerpo (los cuerpos salen de los valores del form, no del record).
 - Coste: una evaluación por ability y registro (hasta `MAX_PER_PAGE` registros por página). Si un resource
@@ -946,7 +974,13 @@ Contrato: `packages/core/src/resource/relation-managers.ts` (`hasMany`) y
   tenga `listRecordAbilities: false`, §12.4).
 - Escrituras: por los endpoints del destino, con su policy y su scope. Crear desde el manager abre el form de
   create del destino con la FK del padre rellena (`?<foreignKey>=<id>` en la URL del panel); el servidor no
-  añade nada: valida la FK como cualquier otra (§11.2). Si el destino está registrado con `controller: false`,
+  añade nada: valida la FK como cualquier otra (§11.2). La URL lleva también `returnTo=<página del padre>`
+  (su View o su Edit): al guardar, y en "Cancel", el form vuelve ahí en vez de a la lista del destino
+  (revisión WP2.5 M1). El panel solo acepta como `returnTo` una página `show`/`edit` de un resource del
+  propio panel y reconstruye la URL desde la ruta parseada (`resolveReturnPath`); cualquier otro valor se
+  ignora (sin redirección abierta).
+- Un padre **en la papelera** muestra sus managers en solo lectura en todas las páginas (nada se puede
+  escribir bajo él: una FK a un registro en la papelera es 422, §18.2), y su Edit no se abre (§12.4). Si el destino está registrado con `controller: false`,
   el relation manager es de **solo lectura** en todas las páginas (sin botones de crear, editar, ver ni
   actions, porque el destino no expone rutas propias).
 - `pages` (por defecto `view` y `edit`) y `readOnlyOnView` (por defecto `true`: en la view solo lectura, como
@@ -968,11 +1002,22 @@ Contratos: `GlobalSearchDefinition` en el resource, `WhitelistGlobalSearch` y
 - Por cada resource que participa y cuyo `viewAny` permite: hasta `limit` registros dentro de su scope (sin
   los de la papelera) que casen con `q` según el `splitSearchTerms` del resource (§6), ordenados por
   `recordTitle` asc y luego `id`.
+- Cada resultado pasa además por la regla `view` de la policy con el registro tal como lo devuelve la API:
+  los que deniega se omiten, así que un resultado nunca enlaza a una View que responde 403 (revisión WP2.6
+  M6). Un grupo puede tener entonces menos de `limit` resultados; un resource "solo lookup" (§12.2, `view:
+  () => false`) con `globalSearch` no aporta ninguno. Sin `policy` (y sin `strictPolicies`) todos pasan.
 - Respuesta `{ data: [{ resource, label, results: [{ id, title, details }] }] }`: grupos en el orden de la
   navegación, sin los vacíos; `title` = `String(recordTitle)` (`#<id>` si está vacío); `details` = etiqueta →
   valor en texto plano de cada path de `details` (los `null` se omiten). El servidor **DEBE truncar** `title`
   y cada valor de `details` a `MAX_GLOBAL_SEARCH_DETAIL_LENGTH` (1 020 caracteres) para que la respuesta
-  siempre pase `globalSearchResponseSchema`.
+  siempre pase `globalSearchResponseSchema`. Dos `details` con la misma etiqueta se pisan (sale el último):
+  darles columnas con `label` distinto.
+- **Coste**: cada búsqueda es un `ILIKE '%…%'` por resource y campo, en serie, acotado por los límites de §6
+  y `limit`. El mínimo de `MIN_GLOBAL_SEARCH_LENGTH` caracteres es del cliente; el servidor acepta 1. En
+  tablas grandes, un índice GIN de `pg_trgm` sobre las columnas buscadas (SQL en una migración:
+  `CREATE EXTENSION IF NOT EXISTS pg_trgm; CREATE INDEX … USING gin ("name" gin_trgm_ops)`) evita el
+  escaneo completo. Un `scope` o una regla `viewAny`/`view` que lanza aborta toda la búsqueda (§11.2), no
+  solo su grupo.
 
 ## 18. Soft deletes
 
@@ -1003,6 +1048,9 @@ restore la escriben). Un registro está **en la papelera** cuando no es `null`.
 activos: uno en la papelera es 404 o no cuenta). Hooks `beforeDelete`/`afterDelete` y `scope` reciben
 `operation: 'delete'` en `DELETE /:id` y `operation: 'bulkDelete'` en `POST /bulk/delete` (conservando la
 semántica de Fase 1); abilities `delete`/`deleteAny`.
+Los mismos hooks vuelven a ejecutarse en `forceDelete` (§18.4) con `operation: 'forceDelete'`: un hook
+escrito para el borrado físico (limpieza, revocar accesos) mira `ctx.operation` para no correr dos veces en
+la vida del registro.
 
 ### 18.4 Restaurar y borrar definitivamente
 
@@ -1015,6 +1063,22 @@ semántica de Fase 1); abilities `delete`/`deleteAny`.
   409 `conflict` puede vetarlo en `beforeRestore`); `forceDelete` borra la fila (hooks
   `beforeDelete`/`afterDelete` con `operation: 'forceDelete'`; P2003 → 409);
 - respuesta `ActionResponse` (`count` = filas cambiadas).
+
+**Índices únicos** (revisión WP2.6 M4): con un índice único completo, un registro en la papelera sigue
+ocupando su clave (crear otro con el email de uno borrado es 422 por una fila que la lista no muestra). Un
+resource con soft deletes DEBERÍA usar índices únicos **parciales** sobre los activos. Prisma 7 no los
+expresa en el schema, así que van en SQL en una migración, conservando el `@unique` del schema y el nombre
+que Prisma da al índice (así `prisma migrate diff` no ve deriva y la metadata de fila sigue asignando el
+P2002 al campo):
+
+```sql
+DROP INDEX "Customer_email_key";
+CREATE UNIQUE INDEX "Customer_email_key" ON "Customer"("email") WHERE "deletedAt" IS NULL;
+```
+
+Con el índice parcial, `restore` de un registro cuya clave ya usa uno activo es el 422 de arriba. No buscar
+por esa clave con `findUnique`: puede haber duplicados en la papelera. El ejemplo lo hace con
+`Customer.email` (migración `20261207220000_customer_email_unique_active`).
 
 ### 18.5 El resto de operaciones
 

@@ -8,8 +8,11 @@
  * - Fetches `GET /_search?q=…` through the data provider's `custom()`, only once the trimmed query
  *   reaches `MIN_GLOBAL_SEARCH_LENGTH` (2) characters, and validates the response with
  *   `globalSearchResponseSchema`.
- * - Full keyboard navigation (`ArrowDown`/`ArrowUp`, `Enter` to open the record's show page,
- *   `Escape` to close).
+ * - ARIA combobox + listbox: focus stays on the input and the active option is announced with
+ *   `aria-activedescendant` (options are out of the Tab order and never take focus on click).
+ *   `ArrowDown`/`ArrowUp` move (wrapping), `Enter` opens the record's show
+ *   page, `Escape` closes. While the typed term is still debouncing, `Enter` searches it instead
+ *   of opening a result of the previous term.
  */
 import {
   GLOBAL_SEARCH_PATH,
@@ -81,6 +84,7 @@ export function GlobalSearch({
   );
 
   const [open, setOpen] = useState(false);
+  const shortcutHint = useShortcutHint();
   const [query, setQuery] = useState('');
   const [resetToken, setResetToken] = useState(0);
   const [activeIndex, setActiveIndex] = useState(0);
@@ -199,18 +203,29 @@ export function GlobalSearch({
       return;
     }
     if (event.key === 'Enter') {
-      if (clampedIndex >= 0 && flat[clampedIndex]) {
-        event.preventDefault();
-        selectItem(flat[clampedIndex]);
-      } else {
+      event.preventDefault();
+      // The results on screen belong to the applied term. While the typed one is still
+      // debouncing, Enter searches it now instead of opening a stale result (review WP2.6 M3).
+      if (normalize(draft) !== normalize(query)) {
+        setActiveIndex(0);
         flush(draft);
+        return;
       }
+      const item = clampedIndex >= 0 ? flat[clampedIndex] : undefined;
+      if (item) selectItem(item);
     }
   };
 
+  // Keep the active option in view while moving with the keyboard.
+  const activeId = clampedIndex >= 0 ? flat[clampedIndex]?.optionId : undefined;
+  useEffect(() => {
+    if (activeId === undefined) return;
+    document.getElementById(activeId)?.scrollIntoView?.({ block: 'nearest' });
+  }, [activeId]);
+
   if (!enabled) return null;
 
-  const activeOptionId = clampedIndex >= 0 ? flat[clampedIndex]?.optionId : undefined;
+  const activeOptionId = activeId;
   const draftTooShort = draft.trim().length < MIN_GLOBAL_SEARCH_LENGTH;
   const showingResults =
     !draftTooShort &&
@@ -236,7 +251,7 @@ export function GlobalSearch({
         </span>
         {/* fila-ts: no keyboard-shortcut hint in touch density (WP2.11). */}
         <Kbd aria-hidden className="hidden sm:inline-flex fila-touch:hidden">
-          ⌘K
+          {shortcutHint}
         </Kbd>
       </Button>
 
@@ -254,7 +269,7 @@ export function GlobalSearch({
               type="search"
               role="combobox"
               aria-label="Global search"
-              aria-expanded={ready && flat.length > 0}
+              aria-expanded={showingResults}
               aria-controls={listboxId}
               aria-activedescendant={activeOptionId}
               aria-autocomplete="list"
@@ -339,6 +354,9 @@ export function GlobalSearch({
                             type="button"
                             role="option"
                             aria-selected={active}
+                            // Combobox pattern: focus stays on the input (review WP2.6 M2).
+                            tabIndex={-1}
+                            onMouseDown={(event) => event.preventDefault()}
                             onMouseEnter={() => setActiveIndex(index)}
                             onClick={() => selectItem(item)}
                             className={cn(
@@ -371,4 +389,18 @@ export function GlobalSearch({
       </Dialog>
     </>
   );
+}
+
+/**
+ * `⌘K` on Apple platforms, `Ctrl K` elsewhere (review WP2.6 N9). The server render and the first
+ * client render say `⌘K` (no hydration mismatch); the platform is read after mounting.
+ */
+function useShortcutHint(): string {
+  const [hint, setHint] = useState('⌘K');
+  useEffect(() => {
+    const nav = navigator as Navigator & { userAgentData?: { platform?: string } };
+    const platform = nav.userAgentData?.platform ?? nav.platform ?? '';
+    if (!/mac|iphone|ipad|ipod/i.test(platform)) setHint('Ctrl K');
+  }, []);
+  return hint;
 }

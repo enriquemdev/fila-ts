@@ -5,11 +5,13 @@ import {
   type AnyResource,
   type FormField,
   formContext,
+  isTrashedRecord,
   type RecordId,
 } from '@fila-ts/core';
 import {
   type BaseRecord,
   type RedirectAction,
+  useGo,
   useParsed,
   useForm as useRefineForm,
   useWarnAboutChange,
@@ -32,7 +34,7 @@ import { PageHeader } from '../layout/page-header.tsx';
 import { ErrorState, LoadingState } from '../layout/states.tsx';
 import { useSchemaAbilities } from '../panel/abilities.tsx';
 import { recordTitleOf } from '../panel/breadcrumbs.ts';
-import { useFilaUrls } from '../panel/context.ts';
+import { useFilaPanel } from '../panel/context.ts';
 import { useFilaPageHeader } from '../panel/page-header.ts';
 import { FilaPageHeaderActions } from '../panel/page-header-actions.tsx';
 import { PanelLink } from '../panel/panel-link.tsx';
@@ -41,6 +43,7 @@ import {
   hasRelationManagersForPage,
   ResourceRelationManagers,
 } from '../relation-managers/relation-managers.tsx';
+import { RETURN_TO_PARAM, resolveReturnPath } from '../routing/routes.ts';
 import {
   formNodeVisibility,
   type ResolvedClientFormState,
@@ -171,7 +174,25 @@ export function ResourceForm({
   labels,
   className,
 }: ResourceFormProps) {
-  const urls = useFilaUrls();
+  const panel = useFilaPanel();
+  const urls = panel.urls;
+  const go = useGo();
+  const parsedRoute = useParsed();
+  const createPath = urls.create(resource);
+  const onCreateRoute =
+    action === 'create' &&
+    (!parsedRoute.pathname || sameRoutePath(parsedRoute.pathname, createPath));
+  // Opened from a relation manager: go back to the parent page instead of the list (review
+  // WP2.5 M1, docs/protocol.md §16). Only a record page of this panel is accepted.
+  const returnHref = onCreateRoute
+    ? resolveReturnPath(
+        parsedRoute.params?.[RETURN_TO_PARAM],
+        panel.basePath,
+        panel.resourcesByName,
+        urls,
+      )
+    : undefined;
+  const effectiveRedirect: RedirectAction = returnHref !== undefined ? false : redirect;
   const hydrated = useHydrated();
   // Password confirmations (§19.2) are form values too: server errors map onto them.
   const passwords = useMemo(
@@ -218,7 +239,7 @@ export function ResourceForm({
     resource: resource.name,
     action,
     ...(action === 'edit' && id !== undefined ? { id } : {}),
-    redirect,
+    redirect: effectiveRedirect,
     queryOptions: {
       enabled: action === 'edit' && id !== undefined,
     },
@@ -290,11 +311,6 @@ export function ResourceForm({
     canWriteField: effectiveCanWriteField,
     serverValues,
   };
-  const parsedRoute = useParsed();
-  const createPath = urls.create(resource);
-  const onCreateRoute =
-    action === 'create' &&
-    (!parsedRoute.pathname || sameRoutePath(parsedRoute.pathname, createPath));
   const belongsToNames = useMemo(
     () =>
       resource.form.fields.filter((field) => field.type === 'belongsTo').map((field) => field.name),
@@ -424,7 +440,7 @@ export function ResourceForm({
 
   onMutationSuccessRef.current = (data) => {
     setServerUpdated(false);
-    if (redirect !== false) {
+    if (effectiveRedirect !== false || returnHref !== undefined) {
       setSavedRedirecting(true);
     }
     if (action === 'edit' && data?.data) {
@@ -573,6 +589,7 @@ export function ResourceForm({
     action === 'create' ? (labels?.createSubmit ?? 'Create') : (labels?.editSubmit ?? 'Save');
   const cancelLabel = labels?.cancel ?? 'Cancel';
   const listHref = urls.list(resource);
+  const cancelHref = returnHref ?? listHref;
 
   const onInvalid = useCallback(
     (formFieldErrors: FieldErrors<FormValues>) => {
@@ -591,7 +608,10 @@ export function ResourceForm({
     const payload = action === 'edit' ? pickDirtyPatch(values, dirtyFields, resource) : values;
     try {
       const result = await onFinish(payload);
-      if (result !== undefined && redirect !== false) {
+      if (result !== undefined && returnHref !== undefined) {
+        setSavedRedirecting(true);
+        go({ to: returnHref, type: 'push' });
+      } else if (result !== undefined && effectiveRedirect !== false) {
         setSavedRedirecting(true);
       }
     } catch {
@@ -781,7 +801,7 @@ export function ResourceForm({
   );
 
   const cancelButton = (
-    <PanelLink href={listHref} className={buttonVariants({ variant: 'outline' })}>
+    <PanelLink href={cancelHref} className={buttonVariants({ variant: 'outline' })}>
       {cancelLabel}
     </PanelLink>
   );
@@ -908,7 +928,13 @@ export function ResourceForm({
         </Card>
       )}
       {hasEditRelationManagers && !isLoadingRecord && (
-        <ResourceRelationManagers resource={resource} id={id} page="edit" />
+        <ResourceRelationManagers
+          resource={resource}
+          id={id}
+          page="edit"
+          // A parent in the trash cannot take new children (its edit page is normally closed).
+          readOnly={isTrashedRecord(resource, record)}
+        />
       )}
     </div>
   );

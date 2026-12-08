@@ -48,6 +48,8 @@ model User {
 model Customer {
   id        Int       @id @default(autoincrement())
   name      String
+  /// Unique among active customers only: migration `customer_email_unique_active` makes the index
+  /// partial (`WHERE "deletedAt" IS NULL`), which the schema cannot express (soft deletes, §18.4).
   email     String    @unique
   phone     String?
   orders    Order[]
