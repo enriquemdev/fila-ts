@@ -146,7 +146,7 @@ test('view page lists, searches and paginates only the customer orders in read-o
   await expect(section.getByText('No orders found')).toBeVisible();
 });
 
-test('edit page opens target create with ?customerId=<id> prefilled and creates an order for the customer', async ({
+test('edit page opens target create with ?customerId=<id> prefilled, creates an order and returns to the customer', async ({
   page,
 }) => {
   expect(primaryCustomerId).toBeDefined();
@@ -155,14 +155,15 @@ test('edit page opens target create with ?customerId=<id> prefilled and creates 
 
   const section = ordersRegion(page);
   const newOrderLink = section.getByRole('link', { name: /New order/i });
+  const returnTo = encodeURIComponent(`/admin/customers/${primaryCustomerId}/edit`);
   await expect(newOrderLink).toHaveAttribute(
     'href',
-    `/admin/orders/create?customerId=${primaryCustomerId}`,
+    `/admin/orders/create?customerId=${primaryCustomerId}&returnTo=${returnTo}`,
   );
   await newOrderLink.click();
 
   await expect(page).toHaveURL(
-    new RegExp(`/admin/orders/create\\?customerId=${primaryCustomerId}$`),
+    new RegExp(`/admin/orders/create\\?customerId=${primaryCustomerId}&returnTo=`),
   );
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Create order');
 
@@ -175,10 +176,8 @@ test('edit page opens target create with ?customerId=<id> prefilled and creates 
   await page.getByRole('button', { name: 'Next' }).click();
   await page.getByRole('button', { name: 'Create' }).click();
 
-  await expect(page).toHaveURL(/\/admin\/orders$/);
-
-  // Back on the customer view, the newly created order appears in the Orders relation manager.
-  await page.goto(`/admin/customers/${primaryCustomerId}`);
+  // Back on the customer's edit page (review WP2.5 M1), with the new order in its manager.
+  await expect(page).toHaveURL(new RegExp(`/admin/customers/${primaryCustomerId}/edit$`));
   const sectionAfter = ordersRegion(page);
   await expect(
     sectionAfter.getByRole('table', { name: 'Orders' }).getByRole('link', {
