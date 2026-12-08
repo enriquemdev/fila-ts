@@ -682,7 +682,7 @@ Instrucción de Enrique (2026-12-07): terminar fila-ts para cubrir todos los cas
 | Ola | Lane | Rama | BD / puertos e2e | Estado |
 |---|---|---|---|---|
 | 1 | **WP2.9** campos: inputs virtuales write-only, `type: 'password'`, scope de options por relación (protocolo §19) | `wp/2.9-fields` | `wp29` / 4821, 3821 | en curso |
-| 1 | **WP2.10** export CSV en streaming + tope de página configurable (protocolo §20, §7) | `wp/2.10-export` | `wp210` / 4822, 3822 | en curso (reanudada) |
+| 1 | **WP2.10** export CSV en streaming + tope de página configurable (protocolo §20, §7) | `wp/2.10-export` | `wp210` / 4822, 3822 | implementada (`e63f0fb`, 11 commits; `GET`/`HEAD /:resource/export/csv`, ability `export`, tope 422 `export_too_large`, `maxPerPage` ≤ 1000); revisión en curso (`review/wp2.10-export`, `rv210` / 4828, 3828) |
 | 1 | **WP2.11** densidad táctil, layout responsive, embebido en host (capa CSS, tokens `--fila-*`) | `wp/2.11-touch-embed` | `wp211` / 4823, 3823 | en pausa (límite de uso; trabajo sin commitear en su worktree) |
 | 1 | Revisión diferida WP2.2 actions → `docs/reviews/wp2.2.md` + tests `it.fails` | `review/wp2.2-actions` | `rv22` / 4824, 3824 | **mergeada** (`4706550`): listo con condiciones; 2 Serious (S1 header actions ignoran el scope, S2 row action devuelve el record sin `view`), 6 Minor, 10 Nit; tests `it.fails`/`test.fail` → lane F |
 | 1 | Revisión diferida WP2.4 forms reactivos → `docs/reviews/wp2.4.md` + tests `it.fails` | `review/wp2.4-form-rules` | `rv24` / 4825, 3825 | **mergeada** (`7e24363`): listo con condiciones; 3 Serious (F1 fixed point pierde valores, F2 claves fuera de `update` desbloquean campos, F3 modal valida campos ocultos), 2 Minor, 3 Nit; tests `it.fails` → los voltea la lane F |
