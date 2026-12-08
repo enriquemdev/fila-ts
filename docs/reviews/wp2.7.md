@@ -26,8 +26,8 @@
 | Comprobación | Resultado |
 |---|---|
 | `pnpm i` | ✅ Sin cambios de lockfile. |
-| `pnpm turbo build typecheck lint test --concurrency=2` | VERIFY_TURBO |
-| `pnpm e2e` (DBngin :5432, `fila_test_rv27`, puertos 4831/3831, `.next-e2e-rv27`) | VERIFY_E2E |
+| `pnpm turbo build typecheck lint test --concurrency=2` | ✅ **27/27** tareas. Unit: core **613**, nest **369** (incluye el test nuevo), react **616 + 1 expected fail** (617), example-resources **31**, contract-tests **4**, example-api **6**. |
+| `pnpm e2e` (DBngin :5432, `fila_test_rv27`, puertos 4831/3831, `.next-e2e-rv27`) | ✅ nest integración **68/68**; API (supertest) **335 + 8 expected fail** (343, 24 archivos); Playwright **85/85** (incluye los proyectos WebKit iPad/phone de WP2.11). |
 | API manual (`fila_dev_rv27`, seed estándar, puerto 4841, `FILA_UPLOADS_DIR` en un directorio temporal) | 57 ataques HTTP de una petición (31 con sockets crudos: framing, partes, cabeceras), 1 carrera (2 `POST` en paralelo con la misma clave) y 1 escenario de volumen (10 001 subidas). Resultados en §5. |
 | Mutation check | 20 mutantes sobre la verificación previa al parseo, el límite de tamaño, las firmas, el `accept`, la ligadura de claves, `resolveUrl` y el guard: **13 muertos, 7 vivos** con la suite original; con los tests de esta revisión mueren los 7 (uno es equivalente y solo muere junto con la poda, §6). |
 | Tests nuevos | 3 archivos, 17 tests: **9 `it.fails`** (hallazgos) + **8 que fijan lo verificado** (los que matan a los mutantes vivos). Cada `it.fails` se ejecutó también como `it` normal para comprobar que falla **en la aserción del hallazgo** y no por otra causa. |
