@@ -30,7 +30,7 @@ export interface VirtualDefinitionParts {
  * collision with a database column or relation is checked by `deriveWhitelist` with the metadata.
  */
 export function checkVirtual(parts: VirtualDefinitionParts): string[] {
-  const issues: string[] = [];
+  const issues: string[] = checkConfirmationKeys(parts);
   const { virtual } = parts;
   if (virtual === undefined) return issues;
   if (!Array.isArray(virtual)) return ['virtual must be an array of input keys'];
@@ -60,6 +60,31 @@ export function checkVirtual(parts: VirtualDefinitionParts): string[] {
       issues.push(`${where}: "${name}" is a file field; uploaded keys are stored in a column`);
     } else if (field?.type === 'belongsTo') {
       issues.push(`${where}: "${name}" is a belongsTo field; a foreign key is a column`);
+    }
+  }
+  return issues;
+}
+
+/**
+ * A server-checked confirmation (`confirm: { name }` naming a key of `input`/`update`) is dropped
+ * from every write after the check, so its key MUST be declared in `virtual`: a real column there
+ * would silently never be written again (review WP2.9 M3). A key outside the schema is a
+ * client-only confirmation and needs nothing.
+ */
+function checkConfirmationKeys(parts: VirtualDefinitionParts): string[] {
+  const issues: string[] = [];
+  const declared = new Set(Array.isArray(parts.virtual) ? (parts.virtual as unknown[]) : []);
+  for (const field of parts.formFields) {
+    if (field.type !== 'password') continue;
+    const key = confirmationKey(field as unknown as LoosePasswordField);
+    if (key === undefined) continue;
+    const inSchema =
+      Object.hasOwn(parts.input.shape, key) ||
+      (parts.update !== undefined && Object.hasOwn(parts.update.shape, key));
+    if (inSchema && !declared.has(key)) {
+      issues.push(
+        `form: the confirmation key "${key}" of password field "${field.name}" is a key of input; declare it in virtual (it is checked, then dropped from every write)`,
+      );
     }
   }
   return issues;

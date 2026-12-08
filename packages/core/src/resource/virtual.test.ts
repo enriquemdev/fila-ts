@@ -150,7 +150,10 @@ describe('virtual · defineResource', () => {
     );
     expect(
       definitionIssues(build({ type: 'password', name: 'password', confirm: { name: 'name' } })),
-    ).toEqual(['form.fields[1]: the confirmation key "name" is another form field']);
+    ).toEqual([
+      'form.fields[1]: the confirmation key "name" is another form field',
+      'form: the confirmation key "name" of password field "password" is a key of input; declare it in virtual (it is checked, then dropped from every write)',
+    ]);
     expect(
       definitionIssues(
         build({ type: 'password', name: 'password', confirm: { name: 'password' } }),
@@ -167,6 +170,35 @@ describe('virtual · defineResource', () => {
     expect(
       definitionIssues(build({ type: 'password', name: 'password', autoComplete: 'off' })),
     ).toEqual(['form.fields[1]: autoComplete must be "new-password" or "current-password"']);
+  });
+
+  it('a server-checked confirmation key must be virtual (review WP2.9 M3)', () => {
+    const build = (virtual: readonly string[]) => () =>
+      defineResource('bad', {
+        ...base,
+        virtual: virtual as never,
+        form: {
+          fields: [
+            { type: 'text', name: 'name' },
+            { type: 'password', name: 'password', confirm: { name: 'passwordConfirmation' } },
+          ],
+        },
+      });
+    expect(definitionIssues(build(['password']))).toEqual([
+      'form: the confirmation key "passwordConfirmation" of password field "password" is a key of input; declare it in virtual (it is checked, then dropped from every write)',
+    ]);
+    expect(definitionIssues(build(['password', 'passwordConfirmation']))).toEqual([]);
+    // A key outside the schema is a client-only confirmation: nothing to declare.
+    expect(
+      definitionIssues(() =>
+        defineResource('ok', {
+          ...base,
+          input: z.object({ name: z.string(), password: z.string().optional() }),
+          virtual: ['password'],
+          form: { fields: [{ type: 'password', name: 'password', confirm: true }] },
+        }),
+      ),
+    ).toEqual([]);
   });
 
   it('checks password fields in action forms too', () => {

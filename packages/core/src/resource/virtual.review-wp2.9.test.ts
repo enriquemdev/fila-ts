@@ -28,7 +28,7 @@ describe('review WP2.9: password confirmation keys', () => {
   // server then drops that column from EVERY write (checkPasswordConfirmations `drop`) and demands
   // it equal the password whenever a password is sent; §19.2 says the key is declared in
   // `virtual`. Reject it at startup.
-  it.fails('M3: confirm.name naming a non-virtual input column is a startup error', () => {
+  it('M3: confirm.name naming a non-virtual input column is a startup error', () => {
     expect(() =>
       define({
         fields: [
@@ -39,14 +39,16 @@ describe('review WP2.9: password confirmation keys', () => {
     ).toThrow(ResourceDefinitionError);
   });
 
+  // Fixed (wp/2.9): `defineResource` now refuses this configuration (test above); the helper
+  // still drops the key, which is why the startup check is needed.
   it('M3 impact: that column is dropped from every write, password or not', () => {
-    const resource = define({
-      fields: [
+    const confirmations = passwordConfirmations(
+      [
         { type: 'text', name: 'name' },
         { type: 'password', name: 'password', confirm: { name: 'phone' } },
       ],
-    });
-    const confirmations = passwordConfirmations(resource.form.schema, resource.input);
+      z.object({ name: z.string(), phone: z.string().nullish(), password: z.string() }),
+    );
     const { drop, errors } = checkPasswordConfirmations(confirmations, { phone: '+1 555' });
     expect(drop).toEqual(['phone']);
     expect(errors).toEqual({});
