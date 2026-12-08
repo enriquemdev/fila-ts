@@ -107,7 +107,8 @@ describe('GlobalSearch review WP2.6', () => {
     expect(results.violations.map((v) => v.id)).toEqual([]);
   });
 
-  it.fails('passes axe on the dialog in the empty state', async () => {
+  // M2 (empty state): passes since WP2.11 rebuilt the dialog (merged after this review's base).
+  it('passes axe on the dialog in the empty state', async () => {
     const user = userEvent.setup({ pointerEventsCheck: 0 });
     renderSearch();
     await user.click(await screen.findByRole('button', { name: 'Search' }));
