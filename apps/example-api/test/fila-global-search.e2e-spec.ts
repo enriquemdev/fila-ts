@@ -39,6 +39,7 @@ import { PrismaService } from '../src/prisma/prisma.service.js';
 import { seedFila } from './fila-fixtures.js';
 
 const SEARCH = '/api/admin/_search';
+const ADA_ADMIN_EMAIL = 'ada-admin@example.com';
 
 type User = DemoUser;
 
@@ -125,7 +126,7 @@ describe('GET /_search global search (WP2.6, §17)', () => {
           resources: [
             // Registered out of navigation order on purpose: response must follow navigation order!
             defineResourceServer<typeof searchOrders, User, Prisma.OrderWhereInput>(searchOrders, {
-              policy: { viewAny: () => true },
+              policy: { viewAny: () => true, view: () => true },
             }),
             defineResourceServer<typeof hiddenUsers, User, Prisma.UserWhereInput>(hiddenUsers, {
               controller: false,
@@ -133,7 +134,7 @@ describe('GET /_search global search (WP2.6, §17)', () => {
             defineResourceServer<typeof searchProducts, User, Prisma.ProductWhereInput>(
               searchProducts,
               {
-                policy: { viewAny: (user) => user.id !== 'no-products' },
+                policy: { viewAny: (user) => user.id !== 'no-products', view: () => true },
               },
             ),
             defineResourceServer<typeof searchCustomers, User, Prisma.CustomerWhereInput>(
@@ -143,7 +144,12 @@ describe('GET /_search global search (WP2.6, §17)', () => {
                   if (operation === 'search') seenScopeOps.push(`customers:${user.id}`);
                   return user.id === 'scoped' ? { email: { endsWith: '@example.com' } } : undefined;
                 },
-                policy: { viewAny: () => true },
+                // `no-view-ada` may list customers but not open Ada: her result is left out (M6).
+                policy: {
+                  viewAny: () => true,
+                  view: (user, customer) =>
+                    user.id !== 'no-view-ada' || !customer.name.startsWith('Ada'),
+                },
               },
             ),
           ],
@@ -171,6 +177,8 @@ describe('GET /_search global search (WP2.6, §17)', () => {
   });
 
   afterAll(async () => {
+    // `seedFila` does not truncate `User`: leave nothing behind, so the suite re-runs alone (N5).
+    await prisma?.user.deleteMany({ where: { email: ADA_ADMIN_EMAIL } });
     await app?.close();
   });
 
@@ -196,8 +204,9 @@ describe('GET /_search global search (WP2.6, §17)', () => {
   it('returns groups in navigation order, excludes controller:false, omits empty groups and excludes trash', async () => {
     // Give Ada a phone so details includes both Email and Phone; add a matching user (controller:false).
     await prisma.customer.update({ where: { id: 1 }, data: { phone: '+1-555-0100' } });
+    await prisma.user.deleteMany({ where: { email: ADA_ADMIN_EMAIL } });
     await prisma.user.create({
-      data: { name: 'Ada Admin', email: 'ada-admin@example.com', role: 'admin' },
+      data: { name: 'Ada Admin', email: ADA_ADMIN_EMAIL, role: 'admin' },
     });
     // Trash Cy (#3) so Cy must NOT appear in global search.
     await prisma.customer.update({ where: { id: 3 }, data: { deletedAt: new Date() } });
@@ -244,6 +253,18 @@ describe('GET /_search global search (WP2.6, §17)', () => {
       bobScoped.body.data.find((g: { resource: string }) => g.resource === 'customers'),
     ).toBeUndefined();
     expect(seenScopeOps).toContain('customers:scoped');
+  });
+
+  it('leaves out the results whose `view` the policy denies (review WP2.6 M6)', async () => {
+    const titles = async (user: string, q: string) => {
+      const res = await as(user).get(`${SEARCH}?q=${q}`).expect(200);
+      return (res.body.data as { resource: string; results: { title: string }[] }[])
+        .filter((group) => group.resource === 'customers')
+        .flatMap((group) => group.results.map((result) => result.title));
+    };
+    expect(await titles('admin', 'Ada')).toEqual(['Ada Lovelace']);
+    expect(await titles('no-view-ada', 'Ada')).toEqual([]);
+    expect(await titles('no-view-ada', 'Bob')).toEqual(['Bob Builder']);
   });
 
   it('respects globalSearch.limit and orders by recordTitle asc then id asc', async () => {

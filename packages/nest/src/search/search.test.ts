@@ -124,7 +124,8 @@ describe('FilaSearchService (§17)', () => {
             expect(operation).toBe('search');
             return { teamId: 7 };
           },
-          policy: { viewAny: () => true },
+          // `view` too: a result whose View the policy denies is left out (fails closed).
+          policy: { viewAny: () => true, view: () => true },
         }),
       ],
     });
@@ -172,6 +173,44 @@ describe('FilaSearchService (§17)', () => {
     expect(response).toEqual({ data: [] });
     expect(teamFindMany).not.toHaveBeenCalled();
     expect(personFindMany).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves out the results whose `view` the policy denies, with the record as the API returns it (review WP2.6 M6)', async () => {
+    const teamFindMany = vi.fn(async () => [
+      { id: 1, name: 'Ada team', code: 'OPEN' },
+      { id: 2, name: 'Ada secret', code: 'SECRET' },
+    ]);
+    const prisma = {
+      $transaction: async <R>(fn: (tx: unknown) => PromiseLike<R>) => fn(prisma),
+      team: { findMany: teamFindMany },
+    } as unknown as PrismaClientLike;
+    const seen: unknown[] = [];
+    const registry = buildRegistry({
+      metadata: fixtureMetadata,
+      resources: [
+        defineResourceServer(searchableTeams, {
+          policy: {
+            viewAny: () => true,
+            view: (_user, team) => {
+              seen.push(team);
+              return (team as { code: string }).code !== 'SECRET';
+            },
+          },
+        }),
+      ],
+    });
+    const service = new FilaSearchService(registry, { prisma, getUser: () => ({ id: 1 }) });
+    const response = await service.search(makeCall('?q=ada'));
+    expect(response.data).toHaveLength(1);
+    expect(response.data[0]?.results.map((result) => result.id)).toEqual([1]);
+    expect(seen).toEqual([
+      { id: 1, name: 'Ada team', code: 'OPEN' },
+      { id: 2, name: 'Ada secret', code: 'SECRET' },
+    ]);
+
+    // Every match denied: no group at all.
+    teamFindMany.mockResolvedValueOnce([{ id: 2, name: 'Ada secret', code: 'SECRET' }]);
+    expect(await service.search(makeCall('?q=ada'))).toEqual({ data: [] });
   });
 
   it('throws 400 on invalid query', async () => {
