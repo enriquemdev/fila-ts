@@ -157,7 +157,7 @@ describe('review WP2.10 · keyset on enums (S1)', () => {
   // metadata a reordered `enum PersonStatus { blocked active }` would generate: the database still
   // sorts `active < blocked`. Rows go missing (or repeat) across batches, in a file that looks
   // complete.
-  it.fails('S1: sort=status exports the list’s rows when the schema enum order differs from Postgres', async () => {
+  it('S1: sort=status exports the list’s rows when the schema enum order differs from Postgres', async () => {
     const values = metadata.enums.PersonStatus;
     expect(values).toEqual(['active', 'blocked']);
     const drifted: ModelMetadata = {
@@ -189,13 +189,13 @@ describe('review WP2.10 · keyset on sub-millisecond timestamps (S2)', () => {
   // S2: the cursor of the next batch is the last row's `seenAt` truncated to milliseconds, so
   // `seenAt > cursor` is true again for that row (asc: duplicates) and `seenAt < cursor` is false
   // for the rows of the same millisecond that follow it (desc: missing rows).
-  it.fails('S2: sort=seenAt exports each row once, like the list (microsecond column)', async () => {
+  it('S2: sort=seenAt exports each row once, like the list (microsecond column)', async () => {
     const { list, status, exported } = await listAndExport(base, 'sort=seenAt');
     expect(status).toBe(200);
     expect(exported).toEqual(list);
   });
 
-  it.fails('S2: sort=-seenAt exports every row of the list (microsecond column)', async () => {
+  it('S2: sort=-seenAt exports every row of the list (microsecond column)', async () => {
     const { list, status, exported } = await listAndExport(base, 'sort=-seenAt');
     expect(status).toBe(200);
     expect(exported).toEqual(list);
@@ -204,7 +204,7 @@ describe('review WP2.10 · keyset on sub-millisecond timestamps (S2)', () => {
   // S2 (worse case): rows written by one statement or transaction share `now()` to the
   // microsecond. With a batch of rows on the same instant the cursor never moves past them: the
   // same batch comes back until the row cap aborts the response (`failed`).
-  it.fails('S2: rows that share one microsecond instant still export (no loop until the cap)', async () => {
+  it('S2: rows that share one microsecond instant still export (no loop until the cap)', async () => {
     await sql(
       `UPDATE "Person" SET "seenAt" = TIMESTAMP '2026-03-02 11:00:00.000123' WHERE "teamId" = $1`,
       [teamId],

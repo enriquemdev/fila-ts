@@ -102,10 +102,18 @@ export interface ListQueryCompiler {
   /**
    * Keyset ("seek") condition of the CSV export (docs/protocol.md §20.5): the rows strictly after
    * the one whose raw database values `cursor(path)` returns, in `orderBy(sort)` order, with the
-   * protocol's NULL order (last in `asc`, first in `desc`; a missing relation is NULL). Enums are
-   * compared by declaration order and booleans as `false < true` (Prisma has no `gt` for them).
+   * protocol's NULL order (last in `asc`, first in `desc`; a missing relation is NULL). Booleans
+   * compare as `false < true` and enums by `options.enumOrder(path)`, which MUST be the database's
+   * order (`pg_enum`, see export/keyset-safety.ts); the schema's declaration order is only the
+   * fallback (Prisma has no `gt` for them). Only exact cursors give exact batches: the caller
+   * checks the keys first (review WP2.10 S1/S2).
    */
-  after(sort: readonly Sort[], cursor: (path: string) => unknown): WhereInput;
+  after(sort: readonly Sort[], cursor: (path: string) => unknown, options?: AfterOptions): WhereInput;
+}
+
+export interface AfterOptions {
+  /** The database's order of an enum key (by sort path); default: the schema's order. */
+  readonly enumOrder?: (path: string) => readonly string[] | undefined;
 }
 
 /** Matches no row (`in: []` compiles to `1=0`). */
@@ -169,7 +177,11 @@ export function createListQueryCompiler(
     return keys;
   };
 
-  const after = (sort: readonly Sort[], cursor: (path: string) => unknown): WhereInput => {
+  const after = (
+    sort: readonly Sort[],
+    cursor: (path: string) => unknown,
+    options: AfterOptions = {},
+  ): WhereInput => {
     const branches: WhereInput[] = [];
     const equal: WhereInput[] = [];
     for (const { field, order } of sortKeys(sort)) {
@@ -179,7 +191,7 @@ export function createListQueryCompiler(
       if (value === null && !path.field.nullable) {
         throw new QueryCompileError(`The cursor has no value for "${field}"`);
       }
-      const strictly = strictlyAfter(path, order, value);
+      const strictly = strictlyAfter(path, order, value, options.enumOrder?.(field));
       if (strictly) branches.push(and([...equal, strictly]));
       equal.push(value === null ? isNull(path) : positive(path, { equals: value }));
     }
@@ -881,10 +893,11 @@ function strictlyAfter(
   path: PathInfo,
   order: 'asc' | 'desc',
   value: unknown,
+  enumOrder: readonly string[] | undefined,
 ): WhereInput | undefined {
   const nullable = path.field.nullable;
   if (value === null) return order === 'asc' ? undefined : isNotNull(path);
-  const compared = compareAfter(path, order, value);
+  const compared = compareAfter(path, order, value, enumOrder);
   if (order === 'desc') return compared;
   if (!nullable) return compared;
   return compared ? or([compared, isNull(path)]) : isNull(path);
@@ -894,10 +907,11 @@ function compareAfter(
   path: PathInfo,
   order: 'asc' | 'desc',
   value: unknown,
+  enumOrder: readonly string[] | undefined,
 ): WhereInput | undefined {
   const { field } = path;
   if (field.type === 'enum') {
-    const values = field.values ?? [];
+    const values = enumOrder ?? field.values ?? [];
     const index = values.indexOf(value as string);
     if (index < 0) throw new QueryCompileError(`Unknown enum value for "${field.path}"`);
     const later = order === 'asc' ? values.slice(index + 1) : values.slice(0, index);

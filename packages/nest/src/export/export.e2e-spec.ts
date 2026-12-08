@@ -24,6 +24,7 @@ import { defineResourceServer } from '../module/define-resource-server.ts';
 import { connect, type FixtureClient, generatedMetadata } from '../query/integration/db.ts';
 import { people, teams } from '../query/test/fixtures.ts';
 import type { FilaExportEvent } from './export.types.ts';
+import { KeysetSafety } from './keyset-safety.ts';
 
 /** `people` with every column sortable (enums and booleans included) and an id column. */
 const exportPeople = defineResource('export-people', {
@@ -118,14 +119,56 @@ async function unseed(): Promise<void> {
 }
 
 /** An app with its own export batch size (the keyset suite wants tiny batches, the stream big ones). */
-async function createApp(batchSize: number): Promise<{ app: INestApplication; base: string }> {
+type Row = Record<string, unknown>;
+/** Hooks of the wrapped client (the consistency guards): they see each call and its real result. */
+let findManyHook: ((rows: Row[], call: number) => Row[] | Promise<Row[]>) | undefined;
+let countHook: ((count: number, call: number) => number | Promise<number>) | undefined;
+
+/** The fixture client with `person.findMany`/`count` going through the hooks above. */
+function hookedClient(): unknown {
+  let finds = 0;
+  let counts = 0;
+  const person = new Proxy(prisma.person as object, {
+    get(target, prop) {
+      const value = Reflect.get(target, prop) as unknown;
+      if (prop === 'findMany') {
+        return async (args: unknown) => {
+          const rows = (await (value as (a: unknown) => Promise<Row[]>).call(
+            target,
+            args,
+          )) as Row[];
+          return findManyHook ? findManyHook(rows, finds++) : rows;
+        };
+      }
+      if (prop === 'count') {
+        return async (args: unknown) => {
+          const count = await (value as (a: unknown) => Promise<number>).call(target, args);
+          return countHook ? countHook(count, counts++) : count;
+        };
+      }
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+  return new Proxy(prisma as object, {
+    get(target, prop) {
+      if (prop === 'person') return person;
+      const value = Reflect.get(target, prop) as unknown;
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+}
+
+async function createApp(
+  batchSize: number,
+  options: { maxRows?: number; client?: unknown } = {},
+): Promise<{ app: INestApplication; base: string }> {
   const server = defineResourceServer(exportPeople, {
     scope: ({ user }) =>
       (user as { id: string }).id === 'big'
         ? { team: { name: BIG_TEAM } }
         : { team: { name: { in: [...TEAMS] } } },
     export: {
-      maxRows: 50_000,
+      maxRows: options.maxRows ?? 50_000,
       columns: [
         { field: 'id' },
         { field: 'name' },
@@ -146,7 +189,7 @@ async function createApp(batchSize: number): Promise<{ app: INestApplication; ba
   const ref = await Test.createTestingModule({
     imports: [
       FilaModule.forRoot({
-        prisma: prisma as never,
+        prisma: (options.client ?? prisma) as never,
         metadata,
         resources: [teams, server],
         getUser: (context) => {
@@ -203,6 +246,8 @@ afterAll(async () => {
 beforeEach(() => {
   events.length = 0;
   explodeAt = undefined;
+  findManyHook = undefined;
+  countHook = undefined;
 });
 
 describe('keyset batches (batch size 4)', () => {
@@ -400,5 +445,152 @@ describe('streaming 20 000 rows (batch size 500)', () => {
     expect(events[0]?.outcome).toBe('failed');
     expect(events[0]?.error).toMatchObject({ message: 'boom' });
     expect(events[0]?.rows).toBe(1000);
+  });
+});
+
+describe('keyset safety and consistency guards (review WP2.10 S1, S2, N2)', () => {
+  /** Reads an export to the end; an aborted response (no final chunk) is `aborted: true`. */
+  async function read(base: string, query = 'sort=id') {
+    const res = await fetch(`${base}/export/csv?${query}`, { headers: { 'x-user': 'u' } });
+    try {
+      return { status: res.status, ids: csvIds(await res.text()), aborted: false };
+    } catch {
+      return { status: res.status, ids: [], aborted: true };
+    }
+  }
+
+  it('reads the database catalog: enums in Postgres order, timestamps of ms precision, doubles', async () => {
+    const safety = new KeysetSafety(prisma, metadata);
+    expect(await safety.check('Person', 'status')).toEqual({
+      safe: true,
+      enumOrder: ['active', 'blocked'],
+    });
+    expect(await safety.check('Person', 'seenAt')).toEqual({ safe: true });
+    expect(await safety.check('Person', 'birthday')).toEqual({ safe: true });
+    expect(await safety.check('Person', 'score')).toEqual({ safe: true });
+    // No catalog needed: the cursor is exact for strings, integers, decimals, booleans.
+    expect(await safety.check('Person', 'balance')).toEqual({ safe: true });
+    expect(await safety.check('Person', 'nope')).toMatchObject({ safe: false });
+    // A client without raw queries cannot vouch for enums or timestamps: OFFSET batches.
+    expect(await new KeysetSafety({}, metadata).check('Person', 'seenAt')).toMatchObject({
+      safe: false,
+      reason: 'the client cannot read the database catalog',
+    });
+  });
+
+  it('OFFSET batches (keys the catalog cannot check) give the list’s rows too', async () => {
+    const client = new Proxy(prisma as object, {
+      get(target, prop) {
+        if (prop === '$queryRawUnsafe') return undefined;
+        const value = Reflect.get(target, prop) as unknown;
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+    const { app, base } = await createApp(4, { client });
+    try {
+      for (const query of ['sort=status', 'sort=-seenAt', 'sort=-active,seenAt,status']) {
+        const list = (await (
+          await fetch(`${base}?perPage=100&${query}`, { headers: { 'x-user': 'u' } })
+        ).json()) as { data: { id: number }[] };
+        const csv = await read(base, query);
+        expect(csv.status, query).toBe(200);
+        expect(csv.ids, query).toEqual(list.data.map((row) => row.id));
+      }
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('rows added between the count and the batches: still every row, once', async () => {
+    const { app, base } = await createApp(4, { client: hookedClient() });
+    try {
+      countHook = async (count, call) => {
+        if (call === 0) {
+          await prisma.person.createMany({
+            data: [
+              { name: 'P-late-1', teamId: teamIds.get('EXP-A') },
+              { name: 'P-late-2', teamId: teamIds.get('EXP-A') },
+            ],
+          });
+        }
+        return count;
+      };
+      const csv = await read(base);
+      expect(csv.status).toBe(200);
+      expect(csv.aborted).toBe(false);
+      expect(csv.ids).toHaveLength(49);
+      expect(new Set(csv.ids).size).toBe(49);
+      expect(events.map((event) => [event.outcome, event.rows])).toEqual([['completed', 49]]);
+    } finally {
+      countHook = undefined;
+      await (
+        prisma as unknown as { person: { deleteMany(a: unknown): Promise<unknown> } }
+      ).person.deleteMany({ where: { name: { startsWith: 'P-late-' } } });
+      await app.close();
+    }
+  });
+
+  it('more rows than the cap appearing mid-export abort the response (failed)', async () => {
+    const { app, base } = await createApp(4, { client: hookedClient(), maxRows: 47 });
+    try {
+      countHook = async (count, call) => {
+        if (call === 0) {
+          await prisma.person.createMany({
+            data: [{ name: 'P-late-3', teamId: teamIds.get('EXP-A') }],
+          });
+        }
+        return count;
+      };
+      const csv = await read(base);
+      expect(csv.status).toBe(200);
+      expect(csv.aborted).toBe(true);
+      await until(() => events.length > 0);
+      expect(events[0]?.outcome).toBe('failed');
+      expect(events[0]?.error).toMatchObject({ name: 'ExportLimitError' });
+    } finally {
+      countHook = undefined;
+      await (
+        prisma as unknown as { person: { deleteMany(a: unknown): Promise<unknown> } }
+      ).person.deleteMany({ where: { name: { startsWith: 'P-late-' } } });
+      await app.close();
+    }
+  });
+
+  it('a batch that repeats a row aborts the response instead of looping or duplicating', async () => {
+    const { app, base } = await createApp(4, { client: hookedClient() });
+    let previous: Row[] = [];
+    findManyHook = (rows, call) => {
+      // The third batch comes back as the second one (a cursor that did not move).
+      const result = call === 2 ? previous : rows;
+      previous = rows;
+      return result;
+    };
+    try {
+      const csv = await read(base);
+      expect(csv.aborted).toBe(true);
+      await until(() => events.length > 0);
+      expect(events[0]).toMatchObject({ outcome: 'failed', rows: 8 });
+      expect(events[0]?.error).toMatchObject({ name: 'ExportConsistencyError' });
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('a file with fewer rows than the database (a skipped row) aborts at the end', async () => {
+    const { app, base } = await createApp(4, { client: hookedClient() });
+    // The second batch loses a row (as an inexact cursor would): a short batch also ends the loop.
+    findManyHook = (rows, call) => (call === 1 ? [rows[0] as Row, ...rows.slice(2)] : rows);
+    try {
+      const csv = await read(base);
+      expect(csv.aborted).toBe(true);
+      await until(() => events.length > 0);
+      expect(events[0]?.outcome).toBe('failed');
+      expect(events[0]?.error).toMatchObject({
+        name: 'ExportConsistencyError',
+        message: 'Exported 7 rows of export-people but 47 match; the export was stopped',
+      });
+    } finally {
+      await app.close();
+    }
   });
 });

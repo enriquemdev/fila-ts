@@ -141,7 +141,7 @@ describe('review WP2.10: export over HTTP (test module)', () => {
   // M1: a `relation.field` column reads the target's record schema without the target's policy:
   // `bob` cannot list or open customers (403) but downloads every customer's email with the orders.
   // The list itself only returns the relation's title (`customer.name`) for the same rows.
-  it.fails('M1: a relation column does not disclose a target the user may not view', async () => {
+  it('M1: a relation column does not disclose a target the user may not view', async () => {
     await as('bob').get(`${API}/customers`).expect(403);
     const list = await as('bob').get(`${API}/orders?perPage=10`).expect(200);
     expect(text(list)).not.toContain('ada@example.com');

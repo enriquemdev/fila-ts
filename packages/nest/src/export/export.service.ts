@@ -4,7 +4,10 @@
  * Order (§20.2): 401 (guard) → 404 (no export) → 403 (`viewAny`, `export`, no visible column) →
  * 400 (query) → 422 (`export_too_large`, counted first) → 200. The rows are the list's: the same
  * parser, whitelist, compiler, `scope` (with `operation: 'list'`) and order. They are read in keyset
- * batches and streamed with backpressure; an error after the headers aborts the response (§20.5).
+ * batches when every sort key has an exact cursor (else OFFSET batches, see keyset-safety.ts) and
+ * streamed with backpressure; an error after the headers aborts the response (§20.5). A batch that
+ * repeats rows, or a file whose row count disagrees with the database, also aborts it: never a
+ * clean-looking file with rows missing or twice.
  */
 import type { ServerResponse } from 'node:http';
 import { pipeline, Readable } from 'node:stream';
@@ -33,10 +36,17 @@ import type {
 } from '../contracts.ts';
 import { FILA_MODULE_OPTIONS } from '../fila.module-definition.ts';
 import { FILA_REGISTRY } from '../module/constants.ts';
+import { toFilaErrorBody } from '../module/exception.filter.ts';
 import type { FilaRegistry, ResourceRuntime } from '../module/registry.ts';
-import { filaHttpError, rawQuery, requestUser } from '../module/request.ts';
+import {
+  type FilaRequest,
+  filaHttpError,
+  rawQuery,
+  requestPath,
+  requestUser,
+} from '../module/request.ts';
 import type { FilaCall } from '../module/resource.service.ts';
-import { authorize, forbidden, type PolicySubject } from '../policy/policy.ts';
+import { authorize, can, forbidden, type PolicySubject } from '../policy/policy.ts';
 import { andWhere, assertWhere } from '../query/compile.ts';
 import type { OrderByInput } from '../query/types.ts';
 import type { FilaExportEvent, FilaExportOptions, FilaExportOutcome } from './export.types.ts';
@@ -46,6 +56,7 @@ import {
   type ResolvedExportColumn,
   recordRow,
 } from './export-runtime.ts';
+import { KeysetSafety } from './keyset-safety.ts';
 
 type Row = Record<string, unknown>;
 
@@ -63,9 +74,26 @@ interface PreparedExport {
   readonly filename: string;
 }
 
+/** How the batches follow the list's order (§20.5). */
+type BatchStrategy =
+  | { readonly kind: 'keyset'; readonly enumOrder: ReadonlyMap<string, readonly string[]> }
+  | { readonly kind: 'offset'; readonly reason: string };
+
+interface StreamPlan extends PreparedExport {
+  readonly strategy: BatchStrategy;
+}
+
 /** More rows appeared during the stream than the cap allows (§20.6). */
 export class ExportLimitError extends Error {
   override readonly name = 'ExportLimitError';
+}
+
+/**
+ * The batches did not give the list's rows exactly once (a repeated row, or a row count the
+ * database contradicts at the end): the response is aborted instead of ending a wrong file (§20.5).
+ */
+export class ExportConsistencyError extends Error {
+  override readonly name = 'ExportConsistencyError';
 }
 
 /** What the response looks like to the service: Node's `ServerResponse` (Express) or Fastify's reply. */
@@ -74,11 +102,15 @@ type ResponseLike = ServerResponse | { readonly raw: ServerResponse; hijack(): u
 @Injectable()
 export class FilaExportService implements OnModuleInit {
   private readonly logger = new Logger('FilaExport');
+  private readonly safety: KeysetSafety;
+  private readonly warned = new Set<string>();
 
   constructor(
     @Inject(FILA_REGISTRY) private readonly registry: FilaRegistry,
     @Inject(FILA_MODULE_OPTIONS) private readonly moduleOptions: FilaModuleOptions,
-  ) {}
+  ) {
+    this.safety = new KeysetSafety(moduleOptions.prisma, registry.metadata);
+  }
 
   /** Checks `FilaModuleOptions.export` (it may come from a factory). */
   onModuleInit(): void {
@@ -118,11 +150,25 @@ export class FilaExportService implements OnModuleInit {
 
   /** `GET`: the CSV file, streamed (§20.5). Resolves when the response is finished or aborted. */
   async csv(name: string, call: FilaCall, response: ResponseLike): Promise<void> {
-    const prepared = await this.prepare(name, call, nodeResponse(response, false), true);
-    const { runtime } = prepared;
-    // The first batch is read before any byte is sent: a database error here is still a JSON 500.
     const batchSize = this.options().batchSize ?? DEFAULT_EXPORT_BATCH_SIZE;
-    const first = await this.batch(prepared, batchSize, undefined);
+    let prepared: StreamPlan;
+    let first: Row[];
+    try {
+      const checked = await this.prepare(name, call, nodeResponse(response, false), true);
+      prepared = { ...checked, strategy: await this.strategy(checked) };
+      // The first batch is read before any byte is sent: a database error here is still an error
+      // response, not a broken file.
+      first = await this.batch(prepared, batchSize, undefined, 0);
+    } catch (error) {
+      // The browser itself navigated here (`exportMode: 'navigate'`): a JSON error page would replace
+      // the panel. The error is downloaded as a small text file instead and the tab stays (§20.9).
+      if (isNavigation(call.request)) {
+        this.navigationError(name, nodeResponse(response, true), error);
+        return;
+      }
+      throw error;
+    }
+    const { runtime } = prepared;
 
     const res = nodeResponse(response, true);
     res.statusCode = 200;
@@ -139,14 +185,26 @@ export class FilaExportService implements OnModuleInit {
       if (!state.completed) clientGone = true;
     });
 
+    const idField = runtime.whitelist.id.field;
+
     async function* lines(): AsyncGenerator<string> {
       try {
         yield headerRow(prepared.columns, bom);
         let rows = first;
+        let previous = new Set<string>();
         while (rows.length > 0) {
           if (state.rows + rows.length > prepared.maxRows) {
             throw new ExportLimitError(
               `More than ${prepared.maxRows} rows appeared while exporting ${runtime.name}`,
+            );
+          }
+          // A batch that gives back a row of the previous one means the cursor did not move past
+          // it (an inexact cursor, or rows shifting under OFFSET): stop instead of looping or
+          // writing it twice.
+          const ids = rows.map((row) => String(row[idField]));
+          if (ids.some((id) => previous.has(id))) {
+            throw new ExportConsistencyError(
+              `A batch of ${runtime.name} repeated a row; the export was stopped`,
             );
           }
           let chunk = '';
@@ -156,7 +214,20 @@ export class FilaExportService implements OnModuleInit {
           state.rows += rows.length;
           yield chunk;
           if (rows.length < batchSize) break;
-          rows = await self.batch(prepared, batchSize, rows[rows.length - 1]);
+          previous = new Set(ids);
+          rows = await self.batch(prepared, batchSize, rows[rows.length - 1], state.rows);
+        }
+        // Every row exactly once: the count of the file must be the database's (counted again
+        // when it differs from the first count, rows may have been added or removed meanwhile).
+        if (state.rows !== prepared.count) {
+          const now = await delegateOf(self.moduleOptions.prisma, runtime).count({
+            where: prepared.where,
+          });
+          if (now !== state.rows) {
+            throw new ExportConsistencyError(
+              `Exported ${state.rows} rows of ${runtime.name} but ${now} match; the export was stopped`,
+            );
+          }
         }
         // Before the response ends: an audit that throws aborts the download (§20.8).
         await self.audit(prepared, call, 'completed', state.rows, undefined, true);
@@ -169,7 +240,10 @@ export class FilaExportService implements OnModuleInit {
 
     await new Promise<void>((resolve) => {
       pipeline(Readable.from(lines(), { objectMode: false }), res, (error) => {
-        if (!error && state.completed) {
+        // Audited once: a client that leaves after the `completed` audit (the whole file was
+        // handed to the socket) does not add an `aborted` (review WP2.10 N3).
+        if (state.completed) {
+          if (error && !res.destroyed) res.destroy();
           resolve();
           return;
         }
@@ -199,7 +273,10 @@ export class FilaExportService implements OnModuleInit {
     const runtime = this.registry.runtimes.get(name);
     const exportRuntime = runtime?.export;
     if (!runtime || !exportRuntime || !runtime.controller) {
-      throw filaHttpError(notFoundError(`There is no CSV export of ${name}`));
+      // The same answer as a route that does not exist (review WP2.10 N8).
+      throw filaHttpError(
+        notFoundError(`Cannot ${call.request.method ?? 'GET'} ${requestPath(call.request)}`),
+      );
     }
     const subject: PolicySubject = {
       user: requestUser(call.request),
@@ -208,8 +285,21 @@ export class FilaExportService implements OnModuleInit {
     await authorize(runtime, subject, 'viewAny');
     await authorize(runtime, subject, 'export');
     const columns: ResolvedExportColumn[] = [];
+    const targets = new Map<string, boolean>();
     for (const column of exportRuntime.columns) {
-      if (!column.visible || (await column.visible(subject.user)) === true) columns.push(column);
+      if (column.visible && (await column.visible(subject.user)) !== true) continue;
+      // A relation attribute the list does not show needs the target's own `viewAny` (§20.3,
+      // review WP2.10 M1): without it the column is left out, like a `visible` that says no.
+      if (column.target !== undefined && !column.listed) {
+        let allowed = targets.get(column.target);
+        if (allowed === undefined) {
+          const target = this.registry.runtimes.get(column.target);
+          allowed = target !== undefined && (await can(target, subject, 'viewAny'));
+          targets.set(column.target, allowed);
+        }
+        if (!allowed) continue;
+      }
+      columns.push(column);
     }
     if (columns.length === 0) throw forbidden(runtime, 'export');
 
@@ -249,24 +339,86 @@ export class FilaExportService implements OnModuleInit {
     return prepared;
   }
 
-  /** One keyset batch: the rows after `cursor` (the last raw row of the previous batch). */
-  private batch(prepared: PreparedExport, take: number, cursor: Row | undefined): Promise<Row[]> {
-    const { runtime } = prepared;
+  /**
+   * One batch: with `keyset`, the rows after `cursor` (the last raw row of the previous batch);
+   * with `offset`, the rows after the first `done`.
+   */
+  private batch(
+    prepared: StreamPlan,
+    take: number,
+    cursor: Row | undefined,
+    done: number,
+  ): Promise<Row[]> {
+    const { runtime, strategy } = prepared;
     const exportRuntime = exportOf(runtime);
-    const where = cursor
-      ? andWhere(
-          prepared.where,
-          runtime.compiler.after(prepared.sort, (path) => rawValue(cursor, path)),
-        )
-      : prepared.where;
+    const keyset = strategy.kind === 'keyset';
+    const where =
+      keyset && cursor
+        ? andWhere(
+            prepared.where,
+            runtime.compiler.after(prepared.sort, (path) => rawValue(cursor, path), {
+              enumOrder: (path) => strategy.enumOrder.get(path),
+            }),
+          )
+        : prepared.where;
     return Promise.resolve(
       delegateOf(this.moduleOptions.prisma, runtime).findMany({
         where,
         orderBy: prepared.orderBy,
+        ...(!keyset && done > 0 ? { skip: done } : {}),
         take,
         select: exportRuntime.select,
       }),
     ) as Promise<Row[]>;
+  }
+
+  /**
+   * Keyset when every sort key has an exact cursor and the database's comparison (enums in
+   * Postgres' order); OFFSET batches otherwise (review WP2.10 S1/S2).
+   */
+  private async strategy(prepared: PreparedExport): Promise<BatchStrategy> {
+    const { runtime } = prepared;
+    const enumOrder = new Map<string, readonly string[]>();
+    for (const key of runtime.compiler.sortKeys(prepared.sort)) {
+      const field = runtime.whitelist.fields.get(key.field);
+      const relation = field?.relation
+        ? runtime.whitelist.relations.get(field.relation)
+        : undefined;
+      const model = relation ? relation.model : runtime.resource.model;
+      const attribute = relation ? key.field.slice(relation.name.length + 1) : key.field;
+      const check = await this.safety.check(model, attribute);
+      if (!check.safe) {
+        const reason = `${key.field}: ${check.reason}`;
+        const warning = `${runtime.name}.${reason}`;
+        if (!this.warned.has(warning)) {
+          this.warned.add(warning);
+          this.logger.warn(
+            `CSV export of ${runtime.name} sorted by ${key.field} uses OFFSET batches (${check.reason})`,
+          );
+        }
+        return { kind: 'offset', reason };
+      }
+      if (check.enumOrder) enumOrder.set(key.field, check.enumOrder);
+    }
+    return { kind: 'keyset', enumOrder };
+  }
+
+  /** An error of a navigated export, as a downloaded text file (§20.9). */
+  private navigationError(name: string, res: ServerResponse, error: unknown): void {
+    const body = toFilaErrorBody(error, this.registry, name);
+    if (body.statusCode >= 500) {
+      this.logger.error(
+        `Export of ${name} failed before the first row`,
+        error instanceof Error ? error.stack : String(error),
+      );
+    }
+    const base = this.registry.runtimes.get(name)?.export?.filename ?? name;
+    res.statusCode = body.statusCode;
+    res.setHeader('content-type', 'text/plain; charset=utf-8');
+    res.setHeader('content-disposition', contentDisposition(`${base}-export-error.txt`));
+    res.setHeader('cache-control', 'no-store');
+    res.setHeader('x-content-type-options', 'nosniff');
+    res.end(`${body.message}\r\n`);
   }
 
   /** The list's scope: `operation: 'list'`, so a scope can never leave the export unbounded. */
@@ -320,6 +472,12 @@ export class FilaExportService implements OnModuleInit {
   private options(): FilaExportOptions {
     return (this.moduleOptions.export as FilaExportOptions | undefined) ?? {};
   }
+}
+
+/** A request the browser sent as a top-level navigation (`Sec-Fetch-Mode: navigate`). */
+function isNavigation(request: FilaRequest): boolean {
+  const mode = request.headers?.['sec-fetch-mode'];
+  return mode === 'navigate';
 }
 
 function setFileHeaders(res: ServerResponse, prepared: PreparedExport): void {

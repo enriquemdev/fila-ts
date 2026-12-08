@@ -48,6 +48,10 @@ export interface ResolvedExportColumn {
   readonly label: string;
   /** `customer` of `customer.name`; absent for the record's own fields. */
   readonly relation?: string;
+  /** The relation's target resource (its `viewAny` guards attributes the list does not show). */
+  readonly target?: string;
+  /** The list also shows this relation attribute (`relation.select`, e.g. the title). */
+  readonly listed?: boolean;
   readonly attribute: string;
   readonly kind: ExportValueKind;
   readonly decimals?: number;
@@ -199,7 +203,13 @@ export function resolveExport(
     columns.push({
       path,
       label,
-      ...(relation ? { relation: relation.name } : {}),
+      ...(relation
+        ? {
+            relation: relation.name,
+            target: relation.resource,
+            listed: relation.select.includes(attribute),
+          }
+        : {}),
       attribute,
       kind,
       ...(decimals !== undefined ? { decimals } : {}),

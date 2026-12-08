@@ -457,3 +457,139 @@ describe('CSV export · scope, column rules, row cap and audit (test module)', (
     expect(events.map((event) => event.outcome)).toEqual(['completed', 'failed']);
   });
 });
+
+describe('CSV export · column access, navigation errors, bulk cap (review WP2.10)', () => {
+  let app: INestApplication<App>;
+  let prisma: PrismaService;
+  const get = (url: string, user?: string, headers: Record<string, string> = {}) => {
+    const test = request(app.getHttpServer())
+      .get(url)
+      .buffer(true)
+      .parse(binary as never)
+      .set(headers);
+    return user ? test.set('x-user', user) : test;
+  };
+
+  // `bob` may not list customers; the other users may.
+  const customerServer = defineResourceServer<
+    typeof customers,
+    DemoUser,
+    Prisma.CustomerWhereInput
+  >(customers, {
+    policy: {
+      viewAny: (user) => user.id !== 'bob',
+      view: () => true,
+      export: () => true,
+    },
+    export: { maxRows: 2 },
+  });
+  const orderServer = defineResourceServer<typeof orders, DemoUser, Prisma.OrderWhereInput>(
+    orders,
+    {
+      actions: orderActions,
+      export: {
+        columns: [
+          { field: 'reference' },
+          // Listed by the orders list (the relation's title): no extra check.
+          { field: 'customer.name', label: 'Customer' },
+          // Not in the list: needs `viewAny` on customers (M1).
+          { field: 'customer.email', label: 'Customer email' },
+          // `visible` includes a column only for `true` (N1).
+          { field: 'status', visible: () => undefined as unknown as boolean },
+          { field: 'notes', visible: () => 'yes' as unknown as boolean },
+        ],
+      },
+    },
+  );
+
+  beforeAll(async () => {
+    const ref = await Test.createTestingModule({
+      imports: [
+        PrismaModule,
+        FilaModule.forRootAsync({
+          resources: [customerServer, defineResourceServer(products), orderServer],
+          metadata: filaMetadata,
+          inject: [PrismaService],
+          useFactory: (prismaService: PrismaService) => ({
+            prisma: prismaService,
+            getUser: (context) => {
+              const header = context
+                .switchToHttp()
+                .getRequest<{ headers: Record<string, unknown> }>().headers['x-user'];
+              return typeof header === 'string' ? { id: header, role: 'admin' as const } : null;
+            },
+          }),
+        }),
+      ],
+    }).compile();
+    app = configureApp(ref.createNestApplication<INestApplication<App>>());
+    await app.init();
+    prisma = app.get(PrismaService);
+  });
+  beforeEach(async () => {
+    await seedFila(prisma);
+  });
+  afterAll(async () => {
+    await app?.close();
+  });
+
+  it('a relation attribute the list does not show needs viewAny on the target (M1)', async () => {
+    const root = await get(`${ORDERS}/export/csv?sort=reference`, 'root').expect(200);
+    expect(csvRows(root)[0]).toEqual(['Reference', 'Customer', 'Customer email']);
+    expect(csvRows(root)[1]).toEqual(['ORD-001', 'Ada Lovelace', 'ada@example.com']);
+    const bob = await get(`${ORDERS}/export/csv?sort=reference`, 'bob').expect(200);
+    expect(csvRows(bob)[0]).toEqual(['Reference', 'Customer']);
+    expect(bytes(bob).toString()).not.toContain('@example');
+  });
+
+  it('visible returning undefined or a truthy non-boolean leaves the column out (N1)', async () => {
+    const res = await get(`${ORDERS}/export/csv`, 'root').expect(200);
+    expect(csvRows(res)[0]).not.toContain('Status');
+    expect(csvRows(res)[0]).not.toContain('Notes');
+  });
+
+  it('a resource without export answers like a route that does not exist (N8)', async () => {
+    const missing = await get(`${PRODUCTS}/export/csv`, 'root').expect(404);
+    const unknown = await get(`${PRODUCTS}/export/tsv`, 'root').expect(404);
+    expect(JSON.parse(bytes(missing).toString())).toEqual({
+      statusCode: 404,
+      code: 'not_found',
+      message: 'Cannot GET /api/admin/products/export/csv',
+    });
+    expect(JSON.parse(bytes(unknown).toString()).message).toBe(
+      'Cannot GET /api/admin/products/export/tsv',
+    );
+  });
+
+  it('a navigated export that fails downloads the error as text instead of leaving the panel (M3)', async () => {
+    const navigate = { 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document' };
+    const tooLarge = await get(`${CUSTOMERS}/export/csv`, 'root', navigate).expect(422);
+    expect(tooLarge.headers['content-type']).toBe('text/plain; charset=utf-8');
+    expect(tooLarge.headers['content-disposition']).toBe(
+      `attachment; filename="customers-export-error.txt"; filename*=UTF-8''customers-export-error.txt`,
+    );
+    expect(bytes(tooLarge).toString()).toBe(
+      'This export has 3 rows; the limit is 2. Narrow it down with filters or search.\r\n',
+    );
+    const invalid = await get(`${ORDERS}/export/csv?page=1`, 'root', navigate).expect(400);
+    expect(invalid.headers['content-disposition']).toMatch(
+      /^attachment; filename="orders-export-error\.txt"/,
+    );
+    // A script's request (fetch, HEAD preflight) keeps the JSON error body.
+    const json = await get(`${CUSTOMERS}/export/csv`, 'root', { 'sec-fetch-mode': 'cors' }).expect(
+      422,
+    );
+    expect(JSON.parse(bytes(json).toString()).code).toBe('export_too_large');
+  });
+
+  it('bulk actions accept at most a page of ids, like bulk delete (N9)', async () => {
+    const ids = (n: number) => Array.from({ length: n }, (_, i) => 900_000 + i);
+    const action = (count: number) =>
+      request(app.getHttpServer())
+        .post(`${ORDERS}/actions/cancel`)
+        .set('x-user', 'root')
+        .send({ ids: ids(count), data: { reason: 'Customer asked' } });
+    expect((await action(100)).status).toBe(200);
+    expect((await action(101)).status).toBe(422);
+  });
+});
