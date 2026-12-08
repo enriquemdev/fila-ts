@@ -135,6 +135,6 @@ test('wizard (create) and edit form', async ({ page }) => {
 test('view page: infolist and relation manager', async ({ page }) => {
   await open(page, `/admin/customers/${customerId}`);
   const manager = page.locator('[data-slot="relation-manager"]');
-  await expect(manager.getByRole('link', { name: reference(1) })).toBeVisible();
+  await expect(manager.getByRole('link', { name: reference(1), exact: true })).toBeVisible();
   await auditTouch(page, 'customer view');
 });

@@ -3,6 +3,18 @@ import { expect, type Page } from '@playwright/test';
 
 /** What a touch-density page must satisfy (WP2.11), checked on what is on screen right now. */
 export async function auditTouch(page: Page, where: string): Promise<void> {
+  // Measure the settled UI: drawers, sheets and dialogs slide/fade in (mid-fade text fails contrast).
+  await page.evaluate(async () => {
+    const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+    for (let round = 0; round < 10; round += 1) {
+      await frame();
+      await frame();
+      const running = document.getAnimations().filter((a) => a.playState === 'running');
+      if (running.length === 0) return;
+      await Promise.all(running.map((animation) => animation.finished.catch(() => null)));
+    }
+  });
+
   // 1. No page-level horizontal scroll (inner scroll containers, e.g. a wide table, are fine).
   const { scrollWidth, innerWidth } = await page.evaluate(() => ({
     scrollWidth: document.scrollingElement?.scrollWidth ?? 0,
@@ -47,7 +59,11 @@ export async function auditTouch(page: Page, where: string): Promise<void> {
         if (el.closest('[aria-hidden="true"], [inert], .sr-only')) continue;
         const style = getComputedStyle(el);
         if (style.visibility === 'hidden' || style.display === 'none') continue;
-        const rect = el.getBoundingClientRect();
+        // An input group's input: the target is the bordered group it fills.
+        const box = el.matches('[data-slot="input-group-control"]')
+          ? (el.closest('[data-slot="input-group"]') ?? el)
+          : el;
+        const rect = box.getBoundingClientRect();
         if (rect.width === 0 || rect.height === 0) continue;
         let width = rect.width;
         let height = rect.height;
@@ -78,6 +94,9 @@ export async function auditTouch(page: Page, where: string): Promise<void> {
   // 3. axe: no serious or critical violation (WCAG 2.1 A/AA).
   const results = await new AxeBuilder({ page })
     .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
+    // Base UI's focus guards: invisible `role="button"` spans that bounce focus back into a modal
+    // (third-party markup, never a pointer or screen-reader target).
+    .exclude('[data-base-ui-focus-guard]')
     .analyze();
   const blocking = results.violations
     .filter((violation) => violation.impact === 'serious' || violation.impact === 'critical')

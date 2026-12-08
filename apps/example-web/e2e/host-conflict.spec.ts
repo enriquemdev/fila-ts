@@ -37,7 +37,7 @@ test('fila components keep their styles inside a hostile host, and the host keep
   await page.goto('/host-conflict/customers');
   const main = page.getByRole('main');
   await expect(main.getByRole('table', { name: 'Customers' })).toBeVisible();
-  await expect(main.getByRole('link', { name: /Customer 01/ }).first()).toBeVisible();
+  await expect(main.getByRole('cell', { name: /@/ }).first()).toBeVisible(); // rows loaded
 
   // The link styled as a primary button ("New customer"): the evaluation's green-on-green bug.
   const create = main.getByRole('link', { name: 'New customer' });
@@ -80,7 +80,15 @@ test('fila components keep their styles inside a hostile host, and the host keep
     true,
   );
   expect(
-    await dialog.evaluate((el) => getComputedStyle(el).getPropertyValue('--fila-primary')),
+    await dialog.evaluate((el) => {
+      // The resolved color (custom properties compute to their raw text in WebKit).
+      const probe = document.createElement('span');
+      probe.style.color = 'var(--fila-primary)';
+      el.append(probe);
+      const color = getComputedStyle(probe).color;
+      probe.remove();
+      return color;
+    }),
   ).toBe(BRAND);
   expect(await css(dialog, 'background-color')).toBe(
     await tokenColor(page, 'var(--fila-popover)', 'background-color'),
