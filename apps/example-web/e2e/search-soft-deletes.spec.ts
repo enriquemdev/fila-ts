@@ -54,10 +54,13 @@ test('find a customer with Cmd+K, delete it, see it in the trash and restore it'
   // 1. Open the panel home and trigger Global Search via Cmd+K / Ctrl+K.
   await page.goto('/admin');
   await expect(page.getByRole('button', { name: 'Search' })).toBeVisible();
-  await page.keyboard.press('ControlOrMeta+k');
-
   const searchInput = page.getByRole('combobox', { name: 'Global search' });
-  await expect(searchInput).toBeFocused();
+  // The shortcut listener is attached after hydration; a press that lands earlier is lost, so
+  // retry the press until the dialog opens (the shortcut itself is what is under test).
+  await expect(async () => {
+    if (!(await searchInput.isVisible())) await page.keyboard.press('ControlOrMeta+k');
+    await expect(searchInput).toBeFocused({ timeout: 1_000 });
+  }).toPass({ timeout: 10_000 });
   await searchInput.fill(TAG);
 
   // Result appears in the Customers group with its email detail.
