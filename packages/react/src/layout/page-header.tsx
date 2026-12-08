@@ -27,10 +27,13 @@ export function PageHeader({
     <div data-slot="page-header" className={cn('flex flex-col gap-4', className)}>
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="flex min-w-0 flex-col gap-1">
-          <Heading className="truncate font-heading font-semibold text-2xl tracking-tight">
+          <Heading
+            data-slot="page-title"
+            className="truncate font-fila-heading font-semibold text-2xl tracking-tight"
+          >
             {title}
           </Heading>
-          {description && <p className="text-muted-foreground text-sm">{description}</p>}
+          {description && <p className="text-fila-muted-foreground text-sm">{description}</p>}
         </div>
         {actions && (
           <div

@@ -12,6 +12,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { namespaceTokens } from './fila-tokens.mjs';
 
 const pkg = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const repo = resolve(pkg, '../..');
@@ -91,6 +92,11 @@ function normalize(content, fileName) {
  * resolved. So `local` shows only our own edits.
  */
 function asShadcnAdd(content) {
+  // WP2.11: plus the `--fila-*` token namespace (scripts/fila-tokens.mjs), applied to src/ too.
+  return namespaceTokens(asShadcnAddRaw(content));
+}
+
+function asShadcnAddRaw(content) {
   return content
     .replaceAll(/["']@\/registry\/[\w-]+\/ui\/([\w-]+)["']/g, "'./$1.tsx'")
     .replaceAll(/["']@\/registry\/[\w-]+\/hooks\/([\w-]+)["']/g, "'./$1.ts'")

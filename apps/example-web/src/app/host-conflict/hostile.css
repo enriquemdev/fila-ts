@@ -1,0 +1,58 @@
+/*
+ * Hostile host CSS (WP2.11 e2e fixture, `e2e/host-conflict.spec.ts`): the kind of unlayered global
+ * rules and clashing token names a real host app has. Loaded only by /host-conflict. Nothing here may
+ * change how the fila panel renders, and fila's CSS may not change these host elements.
+ */
+:root {
+  --muted: rgb(255, 0, 255);
+  --border: rgb(255, 0, 0);
+  --radius: 40px;
+  --primary: rgb(0, 0, 255);
+  --primary-foreground: rgb(255, 255, 0);
+  --background: rgb(0, 0, 0);
+  --foreground: rgb(255, 255, 0);
+  --brand: rgb(31, 81, 48);
+}
+
+* {
+  box-sizing: content-box;
+}
+
+a {
+  color: var(--brand);
+  text-decoration: underline wavy;
+}
+
+a:hover {
+  color: rgb(0, 100, 0);
+}
+
+button {
+  background: rgb(255, 0, 0);
+  color: rgb(255, 255, 0);
+  border: 3px solid rgb(0, 0, 0);
+  border-radius: 0;
+  padding: 20px;
+  font-size: 30px;
+  text-transform: uppercase;
+}
+
+input,
+textarea,
+select {
+  font-size: 10px;
+  border: 5px dashed rgb(255, 0, 0);
+  background: rgb(255, 255, 0);
+}
+
+h1,
+h2 {
+  color: rgb(255, 165, 0);
+  font-size: 50px;
+}
+
+table,
+th,
+td {
+  border: 2px solid rgb(255, 0, 0);
+}

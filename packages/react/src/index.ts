@@ -281,6 +281,7 @@ export {
   useResourceTable,
 } from './table/use-resource-table.ts';
 // ── Theme (WP1.4) ───────────────────────────────────────────────────────────────────────────────
+export * from './theme/fila-scope.tsx';
 export * from './theme/theme-toggle.tsx';
 export * from './theme/use-hydrated.ts';
 // ── UI primitives (WP1.4): shadcn 4.24 `base-nova` on Base UI, styled with the host's tokens ───
@@ -323,6 +324,7 @@ export * from './ui/kbd.tsx';
 export * from './ui/label.tsx';
 export * from './ui/pagination.tsx';
 export * from './ui/popover.tsx';
+export * from './ui/portal-container.ts';
 export * from './ui/radio-group.tsx';
 export * from './ui/scroll-area.tsx';
 export * from './ui/select.tsx';

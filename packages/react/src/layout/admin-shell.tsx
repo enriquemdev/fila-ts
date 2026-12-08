@@ -93,8 +93,9 @@ export function AdminShell({
           onOpenChange={onSidebarOpenChange}
         >
           <a
+            data-slot="skip-link"
             href={`#${mainId}`}
-            className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-md focus:bg-background focus:px-3 focus:py-2 focus:text-sm focus:shadow-md focus:ring-3 focus:ring-ring/50"
+            className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-fila-md focus:bg-fila-background focus:px-3 focus:py-2 focus:text-sm focus:shadow-md focus:ring-3 focus:ring-fila-ring/50"
           >
             {context.labels.skipToContent}
           </a>
@@ -119,7 +120,8 @@ export function AdminShell({
               id={mainId}
               tabIndex={-1}
               className={cn(
-                'flex min-w-0 flex-1 flex-col gap-6 p-4 outline-none md:p-6',
+                // WP2.11: side and bottom safe-area insets (landscape notch, home indicator).
+                'flex min-w-0 flex-1 flex-col gap-6 p-4 pr-[max(1rem,env(safe-area-inset-right))] pb-[max(1rem,env(safe-area-inset-bottom))] outline-none md:p-6 md:pr-[max(1.5rem,env(safe-area-inset-right))] md:pb-[max(1.5rem,env(safe-area-inset-bottom))] pl-[max(1rem,env(safe-area-inset-left))] md:pl-[max(1.5rem,env(safe-area-inset-left))] lg:pl-6',
                 contentClassName,
               )}
             >

@@ -366,4 +366,63 @@ describe('ResourceTable mounted in FilaPanel', () => {
       result.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.html).join(' | ')}`),
     ).toEqual([]);
   });
+
+  describe('narrow layouts (WP2.11)', () => {
+    const OriginalResizeObserver = window.ResizeObserver;
+    const originalMatchMedia = window.matchMedia;
+    afterEach(() => {
+      window.ResizeObserver = OriginalResizeObserver;
+      window.matchMedia = originalMatchMedia;
+    });
+
+    it('collapses several row actions into one menu when the table is narrow', async () => {
+      // Every observed element reports 600px (< ROW_ACTIONS_INLINE_MIN_WIDTH).
+      window.ResizeObserver = class {
+        constructor(private readonly callback: ResizeObserverCallback) {}
+        observe(target: Element) {
+          this.callback(
+            [{ target, contentRect: { width: 600 } } as unknown as ResizeObserverEntry],
+            this as unknown as ResizeObserver,
+          );
+        }
+        unobserve() {}
+        disconnect() {}
+      };
+      renderTable('?perPage=10');
+      const grid = await table();
+      const trigger = await within(grid).findByRole('button', { name: 'Actions for Product 3' });
+      expect(within(grid).queryByRole('button', { name: 'Delete Product 3' })).toBeNull();
+      expect(within(grid).queryByRole('link', { name: 'Edit Product 3' })).toBeNull();
+
+      await user().click(trigger);
+      const menu = await screen.findByRole('menu');
+      expect(
+        within(menu)
+          .getAllByRole('menuitem')
+          .map((item) => item.textContent),
+      ).toEqual(['Edit', 'Delete']);
+      expect(within(menu).getByRole('menuitem', { name: 'Edit' }).getAttribute('href')).toBe(
+        '/admin/products/3/edit',
+      );
+      await user().click(within(menu).getByRole('menuitem', { name: 'Delete' }));
+      const dialog = await screen.findByRole('alertdialog');
+      expect(dialog.textContent).toContain('Delete Product 3?');
+      // The popups render inside the panel's scope (portal container), not in <body> directly.
+      expect(dialog.closest('[data-fila-scope]')).not.toBeNull();
+    });
+
+    it('opens the filters in a sheet on phones', async () => {
+      window.matchMedia = ((query: string) => ({
+        ...originalMatchMedia(query),
+        matches: query === '(max-width: 767px)',
+      })) as typeof window.matchMedia;
+      renderTable();
+      await table();
+      const search = screen.getByLabelText('Search and filter products');
+      expect(within(search).queryByRole('combobox', { name: /Active/ })).toBeNull();
+      await user().click(within(search).getByRole('button', { name: 'Filters' }));
+      const sheet = await screen.findByRole('dialog', { name: 'Filter products' });
+      expect(within(sheet).getByText('Active')).toBeDefined();
+    });
+  });
 });

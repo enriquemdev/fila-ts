@@ -48,9 +48,9 @@ export function UserMenu({ user, items = [], onSignOut }: UserMenuProps) {
       <DropdownMenuContent align="end" className="min-w-56">
         <DropdownMenuGroup>
           <DropdownMenuLabel className="flex flex-col gap-0.5 font-normal">
-            <span className="truncate font-medium text-foreground">{user.name}</span>
+            <span className="truncate font-medium text-fila-foreground">{user.name}</span>
             {user.email && (
-              <span className="truncate text-muted-foreground text-xs">{user.email}</span>
+              <span className="truncate text-fila-muted-foreground text-xs">{user.email}</span>
             )}
           </DropdownMenuLabel>
         </DropdownMenuGroup>

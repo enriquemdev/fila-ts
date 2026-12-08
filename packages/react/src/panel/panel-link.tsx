@@ -11,8 +11,9 @@ export interface PanelLinkProps extends AnchorProps {
 
 /**
  * Client-side link for panel pages. Goes through Refine's router provider (Next's `<Link>` in a
- * Next host), so the package does not import `next/link` itself.
+ * Next host), so the package does not import `next/link` itself. `data-slot="panel-link"` (unless
+ * given) puts it under the host-CSS guard of styles.css (WP2.11).
  */
 export function PanelLink({ href, ...props }: PanelLinkProps) {
-  return <Link<AnchorProps> to={href} {...props} />;
+  return <Link<AnchorProps> to={href} data-slot="panel-link" {...props} />;
 }

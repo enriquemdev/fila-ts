@@ -8,6 +8,7 @@ import { XIcon } from 'lucide-react';
 import type * as React from 'react';
 
 import { Button } from './button.tsx';
+import { usePortalContainer } from './portal-container.ts';
 
 function Dialog({ ...props }: DialogPrimitive.Root.Props) {
   return <DialogPrimitive.Root data-slot="dialog" {...props} />;
@@ -18,7 +19,9 @@ function DialogTrigger({ ...props }: DialogPrimitive.Trigger.Props) {
 }
 
 function DialogPortal({ ...props }: DialogPrimitive.Portal.Props) {
-  return <DialogPrimitive.Portal data-slot="dialog-portal" {...props} />;
+  // fila-ts: portals into the nearest FilaScope (WP2.11).
+  const container = usePortalContainer();
+  return <DialogPrimitive.Portal data-slot="dialog-portal" container={container} {...props} />;
 }
 
 function DialogClose({ ...props }: DialogPrimitive.Close.Props) {
@@ -52,7 +55,9 @@ function DialogContent({
       <DialogPrimitive.Popup
         data-slot="dialog-content"
         className={cn(
-          'fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl bg-popover p-4 text-sm text-popover-foreground ring-1 ring-foreground/10 duration-100 outline-none sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95',
+          // fila-ts: never taller than the viewport (minus safe areas); the content scrolls inside and
+          // the footer sticks to the bottom (WP2.11).
+          'fixed top-1/2 left-1/2 z-50 grid max-h-[calc(100dvh-2rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 overflow-y-auto overscroll-contain rounded-fila-xl bg-fila-popover p-4 text-sm text-fila-popover-foreground ring-1 ring-fila-foreground/10 duration-100 outline-none sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95',
           className,
         )}
         {...props}
@@ -90,7 +95,8 @@ function DialogFooter({
     <div
       data-slot="dialog-footer"
       className={cn(
-        '-mx-4 -mb-4 flex flex-col-reverse gap-2 rounded-b-xl border-t bg-muted/50 p-4 sm:flex-row sm:justify-end',
+        // fila-ts: sticky (scrolling dialogs keep their actions in view), so the background is opaque.
+        'sticky bottom-0 -mx-4 -mb-4 flex flex-col-reverse gap-2 rounded-b-fila-xl border-t bg-[color-mix(in_oklab,var(--fila-muted)_50%,var(--fila-popover))] p-4 sm:flex-row sm:justify-end',
         className,
       )}
       {...props}
@@ -107,9 +113,9 @@ function DialogTitle({ className, ...props }: DialogPrimitive.Title.Props) {
   return (
     <DialogPrimitive.Title
       data-slot="dialog-title"
-      // fila-ts: `font-heading`, the CLI's output for the registry's `cn-font-heading` marker, so the
+      // fila-ts: `font-fila-heading`, the CLI's output for the registry's `cn-font-heading` marker, so the
       // host's --font-heading reaches the title (WP1.4 review I2).
-      className={cn('font-heading text-base leading-none font-medium', className)}
+      className={cn('font-fila-heading text-base leading-none font-medium', className)}
       {...props}
     />
   );
@@ -120,7 +126,7 @@ function DialogDescription({ className, ...props }: DialogPrimitive.Description.
     <DialogPrimitive.Description
       data-slot="dialog-description"
       className={cn(
-        'text-sm text-muted-foreground *:[a]:underline *:[a]:underline-offset-3 *:[a]:hover:text-foreground',
+        'text-sm text-fila-muted-foreground *:[a]:underline *:[a]:underline-offset-3 *:[a]:hover:text-fila-foreground',
         className,
       )}
       {...props}

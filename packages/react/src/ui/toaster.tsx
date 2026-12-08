@@ -37,10 +37,10 @@ export function FilaToaster(props: FilaToasterProps) {
       }}
       style={
         {
-          '--normal-bg': 'var(--popover)',
-          '--normal-text': 'var(--popover-foreground)',
-          '--normal-border': 'var(--border)',
-          '--border-radius': 'var(--radius)',
+          '--normal-bg': 'var(--fila-popover)',
+          '--normal-text': 'var(--fila-popover-foreground)',
+          '--normal-border': 'var(--fila-border)',
+          '--border-radius': 'var(--fila-radius)',
         } as React.CSSProperties
       }
       toastOptions={{ classNames: { toast: 'cn-toast' } }}

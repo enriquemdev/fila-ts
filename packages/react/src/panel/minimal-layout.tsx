@@ -25,7 +25,7 @@ export function MinimalLayout({ children }: FilaLayoutProps) {
     <div className="flex min-h-full flex-1 flex-col md:flex-row">
       <nav
         aria-label="Panel"
-        className="border-border border-b p-4 md:w-56 md:border-r md:border-b-0"
+        className="border-fila-border border-b p-4 md:w-56 md:border-r md:border-b-0"
       >
         <PanelLink href={urls.home()} className="mb-3 block font-semibold">
           Admin
@@ -39,7 +39,7 @@ export function MinimalLayout({ children }: FilaLayoutProps) {
                 <PanelLink
                   href={href}
                   aria-current={active ? 'page' : undefined}
-                  className="block rounded-md px-2 py-1 text-sm hover:bg-muted aria-[current=page]:bg-muted aria-[current=page]:font-medium"
+                  className="block rounded-fila-md px-2 py-1 text-sm hover:bg-fila-muted aria-[current=page]:bg-fila-muted aria-[current=page]:font-medium"
                 >
                   {resource.pluralLabel}
                 </PanelLink>

@@ -206,7 +206,7 @@ function PickerTrigger({
           disabled={disabled}
           data-empty={empty || undefined}
           className={cn(
-            'w-full justify-start px-2.5 text-left font-normal data-empty:text-muted-foreground',
+            'w-full justify-start px-2.5 text-left font-normal data-empty:text-fila-muted-foreground',
             className,
           )}
           {...aria}

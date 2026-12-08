@@ -3,7 +3,7 @@ import { cva, type VariantProps } from 'class-variance-authority';
 // fila-ts: kept apart from field.tsx so the component module only exports components (Fast Refresh).
 
 export const fieldVariants = cva(
-  'group/field flex w-full gap-2 data-[invalid=true]:text-destructive',
+  'group/field flex w-full gap-2 data-[invalid=true]:text-fila-destructive',
   {
     variants: {
       orientation: {

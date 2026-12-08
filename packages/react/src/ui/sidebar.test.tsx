@@ -21,7 +21,7 @@ import {
   useSidebar,
 } from '../index.ts';
 
-// useIsMobile() reads window.innerWidth (< 768 → mobile) after mount.
+// useIsMobile() reads window.innerWidth (< 1024 → mobile, WP2.11) after mount.
 function setViewport(width: number) {
   Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: width });
 }

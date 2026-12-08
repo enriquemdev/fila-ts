@@ -29,13 +29,13 @@ export interface AdminSidebarProps {
 function BrandBlock({ brand }: { brand: ShellBrand }) {
   return (
     <>
-      <div className="flex aspect-square size-8 shrink-0 items-center justify-center rounded-lg bg-sidebar-primary text-sidebar-primary-foreground [&_svg]:size-4">
+      <div className="flex aspect-square size-8 shrink-0 items-center justify-center rounded-fila-lg bg-fila-sidebar-primary text-fila-sidebar-primary-foreground [&_svg]:size-4">
         {brand.logo ?? <LayoutDashboardIcon aria-hidden />}
       </div>
       <div className="grid flex-1 text-left text-sm leading-tight">
         <span className="truncate font-semibold">{brand.name}</span>
         {brand.description && (
-          <span className="truncate text-muted-foreground text-xs">{brand.description}</span>
+          <span className="truncate text-fila-muted-foreground text-xs">{brand.description}</span>
         )}
       </div>
     </>

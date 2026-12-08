@@ -735,7 +735,7 @@ export function ResourceForm({
         <div
           role="status"
           data-slot="server-updated-notice"
-          className="flex items-center justify-between gap-3 rounded-lg border border-border bg-muted/50 px-3 py-2 text-muted-foreground text-sm"
+          className="flex items-center justify-between gap-3 rounded-fila-lg border border-fila-border bg-fila-muted/50 px-3 py-2 text-fila-muted-foreground text-sm"
         >
           <span>
             {labels?.serverUpdated ??
@@ -762,7 +762,7 @@ export function ResourceForm({
           tabIndex={-1}
           role="alert"
           data-slot="form-errors"
-          className="flex items-start gap-2.5 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-destructive text-sm outline-none focus-visible:ring-3 focus-visible:ring-destructive/30"
+          className="flex items-start gap-2.5 rounded-fila-lg border border-fila-destructive/40 bg-fila-destructive/5 p-3 text-fila-destructive text-sm outline-none focus-visible:ring-3 focus-visible:ring-fila-destructive/30"
         >
           <CircleAlertIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
           {serverFormErrors.length === 1 ? (

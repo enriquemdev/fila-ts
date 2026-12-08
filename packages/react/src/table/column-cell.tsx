@@ -50,7 +50,9 @@ export interface ColumnCellProps {
 /** Renders one cell from the column definition (`text`, `badge`, `boolean`, `date`, `number`, `money`). */
 export function ColumnCell({ column, record, locale }: ColumnCellProps) {
   const value = readPath(record, column.field);
-  const placeholder = <span className="text-muted-foreground">{column.placeholder ?? '—'}</span>;
+  const placeholder = (
+    <span className="text-fila-muted-foreground">{column.placeholder ?? '—'}</span>
+  );
   if (isBlank(value)) return placeholder;
 
   switch (column.type) {
@@ -73,7 +75,7 @@ export function ColumnCell({ column, record, locale }: ColumnCellProps) {
           <span className="sr-only">Yes</span>
         </span>
       ) : (
-        <span className="inline-flex items-center text-muted-foreground">
+        <span className="inline-flex items-center text-fila-muted-foreground">
           <XIcon aria-hidden className="size-4" />
           <span className="sr-only">No</span>
         </span>

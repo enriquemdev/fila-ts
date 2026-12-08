@@ -232,19 +232,20 @@ export function SchemaWizard<L extends { readonly type: string }, C>({
               return (
                 <li key={item.key} className="flex items-center gap-2">
                   <button
+                    data-slot="schema-wizard-step-button"
                     type="button"
                     disabled={validating || isFutureBlocked}
                     aria-current={isCurrent ? 'step' : undefined}
                     onClick={() => void goToStep(index)}
                     className={cn(
-                      'inline-flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm transition-colors outline-none',
-                      'focus-visible:ring-3 focus-visible:ring-ring/50',
+                      'inline-flex items-center gap-2 rounded-fila-lg px-2.5 py-1.5 text-left text-sm transition-colors outline-none',
+                      'focus-visible:ring-3 focus-visible:ring-fila-ring/50',
                       'disabled:pointer-events-none disabled:opacity-50',
                       // The description inherits this color: muted text on a tinted background
                       // would fall below WCAG AA contrast.
                       isCurrent
-                        ? 'bg-muted font-medium text-foreground'
-                        : 'text-muted-foreground hover:bg-muted hover:text-foreground',
+                        ? 'bg-fila-muted font-medium text-fila-foreground'
+                        : 'text-fila-muted-foreground hover:bg-fila-muted hover:text-fila-foreground',
                     )}
                   >
                     <span
@@ -252,10 +253,10 @@ export function SchemaWizard<L extends { readonly type: string }, C>({
                       className={cn(
                         'flex size-6 shrink-0 items-center justify-center rounded-full border font-medium text-xs',
                         isCurrent
-                          ? 'border-primary bg-primary text-primary-foreground'
+                          ? 'border-fila-primary bg-fila-primary text-fila-primary-foreground'
                           : isCompleted
-                            ? 'border-primary/40 bg-primary/10 text-primary'
-                            : 'border-border bg-background text-muted-foreground',
+                            ? 'border-fila-primary/40 bg-fila-primary/10 text-fila-primary'
+                            : 'border-fila-border bg-fila-background text-fila-muted-foreground',
                       )}
                     >
                       {isCompleted ? <CheckIcon className="size-3.5" /> : index + 1}

@@ -212,13 +212,13 @@ export function BelongsToFieldControl({
       />
       <ComboboxContent>
         {searchQuery.query.isError ? (
-          <div role="alert" className="px-2.5 py-2 text-center text-destructive text-sm">
+          <div role="alert" className="px-2.5 py-2 text-center text-fila-destructive text-sm">
             {searchQuery.query.error?.message ?? 'Could not load options'}
           </div>
         ) : isSearching && searchOptions.length === 0 ? (
           <div
             role="status"
-            className="flex items-center justify-center gap-2 py-3 text-muted-foreground text-sm"
+            className="flex items-center justify-center gap-2 py-3 text-fila-muted-foreground text-sm"
           >
             <Spinner aria-hidden />
             <span>Loading…</span>

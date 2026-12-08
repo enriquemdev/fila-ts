@@ -91,7 +91,7 @@ function AdminNavGroup({ group, activeHref }: { group: NavGroup; activeHref: str
     <Collapsible open={open || iconMode} onOpenChange={setOpen} render={<SidebarGroup />}>
       <SidebarGroupLabel
         render={<CollapsibleTrigger tabIndex={iconMode ? -1 : undefined} />}
-        className="w-full cursor-pointer hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+        className="w-full cursor-pointer hover:bg-fila-sidebar-accent hover:text-fila-sidebar-accent-foreground"
       >
         {group.label}
         <ChevronRightIcon

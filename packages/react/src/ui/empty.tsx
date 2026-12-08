@@ -7,7 +7,7 @@ function Empty({ className, ...props }: React.ComponentProps<'div'>) {
     <div
       data-slot="empty"
       className={cn(
-        'flex w-full min-w-0 flex-1 flex-col items-center justify-center gap-4 rounded-xl border-dashed p-6 text-center text-balance',
+        'flex w-full min-w-0 flex-1 flex-col items-center justify-center gap-4 rounded-fila-xl border-dashed p-6 text-center text-balance',
         className,
       )}
       {...props}
@@ -44,9 +44,9 @@ function EmptyTitle({ className, ...props }: React.ComponentProps<'div'>) {
   return (
     <div
       data-slot="empty-title"
-      // fila-ts: `font-heading`, the CLI's output for the registry's `cn-font-heading` marker, so the
+      // fila-ts: `font-fila-heading`, the CLI's output for the registry's `cn-font-heading` marker, so the
       // host's --font-heading reaches the title (WP1.4 review I2).
-      className={cn('font-heading text-sm font-medium tracking-tight', className)}
+      className={cn('font-fila-heading text-sm font-medium tracking-tight', className)}
       {...props}
     />
   );
@@ -57,7 +57,7 @@ function EmptyDescription({ className, ...props }: React.ComponentProps<'p'>) {
     <div
       data-slot="empty-description"
       className={cn(
-        'text-sm/relaxed text-muted-foreground [&>a]:underline [&>a]:underline-offset-4 [&>a:hover]:text-primary',
+        'text-sm/relaxed text-fila-muted-foreground [&>a]:underline [&>a]:underline-offset-4 [&>a:hover]:text-fila-primary',
         className,
       )}
       {...props}

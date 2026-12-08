@@ -155,7 +155,7 @@ export function SchemaRenderer<L extends { readonly type: string }, C>({
           element = (
             <fieldset
               data-slot="schema-fieldset"
-              className="min-w-0 rounded-lg border border-border p-4"
+              className="min-w-0 rounded-fila-lg border border-fila-border p-4"
             >
               <legend className="px-1.5 font-medium text-sm">{layout.label}</legend>
               <div className={cn('grid gap-4', gridColumnsClass(layout.columns))}>

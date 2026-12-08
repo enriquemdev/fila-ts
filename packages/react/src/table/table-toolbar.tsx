@@ -43,6 +43,7 @@ import {
   type TableFilterValue,
   type TableFilterValues,
 } from './filters.ts';
+import { FilterArea } from './filters-sheet.tsx';
 import { DEFAULT_TABLE_LOCALE } from './format.ts';
 import { QueryBuilder } from './query-builder.tsx';
 import { fitsCombinedFilterLimits } from './query-builder-model.ts';
@@ -137,38 +138,48 @@ export function TableToolbar({
           resetToken={resetToken}
         />
       )}
-      {resource.table.filters.map((filter) => {
-        const key = filterKey(filter);
-        const filterResetToken =
-          resetToken + (Object.hasOwn(revertTokens, key) ? (revertTokens[key] ?? 0) : 0);
-        return (
-          <FilterControl
-            key={key}
+      {/* WP2.11: inline, or in a bottom sheet on phones. */}
+      <FilterArea
+        label={`Filter ${resource.pluralLabel.toLowerCase()}`}
+        activeCount={
+          Object.values(filters).filter((value) => !isEmptyFilterUiValue(value)).length +
+          (trashedActive ? 1 : 0) +
+          (hasQueryBuilder && queryBuilder !== undefined ? 1 : 0)
+        }
+      >
+        {resource.table.filters.map((filter) => {
+          const key = filterKey(filter);
+          const filterResetToken =
+            resetToken + (Object.hasOwn(revertTokens, key) ? (revertTokens[key] ?? 0) : 0);
+          return (
+            <FilterControl
+              key={key}
+              resource={resource}
+              whitelist={whitelist}
+              filter={filter}
+              value={Object.hasOwn(filters, key) ? filters[key] : undefined}
+              onChange={(value) => handleFilterChange(key, value)}
+              locale={locale}
+              resetToken={filterResetToken}
+            />
+          );
+        })}
+        {hasSoftDeletes && <TrashedFilterControl value={trashed} onChange={onTrashedChange} />}
+        {hasQueryBuilder && (
+          <QueryBuilder
             resource={resource}
             whitelist={whitelist}
-            filter={filter}
-            value={Object.hasOwn(filters, key) ? filters[key] : undefined}
-            onChange={(value) => handleFilterChange(key, value)}
+            value={queryBuilder}
+            onChange={(next) => {
+              setLimitNotice(null);
+              onQueryBuilderChange(next);
+            }}
+            tableFilters={filters}
             locale={locale}
-            resetToken={filterResetToken}
+            resetToken={resetToken}
           />
-        );
-      })}
-      {hasSoftDeletes && <TrashedFilterControl value={trashed} onChange={onTrashedChange} />}
-      {hasQueryBuilder && (
-        <QueryBuilder
-          resource={resource}
-          whitelist={whitelist}
-          value={queryBuilder}
-          onChange={(next) => {
-            setLimitNotice(null);
-            onQueryBuilderChange(next);
-          }}
-          tableFilters={filters}
-          locale={locale}
-          resetToken={resetToken}
-        />
-      )}
+        )}
+      </FilterArea>
       {(active || search.trim() !== '') && (
         <Button variant="ghost" onClick={resetAll}>
           <FilterXIcon data-icon="inline-start" aria-hidden />
@@ -176,7 +187,7 @@ export function TableToolbar({
         </Button>
       )}
       {limitNotice && (
-        <p role="status" className="w-full text-muted-foreground text-xs">
+        <p role="status" className="w-full text-fila-muted-foreground text-xs">
           {limitNotice}
         </p>
       )}
@@ -356,7 +367,7 @@ function TrashedFilterControl({
       }}
     >
       <SelectTrigger aria-labelledby={labelId} className="min-w-36">
-        <span id={labelId} className="text-muted-foreground">
+        <span id={labelId} className="text-fila-muted-foreground">
           Trash
         </span>
         <SelectValue />
@@ -395,7 +406,7 @@ function LabeledSelect({
       onValueChange={(next) => onChange(typeof next === 'string' ? next : ALL)}
     >
       <SelectTrigger aria-labelledby={labelId} className="min-w-32">
-        <span id={labelId} className="text-muted-foreground">
+        <span id={labelId} className="text-fila-muted-foreground">
           {label}
         </span>
         <SelectValue />
@@ -454,11 +465,14 @@ function MultiTrigger({ label, selected }: { label: string; selected: readonly s
       render={
         <Button
           variant="outline"
-          className={cn('min-w-32 justify-between', selected.length > 0 && 'border-primary/50')}
+          className={cn(
+            'min-w-32 justify-between',
+            selected.length > 0 && 'border-fila-primary/50',
+          )}
         />
       }
     >
-      <span className="text-muted-foreground">{label}</span>
+      <span className="text-fila-muted-foreground">{label}</span>
       {selected.length === 1 ? (
         <span className="max-w-40 truncate">{selected[0]}</span>
       ) : selected.length > 1 ? (
@@ -467,7 +481,7 @@ function MultiTrigger({ label, selected }: { label: string; selected: readonly s
           <span className="sr-only"> selected</span>
         </Badge>
       ) : null}
-      <ChevronDownIcon data-icon="inline-end" aria-hidden className="text-muted-foreground" />
+      <ChevronDownIcon data-icon="inline-end" aria-hidden className="text-fila-muted-foreground" />
     </PopoverTrigger>
   );
 }
@@ -488,12 +502,12 @@ function OptionList({
   const selected = new Set(value.map(String));
   const atLimit = maxSelected !== undefined && value.length >= maxSelected;
   if (options.length === 0) {
-    return <p className="px-1 py-2 text-muted-foreground text-sm">No options</p>;
+    return <p className="px-1 py-2 text-fila-muted-foreground text-sm">No options</p>;
   }
   return (
     <div className="flex flex-col gap-1">
       {atLimit && (
-        <p role="status" className="px-1 text-muted-foreground text-xs">
+        <p role="status" className="px-1 text-fila-muted-foreground text-xs">
           Maximum of {maxSelected} selections reached.
         </p>
       )}
@@ -505,10 +519,11 @@ function OptionList({
           return (
             // biome-ignore lint/a11y/noLabelWithoutControl: Base UI's Checkbox renders the control (role="checkbox") inside the label.
             <label
+              data-slot="filter-option"
               key={String(option.value)}
               className={cn(
-                'flex items-center gap-2 rounded-md px-1.5 py-1',
-                disabled ? 'cursor-not-allowed opacity-50' : 'cursor-pointer hover:bg-muted',
+                'flex items-center gap-2 rounded-fila-md px-1.5 py-1',
+                disabled ? 'cursor-not-allowed opacity-50' : 'cursor-pointer hover:bg-fila-muted',
               )}
             >
               <Checkbox
@@ -673,11 +688,11 @@ function RelationFilter({
           )}
         </InputGroup>
         {results.isError ? (
-          <p role="alert" className="px-1 py-2 text-destructive text-sm">
+          <p role="alert" className="px-1 py-2 text-fila-destructive text-sm">
             Could not load the options.
           </p>
         ) : results.isPending && open ? (
-          <p role="status" className="px-1 py-2 text-muted-foreground text-sm">
+          <p role="status" className="px-1 py-2 text-fila-muted-foreground text-sm">
             Loading…
           </p>
         ) : (

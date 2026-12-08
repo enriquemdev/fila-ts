@@ -17,6 +17,7 @@ import { createFilaQueryClient } from '../data/query-client.ts';
 import { defaultNavigationIcons, type FilaIconRegistry } from '../layout/icon-registry.tsx';
 import type { ShellLinkComponent } from '../layout/types.ts';
 import { createFilaUrls, normalizeBasePath } from '../routing/routes.ts';
+import { type FilaDensity, FilaScope } from '../theme/fila-scope.tsx';
 import { FilaAbilitiesProvider } from './abilities.tsx';
 import { FilaPanelContext, type FilaPanelContextValue } from './context.ts';
 import { defaultViews } from './default-views.ts';
@@ -101,6 +102,14 @@ interface FilaPanelBaseProps {
    * the server's 403s are the only check).
    */
   abilities?: boolean;
+  /**
+   * Size of the interactive targets: `comfortable` (default) or `touch` (every target ≥ 44×44 px,
+   * form controls at 16 px; for tablets and phones). Applied as `data-fila-density` on the panel
+   * root (`FilaScope`), so dialogs and menus follow it too.
+   */
+  density?: FilaDensity;
+  /** Classes of the panel root (`FilaScope`), e.g. to set `--fila-*` tokens for this panel only. */
+  className?: string;
 }
 
 export type FilaPanelProps = FilaPanelBaseProps &
@@ -150,6 +159,8 @@ export function FilaPanel(props: FilaPanelProps) {
     options,
     fallback = null,
     abilities = true,
+    density = 'comfortable',
+    className,
   } = props;
 
   // One instance per panel, created once (state survives re-renders; a config object would make
@@ -220,28 +231,30 @@ export function FilaPanel(props: FilaPanelProps) {
   );
 
   return (
-    <FilaPanelContext.Provider value={panel}>
-      <FilaShellConfigContext.Provider value={shellConfig}>
-        <FilaPageHeaderStoreContext.Provider value={pageHeaderStore}>
-          {/* Required with cacheComponents: Refine's router reads usePathname()/useSearchParams(). */}
-          <Suspense fallback={fallback}>
-            <Refine
-              dataProvider={dataProvider}
-              routerProvider={routerProvider}
-              notificationProvider={notificationProvider}
-              resources={refineResources}
-              options={refineOptions}
-              {...(authProvider ? { authProvider } : {})}
-              {...(accessControlProvider ? { accessControlProvider } : {})}
-            >
-              <FilaAbilitiesProvider enabled={abilities}>
-                <Layout>{children}</Layout>
-              </FilaAbilitiesProvider>
-            </Refine>
-          </Suspense>
-        </FilaPageHeaderStoreContext.Provider>
-      </FilaShellConfigContext.Provider>
-    </FilaPanelContext.Provider>
+    <FilaScope density={density} className={className}>
+      <FilaPanelContext.Provider value={panel}>
+        <FilaShellConfigContext.Provider value={shellConfig}>
+          <FilaPageHeaderStoreContext.Provider value={pageHeaderStore}>
+            {/* Required with cacheComponents: Refine's router reads usePathname()/useSearchParams(). */}
+            <Suspense fallback={fallback}>
+              <Refine
+                dataProvider={dataProvider}
+                routerProvider={routerProvider}
+                notificationProvider={notificationProvider}
+                resources={refineResources}
+                options={refineOptions}
+                {...(authProvider ? { authProvider } : {})}
+                {...(accessControlProvider ? { accessControlProvider } : {})}
+              >
+                <FilaAbilitiesProvider enabled={abilities}>
+                  <Layout>{children}</Layout>
+                </FilaAbilitiesProvider>
+              </Refine>
+            </Suspense>
+          </FilaPageHeaderStoreContext.Provider>
+        </FilaShellConfigContext.Provider>
+      </FilaPanelContext.Provider>
+    </FilaScope>
   );
 }
 

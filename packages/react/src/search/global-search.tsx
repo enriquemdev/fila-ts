@@ -212,6 +212,12 @@ export function GlobalSearch({
 
   const activeOptionId = clampedIndex >= 0 ? flat[clampedIndex]?.optionId : undefined;
   const draftTooShort = draft.trim().length < MIN_GLOBAL_SEARCH_LENGTH;
+  const showingResults =
+    !draftTooShort &&
+    !searchQuery.isError &&
+    ready &&
+    !(searchQuery.isPending && flat.length === 0) &&
+    flat.length > 0;
 
   let optionCursor = 0;
 
@@ -222,13 +228,14 @@ export function GlobalSearch({
         variant="outline"
         size="sm"
         onClick={() => handleOpenChange(true)}
-        className={cn('h-8 gap-2 text-muted-foreground sm:w-52 sm:justify-between', className)}
+        className={cn('h-8 gap-2 text-fila-muted-foreground sm:w-52 sm:justify-between', className)}
       >
         <span className="flex items-center gap-1.5">
           <SearchIcon aria-hidden className="size-3.5" />
           <span className="sr-only sm:not-sr-only">{label}</span>
         </span>
-        <Kbd aria-hidden className="hidden sm:inline-flex">
+        {/* fila-ts: no keyboard-shortcut hint in touch density (WP2.11). */}
+        <Kbd aria-hidden className="hidden sm:inline-flex fila-touch:hidden">
           ⌘K
         </Kbd>
       </Button>
@@ -239,9 +246,10 @@ export function GlobalSearch({
           <DialogDescription className="sr-only">
             Search across records and press Enter to open a result.
           </DialogDescription>
-          <div className="flex items-center gap-2 border-b border-border px-3 py-2.5">
-            <SearchIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+          <div className="flex items-center gap-2 border-b border-fila-border px-3 py-2.5">
+            <SearchIcon aria-hidden className="size-4 shrink-0 text-fila-muted-foreground" />
             <input
+              data-slot="global-search-input"
               ref={inputRef}
               type="search"
               role="combobox"
@@ -257,7 +265,7 @@ export function GlobalSearch({
                 setDraft(boundSearchInput(event.target.value));
               }}
               onKeyDown={onInputKeyDown}
-              className="flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+              className="flex-1 bg-transparent text-sm outline-none placeholder:text-fila-muted-foreground"
             />
             {searchQuery.isFetching && <Spinner aria-hidden className="size-4 shrink-0" />}
             {draft !== '' && (
@@ -277,26 +285,27 @@ export function GlobalSearch({
             )}
           </div>
 
+          {/* The listbox role only while it holds options: status messages are not allowed
+              inside one (axe aria-required-children, seen once the dialog portals into the panel). */}
           <div
             id={listboxId}
-            role="listbox"
-            aria-label="Search results"
+            {...(showingResults ? { role: 'listbox', 'aria-label': 'Search results' } : {})}
             className="max-h-80 overflow-y-auto p-2"
           >
             {draftTooShort ? (
-              <p className="px-3 py-6 text-center text-muted-foreground text-sm">
+              <p className="px-3 py-6 text-center text-fila-muted-foreground text-sm">
                 Type at least {MIN_GLOBAL_SEARCH_LENGTH} characters to search…
               </p>
             ) : searchQuery.isError ? (
-              <p role="alert" className="px-3 py-6 text-center text-destructive text-sm">
+              <p role="alert" className="px-3 py-6 text-center text-fila-destructive text-sm">
                 Search failed. Please try again.
               </p>
             ) : !ready || (searchQuery.isPending && flat.length === 0) ? (
-              <p role="status" className="px-3 py-6 text-center text-muted-foreground text-sm">
+              <p role="status" className="px-3 py-6 text-center text-fila-muted-foreground text-sm">
                 Searching…
               </p>
             ) : flat.length === 0 ? (
-              <p role="status" className="px-3 py-6 text-center text-muted-foreground text-sm">
+              <p role="status" className="px-3 py-6 text-center text-fila-muted-foreground text-sm">
                 No results found.
               </p>
             ) : (
@@ -313,7 +322,7 @@ export function GlobalSearch({
                     >
                       <div
                         id={groupHeadingId}
-                        className="px-2 py-1 font-medium text-muted-foreground text-xs"
+                        className="px-2 py-1 font-medium text-fila-muted-foreground text-xs"
                       >
                         {group.label}
                       </div>
@@ -324,6 +333,7 @@ export function GlobalSearch({
                         const detailEntries = Object.entries(result.details);
                         return (
                           <button
+                            data-slot="global-search-option"
                             key={item.key}
                             id={item.optionId}
                             type="button"
@@ -332,13 +342,15 @@ export function GlobalSearch({
                             onMouseEnter={() => setActiveIndex(index)}
                             onClick={() => selectItem(item)}
                             className={cn(
-                              'flex w-full flex-col gap-0.5 rounded-md px-2.5 py-2 text-left text-sm transition-colors outline-none',
-                              active ? 'bg-accent text-accent-foreground' : 'hover:bg-accent/50',
+                              'flex w-full flex-col gap-0.5 rounded-fila-md px-2.5 py-2 text-left text-sm transition-colors outline-none',
+                              active
+                                ? 'bg-fila-accent text-fila-accent-foreground'
+                                : 'hover:bg-fila-accent/50',
                             )}
                           >
                             <span className="truncate font-medium">{result.title}</span>
                             {detailEntries.length > 0 && (
-                              <span className="flex flex-wrap gap-x-3 gap-y-0.5 text-muted-foreground text-xs">
+                              <span className="flex flex-wrap gap-x-3 gap-y-0.5 text-fila-muted-foreground text-xs">
                                 {detailEntries.map(([detailKey, detailValue]) => (
                                   <span key={detailKey} className="truncate">
                                     {detailKey}: {detailValue}

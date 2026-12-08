@@ -28,6 +28,12 @@ const WEB_URL = `http://localhost:${WEB_PORT}`;
 export const TEST_DATABASE_URL =
   process.env.TEST_DATABASE_URL ?? 'postgresql://fila:fila@localhost:54320/fila_test';
 
+const TOUCH_VIEWPORTS = [
+  ['webkit-ipad-portrait', 820, 1180],
+  ['webkit-ipad-landscape', 1180, 820],
+  ['webkit-phone', 390, 844],
+] as const;
+
 export default defineConfig({
   testDir: './e2e',
   globalSetup: './e2e/global-setup.ts',
@@ -46,11 +52,40 @@ export default defineConfig({
   projects: [
     {
       name: 'chrome',
+      testIgnore: ['touch/**'],
       use: {
         ...devices['Desktop Chrome'],
         ...(process.env.PLAYWRIGHT_CHROMIUM ? {} : { channel: 'chrome' }),
       },
     },
+    // Touch (WP2.11): WebKit at iPad portrait/landscape and phone sizes, with the panel in `touch`
+    // density (cookie read by example-panel.tsx). `pnpm exec playwright install webkit` once.
+    ...TOUCH_VIEWPORTS.map(([name, width, height]) => ({
+      name,
+      testMatch: ['touch/**/*.spec.ts', 'host-conflict.spec.ts'],
+      use: {
+        browserName: 'webkit' as const,
+        viewport: { width, height },
+        hasTouch: true,
+        isMobile: true,
+        deviceScaleFactor: 2,
+        storageState: {
+          cookies: [
+            {
+              name: 'fila_density',
+              value: 'touch',
+              domain: 'localhost',
+              path: '/',
+              expires: -1,
+              httpOnly: false,
+              secure: false,
+              sameSite: 'Lax' as const,
+            },
+          ],
+          origins: [],
+        },
+      },
+    })),
   ],
   webServer: [
     {
