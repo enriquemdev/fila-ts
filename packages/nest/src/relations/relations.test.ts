@@ -150,6 +150,13 @@ describe('FilaRelationsService (WP2.5, §16)', () => {
     expect(res404.status).toBe(404);
     expect(parentScope).toHaveBeenCalledWith(expect.objectContaining({ operation: 'get' }));
     expect(parentView).not.toHaveBeenCalled();
+    // The scope's `where` reaches the parent query, with the id (review WP2.5 N1: reading the
+    // parent by id alone survived every unit test).
+    const parentWhere = JSON.stringify(
+      (missing.calls.teamFindFirst.mock.calls[0]?.[0] as { where?: unknown } | undefined)?.where,
+    );
+    expect(parentWhere).toContain('{"code":"ALLOWED"}');
+    expect(parentWhere).toContain('"id":1');
 
     // Parent view denied → 403, target viewAny never called.
     const deniedParent = setup([teamServer, memberServer]);
