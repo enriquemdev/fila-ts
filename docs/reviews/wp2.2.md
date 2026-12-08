@@ -297,3 +297,88 @@ Cambios de comportamiento para consumidores:
 - (Puede romper) Una row action o `restore` de fila sin `view` sobre el registro ya no devuelve `record`; en la página del registro el cliente vuelve a la lista.
 - (No rompe) Contexto del handler con `scope` y `afterCommit`; `ActionHandlers`/`ActionHandler`/`ActionHandlerContext` aceptan un tercer/cuarto parámetro `TWhere` opcional (por defecto `WhereInput`). Los handlers de header que leen el resource **deben** filtrar por `scope`.
 - (No rompe) `ActionHost.isRunning(name, target)` nuevo; `ActionHost.running` obsoleto (sigue funcionando).
+
+---
+
+## Re-check of wp/2.12
+
+- **Alcance**: rama `wp/2.12-review-fixes` (head `6c0c60d`, 9 commits sobre `main` `4706550`), re-check
+  independiente y adversarial de los arreglos de esta revisión. Rama del re-check:
+  `review/wp2.12-recheck` (solo tests y este documento; nada de código de producción).
+- **Fecha**: 2026-12-07. **Veredicto**: **MERGE**. S1 y S2 están arreglados y sus tests matan las
+  mutaciones; los menores también (M4 como documentación). Ningún Blocker ni Serious nuevo; los hallazgos
+  nuevos son Minor/Nit (documentación, huecos de test que este re-check ya cubre, un detalle de
+  `afterCommit`) y pueden ir a la lane de cierre de Fase 2.
+
+### Verificación
+
+| Comprobación | Resultado |
+|---|---|
+| `pnpm i` | ✅ Sin cambios de lockfile. |
+| `pnpm turbo build typecheck lint test` (BD `fila_test_rc212`) | ✅ **27/27**. Unit: core **586** (+3 del re-check = 589), nest **359**, react **590**, example-resources **31**, contract-tests **4**, example-api **1**. |
+| `pnpm e2e` (DBngin :5432, `fila_test_rc212`, `E2E_API_PORT=4827`, `E2E_WEB_PORT=3827`, `.next-e2e-rc212`) | nest **68/68**; API **286/286** (19 archivos; +1 del re-check = 287); Playwright **54 + 1 fallo + 3 sin correr** en la pasada completa: `resource-table.spec.ts` "date range and relation filters" (timeout de 10 s, máquina cargada; no lo toca la rama). El archivo solo: **13/13**. |
+| Segunda pasada, con los tests del re-check | ✅ `pnpm turbo build typecheck lint test` **27/27** (core **589**); `pnpm e2e` **7/7**: nest **68/68**, API **287/287**, Playwright **58/58**. |
+| Mutaciones (revertidas, sin commit) | 9 en actions: 7 detectadas, 2 sobreviven (ver abajo). |
+
+### Veredicto por hallazgo
+
+| Id | Veredicto | Comprobación |
+|---|---|---|
+| S1 | **Arreglado** | El scope se evalúa en todos los kinds antes de la transacción (`actions.service.ts:140`); un scope que lanza → 403 también en header; todo handler recibe `scope`. Variantes: el scope de row/bulk llega al handler (test nuevo); el tipo `TWhere` no rompe a un consumidor que anotó `ActionHandlers<R, TUser>` sin el tercer parámetro (compilado a mano contra un `defineResourceServer<…, Prisma.OrderWhereInput>` y contra uno inferido). El handler sigue siendo responsable de aplicar `scope` (diseño, documentado). |
+| S2 | **Arreglado** | `row` (`:414`) y `restore` de fila (`:254`) devuelven `record` solo con `can(view)`. Bulk, header y `forceDelete` no devuelven registros; `redirect` solo lleva el id que el usuario envió; los 422 de `data.*` no incluyen el registro. El `restore` no tenía test (ver R-A1; añadido). |
+| M1 | **Arreglado** | `isRunning(name, target)` + ref síncrona por acción y destino. La ref no tiene test propio (ver R-A3). |
+| M2 | **Arreglado** | Invalida tras 403/404/409, no tras 422; no espera a la invalidación antes de mostrar el error. |
+| M3 | **Arreglado** | `finalFocus` + `restoreFocusSoon`; en la ruta sin diálogo, `run` espera la invalidación antes del `finally`, así que la fila ya se re-renderizó cuando se busca el foco. |
+| M4 | **Arreglado (doc)** | §13.4 y `usage.md` §Custom actions listan qué no hereda un handler y cómo mantenerlo. Ver R-A2 sobre el ejemplo de `where`. |
+| M5 | **Arreglado** | `afterCommit`: la cola vive fuera de la transacción y se ejecuta tras `await this.transaction(…)`; un throw en el handler, un resultado inválido (se comprueba dentro de la transacción) o un P2034 al commit rechazan el `await` y no corre nada. No hay reintentos en el servidor (P2034 → 409) ni en el cliente (`mutations.retry: false`), así que no hay doble ejecución. En orden, cada uno esperado; un error se registra y la respuesta sigue 200. Ver R-A4/R-A5. |
+| M6 | **Arreglado** | `runtime-helpers.ts` comparado línea a línea con los privados de los tres servicios en `main`: `runtimeOf`, `policySubject`, `resourceContext`, `hookContext`, `resolveScope` (`assertWhere` incluido), `runTransaction`, `runRecordHook`, `delegateOf` (la sobrecarga `required=false` solo la usaba `resource.service`; actions/relations lanzaban siempre: igual), `parseId`, `notFound`: equivalentes. |
+| N1, N2, N8 | **Arreglados (doc)** | §12.2, §13.3, `order-actions.ts` y `usage.md`. |
+| N4 | **Arreglado** | Con M1. |
+| M4 `ctx.update()`, N3, N5, N6, N7, N9, N10 | **Abiertos, de acuerdo** | Ver "Abiertos" abajo. |
+
+### Mutaciones
+
+| Mutación | Resultado |
+|---|---|
+| S1: scope solo fuera de header (como en `main`) | Detectada: los 2 tests S1 fallan. |
+| S1: el contexto del handler sin `scope` | Detectada: S1 `exportSummary` y "row and bulk handlers receive the scope too". |
+| S2: `row` sin `can(view)` | Detectada: S2. |
+| S2: `restore` de fila sin `can(view)` | **Sobrevive** a toda la suite API (286/286) → test añadido (R-A1); con él, detectada. |
+| M5: efectos en un `finally` (también con rollback) | Detectada: "never run when the action rolls back". |
+| M5: efectos dentro de la transacción (antes del commit) | Detectada: "run in order after the commit" (`first:<nota vieja>`). |
+| M1: sin la ref síncrona (`inFlight`) | **Sobrevive** (R-A3): el botón ocupado ya bloquea el segundo clic en RTL. |
+| M1: botón de fila sin `busy` | Detectada: "N4: a running row action only busies its own row". |
+| M2: sin invalidar tras 403/404/409 | Detectada: RTL "M2: a 404 from a row action refreshes the list". |
+
+### Hallazgos nuevos
+
+| Id | Sev. | Dónde | Resumen |
+|---|---|---|---|
+| R-A1 | Minor (test) | `packages/nest/src/actions/actions.service.ts:254` | El check `view` del `restore` de fila no tenía test (la mutación sobrevivía a toda la suite). **Cubierto** por `apps/example-api/test/fila-actions.recheck-wp2.12.e2e-spec.ts`. |
+| R-A2 | Minor (doc) | `docs/usage.md:468` | El ejemplo `where: { ...scope, … }` **amplía** el scope cuando las claves coinciden: scope `{ ownerId: user.id }` + `{ ...scope, ownerId: x }` lee filas de otro dueño; `{ ...scope, OR: [...] }` sustituye un `OR` del scope. Recomendar `where: { AND: [scope ?? {}, { … }] }` (lo que hace `andWhere`) y quitar la forma con spread. |
+| R-A3 | Nit (test) | `packages/react/src/actions/action-dialog.tsx:154` | La ref `inFlight` no tiene test: un test que llame a `host.request` dos veces en el mismo tick (sin re-render) la fijaría. |
+| R-A4 | Nit | `actions.service.ts` (`afterCommit` en `handle`) | Un `afterCommit` llamado después de que el handler terminó (una promesa sin `await`) se ejecuta o se pierde según el momento: si llega mientras corre `runAfterCommit` se ejecuta (el `for…of` ve el push), si llega después se pierde sin aviso. Sellar la cola al terminar el handler (lanzar `TypeError` como con un no-función). |
+| R-A5 | Nit (doc/diseño) | §13.4 | Los efectos se esperan antes de la respuesta: un efecto que cuelga cuelga la petición (sin timeout). Documentarlo ("usa una cola si el efecto es lento") o no esperarlos. Además, los hooks de CRUD (`afterSave`, `afterDelete`…) no tienen `afterCommit`: el problema de M5 sigue para un email en `afterSave` seguido de un rollback (p. ej. el 403 de `readWritten`). Fase 3. |
+
+### Abiertos (punto 5: consumidor con auditoría en hooks/handlers dentro de la misma transacción)
+
+De acuerdo con dejarlos abiertos; ninguno es Serious para ese consumidor:
+- **M4 `ctx.update()`**: las escrituras de un handler no corren hooks, así que una auditoría que vive en
+  `afterSave` no ve los cambios de las actions. Ahora está documentado con la receta (llamar al mismo
+  `audit(tx, …)` desde el handler); como la auditoría se escribe con `tx`, un rollback también la deshace.
+  Minor mientras D2D audite desde los handlers (como dice la revisión).
+- **N9**: con un `beforeRestore` que restaura él mismo un registro, `afterRestore` lo notifica y `count`
+  no lo cuenta: la auditoría registra una restauración que sí ocurrió; solo difiere el número. Nit.
+- **N3, N5, N10**: coste y mensajes; no tocan la auditoría. **N6, N7**: core §2, fuera de WP2.2.
+
+### Cambios de comportamiento (punto 3)
+
+Están en "Fixes (wp/2.12)" de este documento y en §13.3/§13.4 ("desde wp/2.12"), y `usage.md` los
+explica para el consumidor (scope en header, `record` omitido sin `view`, `TWhere` opcional,
+`isRunning`). Suficiente; sugerencia: un `CHANGELOG`/nota de versión para `0.1.0` que los agrupe.
+
+### Archivos del re-check
+
+- `apps/example-api/test/fila-actions.recheck-wp2.12.e2e-spec.ts` (1 test, pasa: fija R-A1).
+
+Reviewer: independent re-check lane.

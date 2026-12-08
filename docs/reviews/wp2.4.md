@@ -255,3 +255,86 @@ Cambios de comportamiento para consumidores:
 - (No rompe) Un `PATCH`/`POST` que antes perdía en silencio un valor de un campo escribible (F1) ahora lo guarda; un form con reglas que se ocultan en ciclo devuelve esos campos como no escribibles (antes, escribibles sin valor).
 - (Puede romper) Una closure que leía con `get()` una clave que el schema de escritura descarta ya no ve el valor del cuerpo (F2): en edit ve el guardado, en create `undefined`. Un campo del form que no está en `update` es no escribible en edit también para las reglas (sus dependientes ven el valor guardado).
 - (Puede romper) Un default `.catch()` ya no cuenta como default para las reglas, y un `.default().transform()` cuenta con su valor de entrada.
+
+---
+
+## Re-check of wp/2.12
+
+- **Alcance**: rama `wp/2.12-review-fixes` (head `6c0c60d`, 9 commits sobre `main` `4706550`), re-check
+  independiente y adversarial de F1–F3, M1, M2, N1–N3. Rama del re-check: `review/wp2.12-recheck` (solo
+  tests y este documento).
+- **Fecha**: 2026-12-07. **Veredicto**: **MERGE**. F1, F2 y F3 están arreglados y sus tests matan las
+  mutaciones de la revisión. Hallazgos nuevos: Minor/Nit; el más relevante (R2) es un efecto del nuevo
+  fallo cerrado en el **cliente** (dos alternativas excluyentes prellenadas quedan bloqueadas) y el R4 es F2
+  sin aplicar al `data` de las actions. Ambos pueden ir a la lane de cierre de Fase 2.
+
+### Verificación
+
+Ver la tabla de "Re-check of wp/2.12" en `docs/reviews/wp2.2.md` (mismo run): `pnpm turbo build typecheck
+lint test` **27/27** (core 586, nest 359, react 590, example-resources 31, contract-tests 4, example-api 1;
++3 tests core del re-check), `pnpm e2e` nest 68/68, API 286/286 (+1 del re-check), Playwright 54 + 1 fallo por
+carga (`resource-table.spec.ts`, pasa solo: 13/13). Segunda pasada con los tests del re-check: 27/27 (core 589) y
+`pnpm e2e` 7/7 (nest 68, API 287, Playwright 58/58). Mutaciones de este documento: 8; 3 sobreviven a los
+tests de la lane (la de la ampliación de la unión, cubierta ahora por R1).
+
+Sondas propias (scripts fuera del repo) sobre `applyFormRules`:
+- **Cadenas de negación** (`a_{i+1}` oculto si `a_i` tiene valor, `n` = 3…40): convergen en ≈ `n + 2`
+  pasadas, dentro de la cota `2·n + 2`; resultado alterno correcto (`a1, a3, …`).
+- **200 000 grafos aleatorios** (2–8 campos; `visible` = AND/OR/XOR de "tiene valor" de dos campos): la
+  secuencia más larga sin ciclo fue de 9 conjuntos; ninguna alcanzó la cota sin ciclo. Con closures
+  arbitrarias (tablas de verdad sobre todos los campos) sí se puede construir una secuencia convergente
+  más larga que `2·n + 2` (hasta `2^n`): ahí la cota falla cerrado sin ciclo. Con reglas realistas no se
+  observa; documentado como "o se alcanza la cota". Nit.
+- **1 000 000 de grafos con tablas de verdad**: el motor actual nunca deja en `data` la clave de un campo
+  no escribible.
+
+### Veredicto por hallazgo
+
+| Id | Veredicto | Comprobación |
+|---|---|---|
+| F1 | **Arreglado** | Punto fijo sobre el conjunto bloqueado; invariantes verificadas (y la tercera, "no escribible ⇒ fuera de `data`", ver R1). Ciclos (2, 3, con dependientes), campos que solo se ocultan en pasadas intermedias y cadenas largas: correctos. El fallo cerrado no bloquea formularios legítimos **en el servidor**; en el cliente sí puede (R2). |
+| F2 | **Arreglado** (recursos) / **parcial** (actions, R4) | `POST`/`PATCH`: las reglas solo ven claves de la `shape` de escritura; `__proto__` va a `outside` como propiedad propia y zod la quita; `strictObject` sigue dando 422 por claves desconocidas; `looseObject`/`catchall` no se filtran (documentado); `input`/`update` son `ZodObject` por tipo, así que un `pipe`/`transform` no puede colarse. En edit, un campo del form fuera de `update` no es escribible en servidor y cliente (`formCanWriteField`). El `data` de las actions no se filtra (R4). |
+| F3 | **Arreglado** | `createFormRulesResolver` compartido; el modal ya no valida campos ocultos y comprueba `Invalid option` (N2). |
+| M1 | **Arreglado** | Las dos ramas tienen test (`rules-resolver.test.ts` "M1 a/b"). |
+| M2 | **Arreglado** | §14.2–§14.3 describen el algoritmo, el fallo cerrado, las invariantes y qué ve `get()`. Ver R3 sobre una frase que sigue prometiendo de más. |
+| N1 | **Arreglado** | `schemaDefault` lee `default`/`prefault` a través de `optional`/`nullable`/`readonly`/`pipe.in`; `.catch()` ya no cuenta. Cambio menor no documentado: un `z.preprocess(f, s.default(v))` (pipe cuyo `in` es la transformación) ya no aporta default a las reglas (antes `safeParse(undefined)` sí). Nit. |
+| N2 | **Arreglado** | Con F3. |
+| N3 | **Arreglado** | Timeouts; no fallaron en las dos pasadas completas de este re-check. |
+
+### Mutaciones
+
+| Mutación | Resultado |
+|---|---|
+| F1: `applyFormRules` de `main` (el resto del archivo nuevo) | Detectada: 9 tests core (4 de la revisión + 5 nuevos) y el F1 HTTP. |
+| F1: un ciclo para sin fallar cerrado | Detectada: 4 tests. |
+| F1: cota de pasadas = 2 | Detectada: 4 tests. |
+| F1: sin la ampliación de la unión (`blocked.add` en el bucle de crecimiento) | **Sobrevivía** a los 196 tests de `src/resource`; una sonda encuentra un grafo donde un campo no escribible conserva su valor en `data`. Cubierto ahora (R1). |
+| F1: la ampliación con una sola pasada | Sobrevive también a la sonda (1 000 000 de grafos): la segunda pasada no se observa necesaria en la práctica; se deja. |
+| F2: sin filtrar claves (todo a `ruleBody`) | Detectada: "a key outside the input schema cannot unlock a field on create". |
+| F2: `canWriteField` sin la condición de `update` | **Sobrevive** sola (el filtro ya cubre el caso falsificado); solo las dos juntas hacen fallar el test de PATCH. Ver R5. |
+| F3: el modal con `zodResolver` directo | Detectada: "a stale invalid value in a hidden field does not block the submit". |
+
+### Hallazgos nuevos
+
+| Id | Sev. | Dónde | Resumen |
+|---|---|---|---|
+| R1 | Minor (test) | `packages/core/src/resource/form-rules.ts:375-387`; `form-rules.test.ts` (grafos aleatorios) | El test de grafos aleatorios no comprueba la invariante de seguridad "no escribible ⇒ su clave no está en `data`"; quitar la ampliación de la unión pasaba todo. **Cubierto** por `form-rules.recheck-wp2.12.test.ts` (contraejemplo encontrado + 3 000 grafos con tablas de verdad). Sugerencia: añadir esa invariante a `expectInvariants` del test de la lane. |
+| R2 | Minor (regresión UX) | `form-rules.ts:373-392` vía `resolveFormState`; `rules-resolver.ts`, `ResourceForm`, modal | En el **cliente**, el fallo cerrado de un ciclo deja los campos visibles, `disabled` y con su valor: el usuario no puede corregirlos. Caso realista: dos alternativas excluyentes ("porcentaje o importe": cada una visible solo si la otra está vacía) prellenadas a la vez (`fillForm` de una action desde un registro con las dos, `afterStateUpdated` que rellena ambas, defaults de campo) → las dos quedan bloqueadas; al enviar se descartan las dos sin error. Antes del arreglo se mostraban editables (y el servidor las perdía, F1). El servidor está bien (fallar cerrado es lo correcto). Reproducción (fijada como comportamiento actual): `form-rules.recheck-wp2.12.test.ts` "R2". **Arreglo**: en el cliente, cuando el motor falla cerrado, devolver los campos del ciclo a su valor de reserva (`setValue` al default / guardado / vacío) para llegar a un punto fijo real en el que vuelven a ser editables; o informar el ciclo (`FormRulesResult.cycle`) y que el renderer lo resuelva así. |
+| R3 | Minor (doc, preexistente) | `docs/protocol.md:831` (§14.2) | "Así un cliente nunca puede falsificar un campo bloqueado para desbloquear…" promete de más: el punto fijo parte de `∅` (todo lo del cuerpo es creíble), así que valores que se sostienen entre sí se aceptan. A visible si `b === 'on'`, B visible si `a === 'on'`, guardado `off/off` (los dos ocultos en la UI): `PATCH {a:'on', b:'on'}` → se escriben los dos. Igual con un campo cuya visibilidad depende de su propio valor (`visible: get('legacyCode') != null` → crear con `legacyCode`). Igual que en `main` (no es regresión). **Arreglo**: matizar §14.2 ("…salvo reglas en las que la escribibilidad de un campo depende, directa o cíclicamente, de su propio valor: esas no son autorización; usa `record`, `can()` o `policy.fields`") o, a medio plazo, iterar desde el estado guardado/defaults. |
+| R4 | Minor | `packages/nest/src/actions/actions.service.ts:518`; `docs/protocol.md:822` | F2 no se aplica al `data` de las actions: `validateData` pasa `rawData` entero a `applyFormRules` y `action.form` quita las claves desconocidas **después** de las reglas, así que una closure de un campo de la action que lea (con cast) una clave fuera de `action.form` ve un valor falsificado (el "caso con cast" de F2, ahora en actions). La frase de §14.2 "En una action, `action.form` es estricto o descarta claves" sugiere que está cubierto. **Arreglo**: filtrar `rawData` con `writeSchemaKeys(action.form)` antes de las reglas, como en `validateWrite`, y corregir la frase. |
+| R5 | Nit (test) | `packages/nest/src/module/resource.service.ts:536` | La mitad `canWriteField` de F2 (campo del form fuera de `update` no escribible en edit) no tiene test propio: importa para `required`/`options` de ese campo (sin ella, un `required` con valor guardado vacío daría un `Required` que el usuario no puede corregir). Un test de PATCH sin la clave lo fijaría. |
+| R6 | Nit | `form-rules.ts:352` | Cota `2·campos + 2`: con closures arbitrarias hay secuencias convergentes más largas (falla cerrado sin ciclo). Con reglas realistas no se observa (sondas arriba). Documentado; sin cambio. |
+
+### Cambios de comportamiento (punto 3)
+
+Listados en "Fixes (wp/2.12)" y explicados en §14.2/§14.3 y `usage.md`: las closures solo ven claves del
+schema de escritura, un campo fuera de `update` es de solo lectura en edit, `.catch()` ya no cuenta como
+default y los ciclos fallan cerrado. Claros para un consumidor. Falta decir que en el cliente un ciclo
+deja los campos deshabilitados con su valor (R2) y el matiz de R3.
+
+### Archivos del re-check
+
+- `packages/core/src/resource/form-rules.recheck-wp2.12.test.ts` (3 tests, pasan: R1 ×2 y R2 como
+  comportamiento actual). Sin `it.fails`: no hay hallazgos Blocker/Serious nuevos.
+
+Reviewer: independent re-check lane.
