@@ -1,7 +1,7 @@
 /**
  * Review of WP2.4 (docs/reviews/wp2.4.md): HTTP attacks on the server form rules
- * (docs/protocol.md §14.2). `it.fails` tests reproduce a finding and pass while the bug is present;
- * the fix lane flips them to `it`. Plain `it` tests are controls (what must keep working).
+ * (docs/protocol.md §14.2). The F1 and F2 tests reproduced the findings as `it.fails`; the fix lane
+ * (wp/2.12) flipped them to `it`. Plain `it` tests are controls (what must keep working).
  *
  * The resources are local to this file (model `Order`, fixtures of `seedFila`: orders 1 pending,
  * 2 shipped, 3 cancelled, 4 shipped). The user is the `x-user` header.
@@ -119,7 +119,39 @@ const createOnlyCustomerOrders = defineResource('orders', {
   },
 });
 
-function appFor(orders: typeof workflowOrders | typeof createOnlyCustomerOrders) {
+/**
+ * F2 (create): a closure that reads a key the input schema does not accept (`status`, through a
+ * cast) never sees a forged value for it.
+ */
+const untypedKeyOrders = defineResource('orders', {
+  model: 'Order',
+  recordTitle: 'reference',
+  schema: orderSchema,
+  input: z.object({
+    reference: z.string().min(3),
+    customerId: customers.id.schema,
+    total: decimalString(),
+    notes: z.string().nullish(),
+  }),
+  relations: {
+    customer: belongsTo(() => customers, { foreignKey: 'customerId', titleAttribute: 'name' }),
+  },
+  table: { columns: [{ type: 'text', field: 'reference' }] },
+  form: {
+    schema: [
+      { type: 'belongsTo', name: 'customerId', relation: 'customer' },
+      {
+        type: 'textarea',
+        name: 'notes',
+        visible: ({ get }) => (get as (name: string) => unknown)('status') === 'processing',
+      },
+    ],
+  },
+});
+
+type AnyOrders = typeof workflowOrders | typeof createOnlyCustomerOrders | typeof untypedKeyOrders;
+
+function appFor(orders: AnyOrders) {
   return Test.createTestingModule({
     imports: [
       PrismaModule,
@@ -152,7 +184,7 @@ function appFor(orders: typeof workflowOrders | typeof createOnlyCustomerOrders)
   }).compile();
 }
 
-function suite(orders: typeof workflowOrders | typeof createOnlyCustomerOrders) {
+function suite(orders: AnyOrders) {
   const ctx = {} as { app: INestApplication<App>; prisma: PrismaService };
   beforeAll(async () => {
     ctx.app = configureApp((await appFor(orders)).createNestApplication<INestApplication<App>>());
@@ -167,6 +199,7 @@ function suite(orders: typeof workflowOrders | typeof createOnlyCustomerOrders) 
     await ctx.app?.close();
   });
   return {
+    post: () => request(ctx.app.getHttpServer()).post(ORDERS).set('x-user', 'clerk'),
     patch: (id: number) =>
       request(ctx.app.getHttpServer()).patch(`${ORDERS}/${id}`).set('x-user', 'clerk'),
     notes: async (id: number) =>
@@ -185,7 +218,7 @@ describe('WP2.4 review · F1: a transiently hidden field loses its value (fila_t
   // F1: the forged/stale `status` (disabled) hides `notes` in the first pass; `status` is reverted
   // to `cancelled`, `notes` becomes writable again, but its body value was already dropped: 200
   // and the note is silently not saved.
-  it.fails('a disabled stale status does not make the server drop a writable note', async () => {
+  it('a disabled stale status does not make the server drop a writable note', async () => {
     await api.patch(3).send({ status: 'shipped', notes: 'Updated' }).expect(200);
     expect(await api.notes(3)).toBe('Updated');
   });
@@ -206,8 +239,35 @@ describe('WP2.4 review · F2: closures read forged keys outside the write schema
 
   // F2: `customerId` is not in `update`, so zod strips it after the rules ran, but the rules
   // evaluated `get('customerId')` on `{ ...stored, ...body }`: the forged `1` unlocks `notes`.
-  it.fails('a forged key that the write schema does not accept cannot unlock a field', async () => {
+  it('a forged key that the write schema does not accept cannot unlock a field', async () => {
     await api.patch(2).send({ customerId: 1, notes: 'forged' }).expect(200);
     expect(await api.notes(2)).toBeNull();
+  });
+});
+
+describe('WP2.4 fixes · F2: untyped keys on create (fila_test)', () => {
+  const api = suite(untypedKeyOrders);
+
+  it('a key outside the input schema cannot unlock a field on create', async () => {
+    const res = await api
+      .post()
+      .send({
+        reference: 'F2-UNTYPED',
+        customerId: 1,
+        total: '1.00',
+        status: 'processing',
+        notes: 'forged',
+      })
+      .expect(201);
+    expect(await api.notes(res.body.id)).toBeNull();
+  });
+});
+
+describe('WP2.4 fixes · F2: a form field outside `update` is not writable on edit (fila_test)', () => {
+  const api = suite(createOnlyCustomerOrders);
+
+  it('PATCH keeps the stored customer and evaluates rules with it', async () => {
+    await api.patch(1).send({ customerId: 2, notes: 'kept' }).expect(200);
+    expect(await api.notes(1)).toBe('kept');
   });
 });

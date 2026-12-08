@@ -5,12 +5,8 @@ import {
   type AnyResource,
   type FormField,
   formContext,
-  INVALID_OPTION_MESSAGE,
-  isEmptyFormValue,
-  REQUIRED_MESSAGE,
   type RecordId,
 } from '@fila-ts/core';
-import { zodResolver } from '@hookform/resolvers/zod';
 import {
   type BaseRecord,
   type RedirectAction,
@@ -29,13 +25,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import {
-  type FieldError,
-  type FieldErrors,
-  type Resolver,
-  useForm as useHookForm,
-  useWatch,
-} from 'react-hook-form';
+import { type FieldErrors, type Resolver, useForm as useHookForm, useWatch } from 'react-hook-form';
 import { type FilaHttpError, getFormErrors, isFilaHttpError } from '../data/errors.ts';
 import type { FilaIconRegistry } from '../layout/icon-registry.tsx';
 import { PageHeader } from '../layout/page-header.tsx';
@@ -72,28 +62,21 @@ import {
   recordToFormValues,
   resolveFieldMeta,
 } from './form-values.ts';
+import {
+  createFormRulesResolver,
+  type FormRulesSnapshot,
+  formCanWriteField,
+  rootField,
+} from './rules-resolver.ts';
 import { DEFAULT_UNSAVED_CHANGES_MESSAGE, useUnsavedChangesGuard } from './use-unsaved-changes.ts';
 
 /** What the rule-aware resolver needs from the latest render (read through a ref). */
-interface FormRulesSnapshot {
-  readonly record: Record<string, unknown> | undefined;
-  readonly can: (ability: Ability) => boolean;
-  readonly canWriteField: (name: string) => boolean;
-  /** Loaded record as form values (edit): static `options` are only re-checked on a change. */
-  readonly serverValues: FormValues | undefined;
-}
-
 const OPTIMISTIC_RULES: FormRulesSnapshot = {
   record: undefined,
   can: () => true,
   canWriteField: () => true,
   serverValues: undefined,
 };
-
-/** Top-level field of an error path (`items.0.price` → `items`). */
-function rootField(path: string): string {
-  return path.split('.')[0] ?? path;
-}
 
 function sameRoutePath(pathname: string, target: string): boolean {
   const trim = (value: string) => (value.length > 1 ? value.replace(/\/+$/, '') : value);
@@ -261,7 +244,12 @@ export function ResourceForm({
   // run outside render); populated before `initialCreateValues` so `default` closures see real `can`.
   const panelAbilities = useSchemaAbilities(resource.name, action === 'edit' ? record : undefined);
   const effectiveCan = can ?? panelAbilities.can;
-  const effectiveCanWriteField = canWriteField ?? panelAbilities.canWriteField;
+  const policyCanWriteField = canWriteField ?? panelAbilities.canWriteField;
+  // On edit a form field outside `update` is not writable (disabled; the server agrees, §14.2).
+  const effectiveCanWriteField = useMemo(
+    () => formCanWriteField(action, resource.update, policyCanWriteField),
+    [action, resource.update, policyCanWriteField],
+  );
   const rulesRef = useRef<FormRulesSnapshot>(OPTIMISTIC_RULES);
   rulesRef.current = {
     record: action === 'edit' ? record : undefined,
@@ -306,73 +294,21 @@ export function ResourceForm({
 
   /**
    * zod (`input` on create, `update` on edit) plus the form rules, on the values the server will
-   * see (docs/protocol.md §14.2): a field that is not writable (hidden, disabled, denied) is left
-   * out of the submitted values and its errors are dropped (it cannot block the form without a
-   * visible error, WP2.3 review I3); a writable field gets `Required` and `Invalid option` like on
-   * the server. Wizard steps (`trigger`) and re-validation on change go through it too.
+   * see (docs/protocol.md §14.2), through the resolver the action modal shares
+   * (`createFormRulesResolver`): non-writable fields are left out and their errors dropped (WP2.3
+   * review I3); writable ones get `Required` and `Invalid option` like on the server.
    */
-  const resolver = useMemo<Resolver<FormValues>>(() => {
-    const schema = action === 'create' ? resource.input : resource.update;
-    // Zod 4 `ObjectSchema` satisfies `@hookform/resolvers/zod` at runtime; cast bridges generic variance.
-    // `raw: true` validates without double-applying non-idempotent zod transforms on client + server (N1).
-    const validate = zodResolver(schema as never, undefined, {
-      raw: true,
-    }) as unknown as Resolver<FormValues>;
-    return async (values, context, options) => {
-      const rules = rulesRef.current;
-      const ruleValues =
-        action === 'edit' && rules.record ? { ...rules.record, ...values } : values;
-      const state = resolveClientFormState(resource.form.schema, {
+  const resolver = useMemo<Resolver<FormValues>>(
+    () =>
+      createFormRulesResolver({
+        nodes: resource.form.schema,
         operation: action,
-        values: ruleValues,
-        record: rules.record,
-        schema: action === 'create' ? resource.input : undefined,
-        can: rules.can,
-        canWriteField: rules.canWriteField,
-      });
-      const blocked = new Set(
-        state.fields.filter((field) => !field.writable).map((field) => field.name),
-      );
-      const submitted: FormValues = {};
-      for (const key of Object.keys(values)) {
-        if (!blocked.has(key)) submitted[key] = values[key];
-      }
-      const result = await validate(submitted, context, options);
-      const errors: Record<string, unknown> = {};
-      for (const [path, error] of Object.entries(result.errors)) {
-        if (!blocked.has(rootField(path))) errors[path] = error;
-      }
-      for (const field of state.fields) {
-        if (!field.writable || errors[field.name] !== undefined) continue;
-        const value = values[field.name];
-        if (field.required && isEmptyFormValue(value)) {
-          errors[field.name] = { type: 'required', message: REQUIRED_MESSAGE } satisfies FieldError;
-          continue;
-        }
-        // Like the server: computed options always; static ones on create, or once changed.
-        const leaf = resource.form.fields.find((candidate) => candidate.name === field.name);
-        const checkOptions =
-          action === 'create' ||
-          (leaf?.type === 'select' && typeof leaf.options === 'function') ||
-          !Object.is(value, rules.serverValues?.[field.name]);
-        if (
-          field.options !== undefined &&
-          checkOptions &&
-          !isEmptyFormValue(value) &&
-          !field.options.some((option) => option.value === value)
-        ) {
-          errors[field.name] = {
-            type: 'validate',
-            message: INVALID_OPTION_MESSAGE,
-          } satisfies FieldError;
-        }
-      }
-      if (Object.keys(errors).length > 0) {
-        return { values: {}, errors: errors as FieldErrors<FormValues> };
-      }
-      return { values: submitted, errors: {} };
-    };
-  }, [action, resource]);
+        schema: action === 'create' ? resource.input : resource.update,
+        defaultsSchema: resource.input,
+        read: () => rulesRef.current,
+      }),
+    [action, resource],
+  );
 
   // Feed loaded server values via RHF `values` + `keepDirtyValues` + `keepDirty`: establishes
   // clean baselines on load, updates unmodified fields on background refetch without clobbering

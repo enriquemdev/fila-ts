@@ -2,8 +2,9 @@
 /**
  * Independent review of WP2.2 (custom actions), front end. See docs/reviews/wp2.2.md.
  *
- * `it.fails(...)` reproduces a finding (id in the name): it passes while the bug is there; the fix
- * lane flips it to `it(...)`. `it(...)` is a control that pins the behavior the finding compares to.
+ * The M1 and M2 tests reproduced findings as `it.fails(...)`; the fix lane (wp/2.12) flipped them to
+ * `it(...)`. `it(...)` controls pin the behavior the findings compare to; the `WP2.2 fixes` tests
+ * pin N4 and M3.
  * Same harness as actions.test.tsx: a real `<FilaPanel>` against an MSW API.
  */
 import { defineResource, parseListQuery } from '@fila-ts/core';
@@ -87,6 +88,8 @@ let reply: () => { status: number; body: unknown } = () => ({
   body: { count: 1, skipped: 0 },
 });
 let listRequests = 0;
+/** Rows whose `ping` no longer applies (the button disappears after a refresh). */
+const gone = new Set<number>();
 
 const server = setupServer(
   http.get(`${API}/_me`, () =>
@@ -110,7 +113,12 @@ const server = setupServer(
     return HttpResponse.json({
       data: rows.map((row) => ({
         ...row,
-        $abilities: { view: true, update: true, delete: true, actions: { ping: true } },
+        $abilities: {
+          view: true,
+          update: true,
+          delete: true,
+          actions: { ping: !gone.has(row.id) },
+        },
       })),
       total: rows.length,
     });
@@ -130,6 +138,7 @@ beforeEach(() => {
   posts = [];
   toasts.calls = [];
   listRequests = 0;
+  gone.clear();
   reply = () => ({ status: 200, body: { count: 1, skipped: 0 } });
 });
 afterEach(() => server.resetHandlers());
@@ -162,7 +171,7 @@ describe('review WP2.2: front end', () => {
 
   // M1 (docs/reviews/wp2.2.md): the table's row action buttons never get `busy`, so a row action
   // without form or confirmation runs once per click (double submit, no spinner).
-  it.fails('M1: a row action without a dialog runs once per double click', async () => {
+  it('M1: a row action without a dialog runs once per double click', async () => {
     renderList();
     await rowOf('Alpha');
     await user().dblClick(await screen.findByRole('button', { name: 'Ping Alpha' }));
@@ -172,7 +181,7 @@ describe('review WP2.2: front end', () => {
 
   // M2 (docs/reviews/wp2.2.md): a failed action (404: the record is gone; 409: a concurrent change)
   // does not refresh the list, so the stale row and its buttons stay until a manual reload.
-  it.fails('M2: a 404 from a row action refreshes the list', async () => {
+  it('M2: a 404 from a row action refreshes the list', async () => {
     reply = () => ({
       status: 404,
       body: { statusCode: 404, code: 'not_found', message: 'Job not found' },
@@ -186,5 +195,37 @@ describe('review WP2.2: front end', () => {
       expect(toasts.calls).toContainEqual({ type: 'error', title: 'Could not run "Ping"' }),
     );
     await waitFor(() => expect(listRequests).toBeGreaterThan(before), { timeout: 2000 });
+  });
+});
+
+describe('WP2.2 fixes: front end', () => {
+  it('N4: a running row action only busies its own row', async () => {
+    rows = [
+      { id: 1, name: 'Alpha' },
+      { id: 2, name: 'Beta' },
+    ];
+    renderList();
+    await rowOf('Beta');
+    await user().click(await screen.findByRole('button', { name: 'Ping Alpha' }));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Ping Alpha' }).hasAttribute('disabled')).toBe(
+        true,
+      ),
+    );
+    expect(screen.getByRole('button', { name: 'Ping Beta' }).hasAttribute('disabled')).toBe(false);
+    await user().click(screen.getByRole('button', { name: 'Ping Beta' }));
+    await waitFor(() => expect(posts.filter((post) => post.action === 'ping')).toHaveLength(2));
+  });
+
+  it('M3: focus moves to the row when a row action removes its own button', async () => {
+    renderList();
+    await rowOf('Alpha');
+    const button = await screen.findByRole('button', { name: 'Ping Alpha' });
+    button.focus();
+    gone.add(1);
+    await user().keyboard('{Enter}');
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Ping Alpha' })).toBeNull());
+    await waitFor(() => expect(document.activeElement?.tagName).toBe('A'));
+    expect(document.activeElement?.textContent).toBe('Alpha');
   });
 });

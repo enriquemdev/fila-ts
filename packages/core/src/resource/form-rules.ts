@@ -90,21 +90,72 @@ function copyOwnRecord(value: unknown): Record<string, unknown> {
   return copy;
 }
 
-/** Static/dynamic `.default()` / `.prefault()` values of an input schema (for missing keys). */
+interface ZodDefLike {
+  readonly type: string;
+  readonly innerType?: z.core.$ZodType;
+  readonly in?: z.core.$ZodType;
+  readonly defaultValue?: unknown;
+}
+
+/**
+ * The `.default()` / `.prefault()` value of a field schema, read from its definition (through
+ * `optional`, `nullable`, `readonly` and the input side of a pipe): the **input** value the rules
+ * compare against, never the output of a transform, and never a `.catch()` fallback. A default
+ * given as a function is called (so it may differ between client and server: keep rule-relevant
+ * defaults static).
+ */
+function schemaDefault(schema: z.core.$ZodType | undefined): { found: boolean; value?: unknown } {
+  let current = schema;
+  for (let guard = 0; guard < 16 && current; guard++) {
+    const def = current._zod?.def as unknown as ZodDefLike | undefined;
+    if (!def) break;
+    if (def.type === 'default' || def.type === 'prefault') {
+      return { found: true, value: def.defaultValue };
+    }
+    if (def.type === 'optional' || def.type === 'nullable' || def.type === 'readonly') {
+      current = def.innerType;
+      continue;
+    }
+    if (def.type === 'pipe') {
+      current = def.in;
+      continue;
+    }
+    break;
+  }
+  return { found: false };
+}
+
+/** `.default()` / `.prefault()` values of an input schema's keys (for missing keys). */
 function extractSchemaDefaults(schema: ObjectSchema | undefined): Record<string, unknown> {
   const defaults: Record<string, unknown> = {};
   if (!schema || typeof schema !== 'object' || !('shape' in schema)) return defaults;
   for (const [key, fieldSchema] of Object.entries(schema.shape)) {
     try {
-      const parsed = (fieldSchema as z.ZodType).safeParse(undefined);
-      if (parsed.success && parsed.data !== undefined) {
-        setOwn(defaults, key, parsed.data);
-      }
+      const { found, value } = schemaDefault(fieldSchema as z.core.$ZodType);
+      if (found && value !== undefined) setOwn(defaults, key, value);
     } catch {
-      // Ignore schemas whose default throws; schema validation will report the error.
+      // A default function that throws: no default; schema validation reports the error.
     }
   }
   return defaults;
+}
+
+/**
+ * The keys a write schema accepts (`resource.input` on create, `resource.update` on edit), or
+ * `undefined` when it is not a plain object schema or accepts unknown keys (`z.looseObject`, a
+ * `catchall`). The server evaluates the form rules only on these keys (docs/protocol.md §14.2,
+ * WP2.4 review F2): a key the schema would strip afterwards is a field that is never writable, so a
+ * closure must never read a forged value for it.
+ */
+export function writeSchemaKeys(schema: unknown): ReadonlySet<string> | undefined {
+  if (typeof schema !== 'object' || schema === null || !('shape' in schema)) return undefined;
+  const shape = (schema as { shape: unknown }).shape;
+  if (!isPlainRecord(shape)) return undefined;
+  const catchall = (
+    schema as { _zod?: { def?: { catchall?: { _zod?: { def?: { type?: string } } } } } }
+  )._zod?.def?.catchall;
+  if (catchall !== undefined && catchall._zod?.def?.type !== 'never') return undefined;
+  return new Set(Object.keys(shape));
 }
 
 function sanitizeOptions(evaluated: unknown): readonly SelectOption[] {
@@ -216,36 +267,48 @@ export interface FormRulesResult {
 }
 
 /**
- * Applies the form rules to a request body (docs/protocol.md §14.2):
- * - Evaluates to a bounded fixed point: any non-writable field present in `body` is dropped from
- *   `data` and reverted in `effectiveValues` (`record[name]` on `edit`; schema default or absent on
- *   `create`/`action`) before re-evaluating dependent rules. If the rules fail to converge, unstable
- *   fields fail closed (marked non-writable and dropped).
- * - Incorporates schema `.default()` / `.prefault()` values on `create`/`action` when `input.schema`
- *   is provided so omitting a defaulted field cannot bypass `visible`/`required`/`options`.
- * - Validates `required` and dynamic `options` against the resulting `effectiveValues` (so a PATCH
- *   cannot bypass dynamic `options` by omitting the select field).
+ * Applies the form rules to a request body (docs/protocol.md §14.2).
+ *
+ * The rules are evaluated to a fixed point over the **blocked set** (the fields that are not
+ * writable), never over values that were already thrown away:
+ *
+ * 1. `blocked₀ = ∅`; each pass builds the effective values from the request values (with the
+ *    schema defaults on `create`/`action`) and reverts every field of `blocked_k` (`record[name]` on
+ *    `edit`; schema default or absent on `create`/`action`), then evaluates every field:
+ *    `blocked_{k+1}` = the fields that are not writable. A field that becomes writable again gets
+ *    its request value back.
+ * 2. It stops when `blocked_{k+1} = blocked_k` (a fixed point of the values sent).
+ * 3. When the sets cycle (A hides B and B hides A) or the pass cap (`2·fields + 2`) is reached, it
+ *    **fails closed**: the union of the sets of the cycle (or of every pass) is blocked, then grown
+ *    until no field outside it is non-writable, and every field of it is reported non-writable.
+ *
+ * Invariants: every field reported `writable` whose key the body sent keeps it in `data`; every key
+ * dropped from `data` belongs to a field reported non-writable.
+ *
+ * `required` and the options (computed ones always; static ones when the key was sent or a schema
+ * default was applied) are checked on the final effective values, so omitting a key bypasses
+ * nothing (a PATCH keeps the stored value).
  */
 export function applyFormRules(
   nodes: FormRuleNodes,
   body: AnyValues,
   input: FormRuleInput,
 ): FormRulesResult {
-  const data = copyOwnRecord(body);
   const record = isPlainRecord(input.record) ? input.record : undefined;
   const schemaDefaults = input.operation === 'edit' ? {} : extractSchemaDefaults(input.schema);
-  const effectiveValues = copyOwnRecord(input.values);
+  const baseValues = copyOwnRecord(input.values);
   const appliedDefaults = new Set<string>();
   if (input.operation !== 'edit') {
     for (const key of Object.keys(schemaDefaults)) {
-      if (!Object.hasOwn(effectiveValues, key) || effectiveValues[key] === undefined) {
-        setOwn(effectiveValues, key, schemaDefaults[key]);
+      if (!Object.hasOwn(baseValues, key) || baseValues[key] === undefined) {
+        setOwn(baseValues, key, schemaDefaults[key]);
         appliedDefaults.add(key);
       }
     }
   }
 
   const leaves = walkSchema(nodes);
+  const names = leaves.map(({ leaf }) => leaf.name);
   const dynamicOptionsFields = new Set<string>();
   for (const { leaf } of leaves) {
     if (leaf.type === 'select' && typeof leaf.options === 'function') {
@@ -253,78 +316,91 @@ export function applyFormRules(
     }
   }
 
-  // Each pass that changes anything reverts at least one field to its fixed fallback (stored value,
-  // schema default or absent), and a reverted field never changes again: `leaves + 1` passes always
-  // reach the fixed point. No smaller cap: stopping early would let forged values through (fail open).
-  const maxPasses = leaves.length + 1;
-  const droppedSet = new Set<string>();
-  const dropped: string[] = [];
-  let fields: FieldState[] = [];
-  let converged = false;
-
-  const dropKey = (name: string): boolean => {
-    if (!Object.hasOwn(data, name)) return false;
-    delete data[name];
-    if (!droppedSet.has(name)) {
-      droppedSet.add(name);
-      dropped.push(name);
-    }
-    return true;
-  };
-
-  for (let pass = 0; pass < maxPasses; pass++) {
-    fields = evaluateFormState(nodes, {
-      ...input,
-      values: effectiveValues,
-      schema: undefined,
-    });
-    let changed = false;
-    for (const field of fields) {
-      if (field.writable) continue;
-      if (dropKey(field.name)) changed = true;
+  /** The request values with the fields of `blocked` reverted to their fixed fallback. */
+  const effectiveFor = (blocked: ReadonlySet<string>): Record<string, unknown> => {
+    const values = copyOwnRecord(baseValues);
+    for (const name of blocked) {
       if (input.operation === 'edit') {
-        if (record && Object.hasOwn(record, field.name)) {
-          const stored = record[field.name];
-          if (
-            !Object.hasOwn(effectiveValues, field.name) ||
-            !Object.is(effectiveValues[field.name], stored)
-          ) {
-            setOwn(effectiveValues, field.name, stored);
-            changed = true;
-          }
-        } else if (Object.hasOwn(effectiveValues, field.name)) {
-          delete effectiveValues[field.name];
-          changed = true;
-        }
-      } else if (Object.hasOwn(schemaDefaults, field.name)) {
-        const fallback = schemaDefaults[field.name];
-        if (
-          !Object.hasOwn(effectiveValues, field.name) ||
-          !Object.is(effectiveValues[field.name], fallback)
-        ) {
-          setOwn(effectiveValues, field.name, fallback);
-          appliedDefaults.add(field.name);
-          changed = true;
-        }
-      } else if (Object.hasOwn(effectiveValues, field.name)) {
-        delete effectiveValues[field.name];
-        changed = true;
+        if (record && Object.hasOwn(record, name)) setOwn(values, name, record[name]);
+        else delete values[name];
+      } else if (Object.hasOwn(schemaDefaults, name)) {
+        setOwn(values, name, schemaDefaults[name]);
+      } else {
+        delete values[name];
       }
     }
-    if (!changed) {
-      converged = true;
+    return values;
+  };
+  const evaluateWith = (blocked: ReadonlySet<string>) => {
+    const values = effectiveFor(blocked);
+    const fields = evaluateFormState(nodes, { ...input, values, schema: undefined });
+    return { values, fields };
+  };
+  const nonWritable = (fields: readonly FieldState[]): Set<string> =>
+    new Set(fields.filter((field) => !field.writable).map((field) => field.name));
+  // Canonical key of a set (document order), to detect a cycle.
+  const keyOf = (blocked: ReadonlySet<string>): string =>
+    names.filter((name) => blocked.has(name)).join('\u0000');
+
+  let blocked: Set<string> = new Set();
+  let state = evaluateWith(blocked);
+  let next = nonWritable(state.fields);
+  const history: Set<string>[] = [blocked];
+  const seen = new Map<string, number>([[keyOf(blocked), 0]]);
+  // Without a cycle each set is new, so the sets can repeat only after a cycle. The cap bounds the
+  // work for pathological rules; reaching it fails closed like a cycle.
+  const maxPasses = 2 * leaves.length + 2;
+  let failClosed: Set<string> | undefined;
+  for (let pass = 1; ; pass++) {
+    const nextKey = keyOf(next);
+    if (nextKey === keyOf(blocked)) break; // fixed point: `state` was evaluated with `next`
+    const previous = seen.get(nextKey);
+    if (previous !== undefined || pass >= maxPasses) {
+      // A cycle (or no convergence): block the union of the sets that keep alternating.
+      failClosed = new Set();
+      for (const set of history.slice(previous ?? 0)) for (const name of set) failClosed.add(name);
+      for (const name of next) failClosed.add(name);
       break;
     }
+    blocked = next;
+    history.push(blocked);
+    seen.set(nextKey, pass);
+    state = evaluateWith(blocked);
+    next = nonWritable(state.fields);
   }
 
-  if (!converged) {
-    // Unreachable by the bound above; if a rule is non-deterministic, fail closed on every field.
-    fields = fields.map((field) => {
-      dropKey(field.name);
-      return Object.freeze({ ...field, writable: false });
-    });
+  let fields: readonly FieldState[] = state.fields;
+  let effectiveValues = state.values;
+  if (failClosed !== undefined) {
+    // Grow the union until no field outside it is non-writable (monotone: at most `fields` passes),
+    // then report every field of it as non-writable, so the returned state is coherent.
+    blocked = failClosed;
+    for (;;) {
+      state = evaluateWith(blocked);
+      let grew = false;
+      for (const field of state.fields) {
+        if (!field.writable && !blocked.has(field.name)) {
+          blocked.add(field.name);
+          grew = true;
+        }
+      }
+      if (!grew) break;
+    }
+    effectiveValues = state.values;
+    fields = state.fields.map((field) =>
+      blocked.has(field.name) && field.writable
+        ? Object.freeze({ ...field, disabled: true, writable: false })
+        : field,
+    );
   }
 
+  const data = copyOwnRecord(body);
+  const dropped: string[] = [];
+  for (const name of names) {
+    if (!blocked.has(name) || !Object.hasOwn(data, name)) continue;
+    delete data[name];
+    dropped.push(name);
+  }
   const errors: FieldErrors = {};
   for (const field of fields) {
     if (!field.writable) continue;

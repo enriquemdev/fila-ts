@@ -12,9 +12,11 @@
  *    - `visible` (`isActionVisible`, same function as the client, fails closed) → 403, or skipped;
  *    - the form rules (`applyFormRules` with `schema: action.form`) and the form schema → 422 under
  *      `data.<field>`;
- *    - the handler, with the records that passed (bulk: not called when none did);
+ *    - the handler, with the records that passed (bulk: not called when none did), the `scope`
+ *      (every kind, header included) and `afterCommit`;
  *    - row: the record read again through the scope, with `$abilities` (or `undefined` when it left
- *      the scope).
+ *      the scope, or the user may not `view` it);
+ * 4. after the commit, the effects queued with `afterCommit`.
  */
 import {
   type Ability,
@@ -46,12 +48,10 @@ import {
   type ResourcePolicy,
   validationError,
 } from '@fila-ts/core';
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import type {
   FilaModuleOptions,
   FilaTransaction,
-  PrismaDelegateLike,
-  ResourceContext,
   ResourceHookContext,
   ResourceOperation,
   WhereInput,
@@ -61,6 +61,16 @@ import { FILA_REGISTRY } from '../module/constants.ts';
 import type { FilaRegistry, ResourceRuntime } from '../module/registry.ts';
 import { filaHttpError, requestUser } from '../module/request.ts';
 import type { FilaCall } from '../module/resource.service.ts';
+import {
+  delegateOf,
+  hookContext,
+  notFound,
+  policySubject,
+  resolveScope,
+  runRecordHook,
+  runTransaction,
+  runtimeOf,
+} from '../module/runtime-helpers.ts';
 import { NUL_MESSAGE } from '../module/validation.pipe.ts';
 import {
   authorize,
@@ -72,11 +82,10 @@ import {
   withAbilities,
 } from '../policy/policy.ts';
 import type { JsonRecord } from '../prisma/serialize.ts';
-import { activeWhere, andWhere, assertWhere, trashedWhere, uniqueWhere } from '../query/compile.ts';
+import { activeWhere, andWhere, trashedWhere, uniqueWhere } from '../query/compile.ts';
 
 type Row = Record<string, unknown>;
 type LooseHandler = (context: unknown) => unknown;
-type LooseHook = (record: unknown, context: unknown) => unknown;
 type SoftDeleteAction = 'restore' | 'forceDelete';
 
 const BUILTINS: ReadonlySet<string> = new Set(BUILTIN_ACTIONS);
@@ -94,6 +103,8 @@ export function customAction(
 
 @Injectable()
 export class FilaActionsService {
+  private readonly logger = new Logger('FilaActionsService');
+
   constructor(
     @Inject(FILA_REGISTRY) private readonly registry: FilaRegistry,
     @Inject(FILA_MODULE_OPTIONS) private readonly moduleOptions: FilaModuleOptions,
@@ -123,14 +134,21 @@ export class FilaActionsService {
       );
     }
     const envelope = this.parseEnvelope(runtime, definition, body);
-    const subject: PolicySubject = {
-      user: requestUser(call.request),
-      strict: this.moduleOptions.strictPolicies === true,
+    const subject = policySubject(call, this.moduleOptions);
+    // Every kind evaluates the scope (WP2.2 review S1): a scope that throws refuses the request, and
+    // the handler gets it to filter whatever it reads or writes besides `record`/`records`.
+    const scope = await this.scope(runtime, call, 'action');
+    const afterCommit: AfterCommit[] = [];
+    const execution: Execution = {
+      runtime,
+      definition,
+      actionName,
+      subject,
+      call,
+      scope,
+      afterCommit,
     };
-    const scope =
-      envelope.kind === 'header' ? undefined : await this.scope(runtime, call, 'action');
-    const execution: Execution = { runtime, definition, actionName, subject, call, scope };
-    return this.transaction(
+    const response = await this.transaction(
       (tx) => {
         switch (envelope.kind) {
           case 'header':
@@ -146,6 +164,29 @@ export class FilaActionsService {
       // → 409 (as update/remove, WP2.1 review I1).
       envelope.kind === 'header' ? undefined : 'RepeatableRead',
     );
+    await this.runAfterCommit(runtime, actionName, afterCommit);
+    return response;
+  }
+
+  /**
+   * The handler's `afterCommit` effects, once the transaction committed (WP2.2 review M5): in
+   * order, each awaited; one that throws is logged and the response stays the action's.
+   */
+  private async runAfterCommit(
+    runtime: ResourceRuntime,
+    actionName: string,
+    effects: readonly AfterCommit[],
+  ): Promise<void> {
+    for (const effect of effects) {
+      try {
+        await effect();
+      } catch (error) {
+        this.logger.error(
+          `An afterCommit effect of action "${actionName}" of "${runtime.name}" failed`,
+          error instanceof Error ? error.stack : String(error),
+        );
+      }
+    }
   }
 
   // ── soft-delete built-ins (`restore`, `forceDelete`, docs/protocol.md §18.4) ──
@@ -157,10 +198,7 @@ export class FilaActionsService {
     call: FilaCall,
   ): Promise<ActionResponse> {
     const envelope = this.parseBuiltinEnvelope(runtime, body);
-    const subject: PolicySubject = {
-      user: requestUser(call.request),
-      strict: this.moduleOptions.strictPolicies === true,
-    };
+    const subject = policySubject(call, this.moduleOptions);
     const scope = await this.scope(runtime, call, actionName);
     return this.transaction(
       (tx) =>
@@ -193,7 +231,7 @@ export class FilaActionsService {
       select: runtime.compiler.select,
     });
     // Scope + trashed first (404), then policy (403): active or out-of-scope records are 404.
-    if (!row) throw filaHttpError(notFoundError(`${runtime.resource.label} not found`));
+    if (!row) throw notFound(runtime);
     const record = runtime.serialize(row);
     await authorize(runtime, subject, actionName, record);
     const context = this.hookContext(runtime, call, actionName, tx);
@@ -211,8 +249,9 @@ export class FilaActionsService {
         select: runtime.compiler.select,
       });
       let response: Row | undefined;
-      if (after) {
-        const serialized = runtime.serialize(after);
+      const serialized = after ? runtime.serialize(after) : undefined;
+      // As a custom row action: only a record the user may `view` is returned (§13.4).
+      if (serialized && (await can(runtime, subject, 'view', serialized))) {
         const abilities = await resourceAbilities(runtime, subject);
         response = withAbilities(
           serialized,
@@ -349,7 +388,7 @@ export class FilaActionsService {
       select: runtime.compiler.select,
     });
     // The scope first (404), then the policy (403): the policy never reveals a row (§12.5).
-    if (!row) throw filaHttpError(notFoundError(`${runtime.resource.label} not found`));
+    if (!row) throw notFound(runtime);
     const record = runtime.serialize(row);
     if (!(await can(runtime, subject, `action.${actionName}`, record))) {
       throw forbidden(runtime, `action.${actionName}`);
@@ -367,16 +406,20 @@ export class FilaActionsService {
       where: andWhere(activeScope, { id }),
       select: runtime.compiler.select,
     });
+    // Only a record the user may `view` is returned (WP2.2 review S2): the policy may allow the
+    // action and deny reading the record (then `record` is omitted, as when it left the scope).
     let response: Row | undefined;
     if (after) {
       const serialized = runtime.serialize(after);
-      response = withAbilities(
-        serialized,
-        await recordAbilities(runtime, subject, serialized, {
-          resourceAbilities: abilities,
-          fields: true,
-        }),
-      );
+      if (await can(runtime, subject, 'view', serialized)) {
+        response = withAbilities(
+          serialized,
+          await recordAbilities(runtime, subject, serialized, {
+            resourceAbilities: abilities,
+            fields: true,
+          }),
+        );
+      }
     }
     return { count: 1, skipped: 0, ...result, ...(response ? { record: response } : {}) };
   }
@@ -503,7 +546,7 @@ export class FilaActionsService {
       readonly records?: JsonRecord[];
     },
   ): Promise<ActionHandlerResult> {
-    const { runtime, actionName, call } = execution;
+    const { runtime, actionName, call, scope, afterCommit } = execution;
     const handlers = runtime.server.actions as Readonly<Record<string, unknown>> | undefined;
     const handler =
       handlers && Object.hasOwn(handlers, actionName) ? handlers[actionName] : undefined;
@@ -518,6 +561,13 @@ export class FilaActionsService {
       execution: call.execution,
       tx: tx as FilaTransaction,
       action: actionName,
+      scope,
+      afterCommit: (effect: AfterCommit) => {
+        if (typeof effect !== 'function') {
+          throw new TypeError(`afterCommit of action "${actionName}" expects a function`);
+        }
+        afterCommit.push(effect);
+      },
       ...extra,
     };
     const result = await (handler as LooseHandler).call(handlers, context);
@@ -582,9 +632,7 @@ export class FilaActionsService {
   // ── helpers (as `FilaResourceService`'s) ──
 
   private runtime(name: string): ResourceRuntime {
-    const runtime = this.registry.runtimes.get(name);
-    if (!runtime) throw new Error(`Unknown fila resource "${name}"`);
-    return runtime;
+    return runtimeOf(this.registry, name);
   }
 
   private hookContext(
@@ -593,13 +641,7 @@ export class FilaActionsService {
     operation: ResourceOperation,
     tx: unknown,
   ): ResourceHookContext<unknown> {
-    return {
-      user: requestUser(call.request),
-      resource: runtime.name,
-      operation,
-      execution: call.execution,
-      tx: tx as FilaTransaction,
-    };
+    return hookContext(runtime, call, operation, tx);
   }
 
   private async runHook(
@@ -608,8 +650,7 @@ export class FilaActionsService {
     record: JsonRecord,
     context: ResourceHookContext<unknown>,
   ): Promise<void> {
-    const hook = runtime.server.hooks?.[name] as LooseHook | undefined;
-    if (hook) await hook.call(runtime.server.hooks, record, context);
+    await runRecordHook(runtime, name, record, context);
   }
 
   private async scope(
@@ -617,31 +658,14 @@ export class FilaActionsService {
     call: FilaCall,
     operation: ResourceOperation,
   ): Promise<WhereInput | undefined> {
-    const scope = runtime.server.scope as
-      | ((context: ResourceContext<unknown>) => unknown)
-      | undefined;
-    if (!scope) return undefined;
-    const where = await scope({
-      user: requestUser(call.request),
-      resource: runtime.name,
-      operation,
-      execution: call.execution,
-    });
-    if (where === undefined) return undefined;
-    assertWhere(where, `scope of "${runtime.name}"`);
-    return where;
+    return resolveScope(runtime, call, operation);
   }
 
   private transaction<T>(
     run: (tx: unknown) => Promise<T>,
     isolationLevel?: 'RepeatableRead',
   ): Promise<T> {
-    return Promise.resolve(
-      this.moduleOptions.prisma.$transaction(run, {
-        ...this.moduleOptions.transaction,
-        ...(isolationLevel ? { isolationLevel } : {}),
-      }),
-    );
+    return runTransaction(this.moduleOptions, run, isolationLevel);
   }
 }
 
@@ -652,22 +676,11 @@ interface Execution {
   readonly subject: PolicySubject;
   readonly call: FilaCall;
   readonly scope: WhereInput | undefined;
+  /** Effects the handler queued with `afterCommit`, run after the commit. */
+  readonly afterCommit: AfterCommit[];
 }
 
-function delegateOf(client: unknown, runtime: ResourceRuntime): PrismaDelegateLike {
-  const delegate =
-    typeof client === 'object' && client !== null
-      ? (client as Record<string, unknown>)[runtime.delegate]
-      : undefined;
-  if (
-    typeof delegate !== 'object' ||
-    delegate === null ||
-    typeof (delegate as { findMany?: unknown }).findMany !== 'function'
-  ) {
-    throw new Error(`No Prisma delegate "${runtime.delegate}"`);
-  }
-  return delegate as PrismaDelegateLike;
-}
+type AfterCommit = () => unknown;
 
 /**
  * Startup checks of a resource's action handlers (collected into the module's

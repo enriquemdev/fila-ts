@@ -1,7 +1,7 @@
 /**
  * Review of WP2.4 (docs/reviews/wp2.4.md): adversarial tests for the bounded fixed point of
- * `applyFormRules` / `resolveFormState`. Tests marked `it.fails` reproduce a finding and pass while
- * the bug is present; the fix lane flips them to `it`. The plain `it` tests pin what the review
+ * `applyFormRules` / `resolveFormState`. The `F1` tests reproduced the finding as `it.fails`; the
+ * fix lane (wp/2.12) flipped them to `it`. The plain `it` tests pin what the review
  * verified as correct.
  */
 import { describe, expect, it } from 'vitest';
@@ -48,7 +48,7 @@ const byName = (fields: readonly { name: string }[]) =>
 describe('WP2.4 review · fixed point', () => {
   // F1: a field that is non-writable only in a transient pass (because of a value that is itself
   // reverted later) loses its body value for good, yet the final state reports it as writable.
-  it.fails('F1: a writable field keeps its value when a stale hidden controller is reverted', () => {
+  it('F1: a writable field keeps its value when a stale hidden controller is reverted', () => {
     const result = applyFormRules(shippingForm, STALE_BODY, {
       operation: 'create',
       values: STALE_BODY,
@@ -63,7 +63,7 @@ describe('WP2.4 review · fixed point', () => {
     expect(result.errors).toEqual({});
   });
 
-  it.fails('F1: every field reported writable keeps the value the body sent for it', () => {
+  it('F1: every field reported writable keeps the value the body sent for it', () => {
     const result = applyFormRules(shippingForm, STALE_BODY, {
       operation: 'create',
       values: STALE_BODY,
@@ -75,7 +75,7 @@ describe('WP2.4 review · fixed point', () => {
     }
   });
 
-  it.fails('F1: the client state of a dependent follows the value the user sees', () => {
+  it('F1: the client state of a dependent follows the value the user sees', () => {
     // `resolveFormState` runs the same fixed point: `address` shows as writable with "Main St 1"
     // in the input, but its dependents are evaluated as if it were empty.
     const fields = byName(
@@ -100,7 +100,7 @@ describe('WP2.4 review · fixed point', () => {
     },
   ] as unknown as FormRuleNodes;
 
-  it.fails('F1: mutually hiding fields never end up writable with their values dropped', () => {
+  it('F1: mutually hiding fields never end up writable with their values dropped', () => {
     const body = { a: 'y', b: 'x' };
     const result = applyFormRules(mutual, body, { operation: 'create', values: body });
     for (const field of result.fields) {

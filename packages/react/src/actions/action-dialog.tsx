@@ -22,11 +22,9 @@ import {
   type FormRuleNodes,
   flattenSchema,
   getRecordAbilities,
-  isEmptyFormValue,
-  REQUIRED_MESSAGE,
+  type ObjectSchema,
   splitActionErrors,
 } from '@fila-ts/core';
-import { zodResolver } from '@hookform/resolvers/zod';
 import { cn } from 'cn';
 import { CircleAlertIcon } from 'lucide-react';
 import {
@@ -43,6 +41,7 @@ import { toast } from 'sonner';
 import { isFilaHttpError } from '../data/errors.ts';
 import { FormFieldRenderer } from '../form/form-field-renderer.tsx';
 import { createDefaultValues, type FormValues } from '../form/form-values.ts';
+import { createFormRulesResolver, type FormRulesSnapshot } from '../form/rules-resolver.ts';
 import { useAbilities } from '../panel/abilities.tsx';
 import { formNodeVisibility, resolveClientFormState } from '../schema/form-state.ts';
 import { isWizardSchema, SchemaRenderer } from '../schema/schema-renderer.tsx';
@@ -68,6 +67,12 @@ import {
 import { Spinner } from '../ui/spinner.tsx';
 import { optimisticChecker } from './action-access.ts';
 import {
+  captureFocusReturn,
+  type FocusReturn,
+  focusReturnTarget,
+  restoreFocusSoon,
+} from './focus-return.ts';
+import {
   type ActionRunResult,
   type ActionTarget,
   actionErrorMessage,
@@ -88,9 +93,20 @@ export interface ActionHostOptions {
 }
 
 export interface ActionHost {
-  /** Runs the action, or opens its confirmation / form first. */
+  /**
+   * Runs the action, or opens its confirmation / form first. A request for an action that is
+   * already running on the same target is ignored (no double submit, WP2.2 review M1).
+   */
   readonly request: (descriptor: ActionDescriptor, target: ActionTarget) => void;
-  /** Name of the action running without a dialog (its button shows a spinner). */
+  /**
+   * Whether this action runs on this target without a dialog right now (its button is busy: a
+   * spinner, disabled). Each target is tracked on its own (WP2.2 review M1, N4).
+   */
+  readonly isRunning: (name: string, target: ActionTarget) => boolean;
+  /**
+   * Name of an action running without a dialog, or `undefined`.
+   * @deprecated Use `isRunning(name, target)`: several actions (or rows) may run at once.
+   */
   readonly running: string | undefined;
   /** Render it once (dialogs are portals). */
   readonly dialog: ReactNode;
@@ -100,11 +116,20 @@ function variantOf(descriptor: ActionDescriptor): 'destructive' | 'default' {
   return descriptor.color === 'danger' ? 'destructive' : 'default';
 }
 
+function runKey(name: string, target: ActionTarget): string {
+  return `${name}\u0000${targetKey(target)}`;
+}
+
 /** The page surface's action dialogs and runner. */
 export function useActionHost(resource: AnyResource, options: ActionHostOptions = {}): ActionHost {
   const run = useActionRunner(resource, { listOnRecordGone: options.listOnRecordGone });
   const [current, setCurrent] = useState<ActionRequest | null>(null);
-  const [running, setRunning] = useState<string | undefined>(undefined);
+  // Actions running without a dialog, by action and target: the ref guards synchronously (a double
+  // click fires twice before React re-renders), the state renders the busy buttons.
+  const inFlight = useRef(new Map<string, string>());
+  const [running, setRunning] = useState<ReadonlyMap<string, string>>(() => new Map());
+  // Where focus goes back once the action or its dialog is done (M3).
+  const focusRef = useRef<FocusReturn | null>(null);
   const onSuccessRef = useRef(options.onSuccess);
   onSuccessRef.current = options.onSuccess;
 
@@ -119,23 +144,41 @@ export function useActionHost(resource: AnyResource, options: ActionHostOptions 
 
   const request = useCallback(
     (descriptor: ActionDescriptor, target: ActionTarget) => {
+      const focus = captureFocusReturn();
       if (descriptor.hasForm || descriptor.confirmation !== undefined) {
+        focusRef.current = focus;
         setCurrent({ descriptor, target });
         return;
       }
-      setRunning(descriptor.name);
+      const key = runKey(descriptor.name, target);
+      if (inFlight.current.has(key)) return;
+      inFlight.current.set(key, descriptor.name);
+      setRunning(new Map(inFlight.current));
       execute({ descriptor, target })
         .catch((error: unknown) => {
           toast.error(`Could not run "${descriptor.label}"`, {
             description: actionErrorMessage(resource, error),
           });
         })
-        .finally(() => setRunning(undefined));
+        .finally(() => {
+          inFlight.current.delete(key);
+          setRunning(new Map(inFlight.current));
+          restoreFocusSoon(focus);
+        });
     },
     [execute, resource],
   );
 
-  const close = useCallback(() => setCurrent(null), []);
+  const isRunning = useCallback(
+    (name: string, target: ActionTarget) => running.has(runKey(name, target)),
+    [running],
+  );
+
+  const close = useCallback(() => {
+    setCurrent(null);
+    restoreFocusSoon(focusRef.current);
+  }, []);
+  const finalFocus = useCallback(() => focusReturnTarget(focusRef.current) ?? true, []);
   const dialog = current ? (
     current.descriptor.hasForm && current.descriptor.definition ? (
       <ActionFormDialog
@@ -146,6 +189,7 @@ export function useActionHost(resource: AnyResource, options: ActionHostOptions 
         definition={current.descriptor.definition}
         onRun={(data) => execute(current, data)}
         onClose={close}
+        finalFocus={finalFocus}
       />
     ) : (
       <ActionConfirmDialog
@@ -154,12 +198,16 @@ export function useActionHost(resource: AnyResource, options: ActionHostOptions 
         request={current}
         onRun={() => execute(current)}
         onClose={close}
+        finalFocus={finalFocus}
       />
     )
   ) : null;
 
-  return { request, running, dialog };
+  return { request, isRunning, running: running.values().next().value, dialog };
 }
+
+/** Focus after a dialog closes: the trigger, or what is left around it (M3); else Base UI's default. */
+type FinalFocus = () => HTMLElement | boolean;
 
 function targetKey(target: ActionTarget): string {
   switch (target.kind) {
@@ -183,11 +231,13 @@ function ActionConfirmDialog({
   request,
   onRun,
   onClose,
+  finalFocus,
 }: {
   resource: AnyResource;
   request: ActionRequest;
   onRun: () => Promise<unknown>;
   onClose: () => void;
+  finalFocus: FinalFocus;
 }) {
   const { descriptor, target } = request;
   const confirmation = descriptor.confirmation ?? {};
@@ -212,7 +262,7 @@ function ActionConfirmDialog({
       onOpenChange={(next) => !next && !pending && setOpen(false)}
       onOpenChangeComplete={(next) => !next && onClose()}
     >
-      <AlertDialogContent size="sm">
+      <AlertDialogContent size="sm" finalFocus={finalFocus}>
         <AlertDialogHeader>
           <AlertDialogTitle>{confirmation.title ?? `${descriptor.label}?`}</AlertDialogTitle>
           {description && <AlertDialogDescription>{description}</AlertDialogDescription>}
@@ -261,12 +311,14 @@ function ActionFormDialog({
   definition,
   onRun,
   onClose,
+  finalFocus,
 }: {
   resource: AnyResource;
   request: ActionRequest;
   definition: AnyActionDefinition;
   onRun: (data: Readonly<Record<string, unknown>>) => Promise<unknown>;
   onClose: () => void;
+  finalFocus: FinalFocus;
 }) {
   const { descriptor, target } = request;
   const virtual = useMemo(() => formResource(resource, definition), [resource, definition]);
@@ -293,12 +345,20 @@ function ActionFormDialog({
     return values;
   }, [virtual, definition, record, can, fieldNames]);
 
+  // The same rule-aware resolver as `ResourceForm` (WP2.4 review F3): a stale invalid value in a
+  // hidden or disabled field never blocks the submit; `Required` and `Invalid option` like the server.
+  const rulesRef = useRef<FormRulesSnapshot>({ record, can });
+  rulesRef.current = { record, can };
   const resolver = useMemo<Resolver<FormValues>>(
     () =>
-      zodResolver(definition.form as never, undefined, {
-        raw: true,
-      }) as unknown as Resolver<FormValues>,
-    [definition.form],
+      createFormRulesResolver({
+        nodes: nodes as FormRuleNodes,
+        operation: 'action',
+        schema: definition.form as ObjectSchema,
+        defaultsSchema: definition.form as ObjectSchema,
+        read: () => rulesRef.current,
+      }),
+    [nodes, definition.form],
   );
   const form = useForm<FormValues>({ resolver, defaultValues });
   const {
@@ -307,7 +367,6 @@ function ActionFormDialog({
     setError,
     setFocus,
     trigger,
-    getValues,
     getFieldState,
     formState: { isSubmitting, errors },
   } = form;
@@ -367,20 +426,13 @@ function ActionFormDialog({
   const onSubmit = handleSubmit(
     async (values) => {
       setFormErrors([]);
-      let firstRequired: string | null = null;
+      // `values` passed the rules resolver: only writable fields are sent (the server drops the
+      // others anyway, §14.2).
       const data: Record<string, unknown> = {};
       for (const field of stateRef.current.fields) {
-        // Only writable fields are sent: the server drops the others anyway (§14.2).
-        if (!field.writable) continue;
-        if (Object.hasOwn(values, field.name)) data[field.name] = values[field.name];
-        if (field.required && isEmptyFormValue(values[field.name])) {
-          setError(field.name, { type: 'required', message: REQUIRED_MESSAGE });
-          firstRequired ??= field.name;
+        if (field.writable && Object.hasOwn(values, field.name)) {
+          data[field.name] = values[field.name];
         }
-      }
-      if (firstRequired !== null) {
-        revealField(firstRequired);
-        return;
       }
       try {
         await onRun(data);
@@ -408,24 +460,15 @@ function ActionFormDialog({
       });
       const names = active.map((leaf) => leaf.name);
       if (names.length === 0) return true;
-      const valid = await trigger(names);
-      const current = getValues();
-      let failed: string | null = null;
-      for (const leaf of active) {
-        const field = stateRef.current.byName.get(leaf.name);
-        if (field?.required && isEmptyFormValue(current[leaf.name])) {
-          setError(leaf.name, { type: 'required', message: REQUIRED_MESSAGE });
-          failed ??= leaf.name;
-        }
-      }
-      if (!valid || failed !== null) {
-        const target = failed ?? names.find((name) => Boolean(getFieldState(name).error));
+      // The resolver checks zod, `Required` and `Invalid option` of the step's writable fields.
+      if (!(await trigger(names))) {
+        const target = names.find((name) => Boolean(getFieldState(name).error));
         if (target) revealField(target);
         return false;
       }
       return true;
     },
-    [getFieldState, getValues, revealField, setError, trigger],
+    [getFieldState, revealField, trigger],
   );
 
   const handleFormSubmit = (event: FormEvent<HTMLFormElement>) => {
@@ -483,6 +526,7 @@ function ActionFormDialog({
       onOpenChangeComplete={(next) => !next && onClose()}
     >
       <DialogContent
+        finalFocus={finalFocus}
         className={cn('max-h-[calc(100dvh-2rem)] overflow-y-auto', WIDTHS[modal.width ?? 'lg'])}
       >
         <DialogHeader>

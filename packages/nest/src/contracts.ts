@@ -175,10 +175,35 @@ export interface ResourceHooks<R extends AnyResource, TUser> {
  * Context of an action handler (WP2.0, docs/protocol.md §13.4): the hook context (inside the
  * action's transaction) plus the validated form `data` and, by kind, the `record` (row) or the
  * `records` (bulk) — loaded inside the scope, already checked against the policy and `visible`.
+ *
+ * A handler writes with `tx` directly: none of the write guarantees of `POST`/`PATCH`/`DELETE`
+ * apply to it (hooks, `policy.fields`, foreign keys checked against the target's scope, the
+ * written record still in the scope). `docs/usage.md` §Custom actions lists them and how to keep
+ * them.
  */
-export type ActionHandlerContext<R extends AnyResource, D, TUser> = ResourceHookContext<TUser> & {
+export type ActionHandlerContext<
+  R extends AnyResource,
+  D,
+  TUser,
+  TWhere extends object = WhereInput,
+> = ResourceHookContext<TUser> & {
   readonly action: string;
   readonly data: ActionData<D>;
+  /**
+   * The resource's scope for this user (`operation: 'action'`), or `undefined` without one
+   * (WP2.2 review S1). `record`/`records` were already read through it; any other read or write
+   * of the resource **must** apply it (`tx.order.count({ where: scope ?? {} })`), or a header
+   * action sees rows of other tenants. It does not exclude soft-deleted rows.
+   */
+  readonly scope: TWhere | undefined;
+  /**
+   * Queues `effect` to run after the transaction commits (WP2.2 review M5): emails, webhooks,
+   * queues — anything that must not happen when the action rolls back (a thrown error, an invalid
+   * result, a serialization conflict at commit). Effects run in order, awaited before the response;
+   * one that throws is logged and does not change the response (the action already committed).
+   * Nothing runs when the transaction rolls back.
+   */
+  readonly afterCommit: (effect: () => Awaitable<void>) => void;
 } & (D extends { readonly kind: 'row' }
     ? { readonly record: InferRecord<R> }
     : D extends { readonly kind: 'bulk' }
@@ -190,15 +215,23 @@ export type ActionHandlerContext<R extends AnyResource, D, TUser> = ResourceHook
  * an `HttpException` to abort with its status. Returns an optional notification or panel redirect
  * (row actions always re-read the record through the scope on the server).
  */
-export type ActionHandler<R extends AnyResource, D, TUser> = Bivariant<
-  ActionHandlerContext<R, D, TUser>,
+export type ActionHandler<
+  R extends AnyResource,
+  D,
+  TUser,
+  TWhere extends object = WhereInput,
+> = Bivariant<
+  ActionHandlerContext<R, D, TUser, TWhere>,
   // biome-ignore lint/suspicious/noConfusingVoidType: a handler may return nothing (`async () => {}`).
   Awaitable<ActionHandlerResult | undefined | void>
 >;
 
-/** A handler for every custom action of the resource (a missing one is a startup error, WP2.2). */
-export type ActionHandlers<R extends AnyResource, TUser> = {
-  readonly [N in KeysOf<R['actions']>]: ActionHandler<R, R['actions'][N], TUser>;
+/**
+ * A handler for every custom action of the resource (a missing one is a startup error, WP2.2).
+ * `TWhere` types the `scope` the handlers receive (`Prisma.OrderWhereInput`).
+ */
+export type ActionHandlers<R extends AnyResource, TUser, TWhere extends object = WhereInput> = {
+  readonly [N in KeysOf<R['actions']>]: ActionHandler<R, R['actions'][N], TUser, TWhere>;
 };
 
 export interface ResourceServerOptions<R extends AnyResource, TUser, TWhere extends object> {
@@ -214,7 +247,7 @@ export interface ResourceServerOptions<R extends AnyResource, TUser, TWhere exte
    * The handler of each custom action (WP2.2, docs/protocol.md §13): one per action, checked at
    * startup (a missing or extra handler is a `ResourceDefinitionError`).
    */
-  actions?: ActionHandlers<R, TUser>;
+  actions?: ActionHandlers<R, TUser, TWhere>;
   /**
    * Whether list responses (`GET /:resource` and relation manager
    * lists) attach `$abilities` to each row (docs/protocol.md §12.4). Default `true`. Set `false`

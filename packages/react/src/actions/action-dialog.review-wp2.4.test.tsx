@@ -13,7 +13,8 @@ import { clientWhitelist } from '../table/use-resource-table.ts';
 
 /**
  * Review of WP2.4 (docs/reviews/wp2.4.md, F3): the action modal and the form rules on the client.
- * Same harness as actions.test.tsx. `it.fails` reproduces the finding while it is present.
+ * Same harness as actions.test.tsx. The F3 test reproduced the finding as `it.fails`; the fix
+ * lane (wp/2.12) flipped it to `it`.
  *
  * Actions in a real `<FilaPanel>` (Refine, React Query, the fila-ts data provider) against an MSW
  * API, with a router over jsdom's `location` (as resource-table.test.tsx).
@@ -184,7 +185,7 @@ describe('WP2.4 review · F3: action modal and hidden fields', () => {
   // F3: the dialog validates every value with zod, hidden ones included (ResourceForm drops the
   // errors of non-writable fields since WP2.4; the dialog does not). A stale invalid value in a
   // field that is hidden again blocks the submit with no visible error.
-  it.fails('a stale invalid value in a hidden field does not block the submit', async () => {
+  it('a stale invalid value in a hidden field does not block the submit', async () => {
     renderList();
     const { u, dialog } = await openDialog();
     const escalate = within(dialog).getByRole('switch', { name: 'Escalate' });
