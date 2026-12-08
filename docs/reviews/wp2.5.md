@@ -183,3 +183,24 @@ Todas con el resultado esperado:
    operaciones del scope en §11.2 / `ResourceScope`.
 3. N1: hacer que el `findFirst` falso del test unitario filtre por el `where` recibido (o comprobar
    `calls.teamFindFirst.mock.calls[0][0].where`).
+
+---
+
+## Fixes (wp/2.15)
+
+Rama `wp/2.15-relations-search-fixes` (desde `a8eabaa`), junto con los de WP2.6 (`docs/reviews/wp2.6.md`).
+
+| Hallazgo | Fix | Commit | Test |
+|---|---|---|---|
+| **M1** crear desde el manager pierde el padre | "New <destino>" añade `returnTo=<View/Edit del padre>`; `ResourceForm` (create) vuelve ahí al guardar y en "Cancel". `resolveReturnPath` (export nuevo de `@fila-ts/react`, con `RETURN_TO_PARAM`) solo acepta una página `show`/`edit` del panel y reconstruye la URL desde la ruta parseada: un valor forjado (otro origen, `//`, query, hash, ruta inexistente, create/list) cae a la lista. `relationCreateHref` gana un 6.º parámetro opcional `returnTo` | `fc0c7ee`, `509aba6` | `routes.test.ts` (`resolveReturnPath`, 2 tests, 21 valores forjados), `relation-managers.test.tsx` (vuelta al padre, `returnTo` forjado), Playwright `relation-managers.spec.ts` (alta desde Edit → vuelve a `/admin/customers/:id/edit` con el pedido en el manager) |
+| **M2** Edit de un padre en la papelera | Causa en WP2.6 M1 (abilities según la papelera: `update: false`). Además, en el panel: la ruta Edit se cierra si el registro cargado está en la papelera aunque un servidor anterior diga `update: true`, y `ResourceRelationManagers`/`RelationManagerTable` aceptan `readOnly`, que View y Edit ponen para un padre en la papelera (sin crear, editar ni actions) | `6580159`, `fc0c7ee` | `relation-managers.test.tsx` (padre en la papelera: View sin escrituras, Edit "Not allowed"; mutaciones de `readOnly` y de route-access matan el test), Playwright `search-soft-deletes.spec.ts` (Edit de un customer en la papelera cerrado) |
+| **M3** documentación | `usage.md`: sección "Relation managers" (`hasMany`, `inverse`, el ciclo ESM y TS7022, registro con la misma instancia / `controller: false`, orden del servidor, escrituras y `returnTo`, casos de solo lectura, scope `relation`). `protocol.md` §11.2 y el JSDoc de `ResourceScope`: tabla de todas las operaciones (`relation`, `search`, `restore`, `forceDelete`, `action`…) y la recomendación de estrechar solo; §16: `returnTo` y padre en la papelera | `8ff5966` | — |
+| N1 el unit test del scope del padre | El test comprueba que el `where` del `findFirst` del padre lleva el `where` del scope y el id: la mutación "leer el padre solo por id" ya falla en unit | `f0f75e9` | `relations.test.ts` (mutación verificada) |
+| N5 export dentro de un manager | Ya resuelto al mergear WP2.10: `ResourceTable` no ofrece el export cuando lista otra ruta (`listPath`) | — | — |
+
+**Abiertos**
+
+- **N2** (columna/filtro de la FK inversa dentro del manager): necesita una opción de `ResourceTable` para ocultar columnas y filtros (copiar el resource congelado rompe las comprobaciones por identidad). Propuesta para el Gate F2 / Fase 3.
+- **N3** (el 404 repite el nombre pedido): sin riesgo (JSON, igual que `options/:relation`); se deja.
+- **N4** (padre no elegible por el scope de options sigue mostrando "New"): requiere evaluar el scope de options por relación en el cliente; se deja documentado en la revisión.
+- La lista del manager seguirá a la visibilidad de campos en lectura de WP2.13 (lane en paralelo).

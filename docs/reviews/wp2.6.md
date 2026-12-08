@@ -229,3 +229,34 @@ borrando ese `User` antes de cada e2e.
 Archivos de este review: `apps/example-api/test/fila-search-soft-deletes.review-wp2.6.e2e-spec.ts`,
 `apps/example-api/test/fila-force-delete-files.review-wp2.6.e2e-spec.ts`,
 `packages/react/src/search/global-search.review-wp2.6.test.tsx`.
+
+---
+
+## Fixes (wp/2.15)
+
+Rama `wp/2.15-relations-search-fixes` (desde `a8eabaa`), junto con los de WP2.5 (`docs/reviews/wp2.5.md`).
+**S1** (`forceDelete` y archivos) lo corrige la lane paralela WP2.14; su archivo
+`fila-force-delete-files.review-wp2.6.e2e-spec.ts` sigue con sus `it.fails`.
+
+| Hallazgo | Fix | Commit | Test |
+|---|---|---|---|
+| **M1** abilities que ignoran la papelera | `evaluateRecordAbilities` recibe `trashed` (nuevo en `RecordAbilityOptions`; sin definir = solo la policy, como antes) y `isTrashedRecord(resource, record)` (nuevo en `@fila-ts/core`). En la papelera `update`, `delete` y las actions custom de fila son `false` y `restore`/`forceDelete` según la policy; activo, `restore`/`forceDelete` son `false`; las reglas que no aplican no se llaman. `recordAbilities` de nest y el checker de las actions lo pasan. El panel cierra Edit de un registro en la papelera | `6580159` | `it.fails` → `it` en `fila-search-soft-deletes.review-wp2.6.e2e-spec.ts`; `abilities.test.ts` (estados, reglas no llamadas, compatibilidad); `fila-soft-deletes.e2e-spec.ts` actualizado (los asserts que fijaban el bug); Playwright `search-soft-deletes.spec.ts` |
+| **M2** Cmd+K a11y | (a) opciones `tabIndex={-1}` y `onMouseDown` sin foco: el foco queda en el input, la opción activa es `aria-activedescendant` y se desplaza a la vista; (b) el estado vacío ya era válido desde WP2.11 (el `role="listbox"` solo con opciones; `aria-expanded` sigue ahora a ese listbox); (c) el test de axe analiza el diálogo (portal) en sus tres estados, no el `container` | `27b90ff` (axe vacío, igual que `main`), `8a6cd73` | `it.fails` → `it` (2) en `global-search.review-wp2.6.test.tsx`; `global-search.test.tsx`: axe del diálogo en "type at least" / vacío / resultados, foco y clic |
+| **M3** Enter durante el debounce | Si el término escrito no es el aplicado, Enter lo busca ya (`flush`) y no abre nada; el siguiente Enter abre su resultado | `8a6cd73` | `it.fails` → `it`; test nuevo (Enter → búsqueda inmediata → Enter abre) |
+| **M4** índices únicos y papelera | Migración `20261207220000_customer_email_unique_active`: `Customer_email_key` pasa a ser parcial (`WHERE "deletedAt" IS NULL`). El schema conserva `email @unique` y el índice el nombre de Prisma: `prisma migrate diff` queda vacío (verificado) y el P2002 sigue cayendo en `email`. Patrón documentado en §18.4 y `usage.md` | `f8e5118`, `8ff5966` | `fila-soft-deletes.e2e-spec.ts`: crear con el email de uno en la papelera → 201, segundo activo → 422, `restore` → 422 en `email` |
+| **M5** documentación | `usage.md`: secciones "Soft deletes (trash)" y "Global search (Cmd+K)"; §11.2 y `ResourceScope`: todas las operaciones del scope; §12.4 abilities en la papelera; §17 y §18 ampliados | `8ff5966` | — |
+| **M6** resultados que enlazan a un 403 | Elegido **filtrar** en el servidor: cada resultado pasa por `view` con el registro de la API y los denegados se omiten (un grupo puede quedar con menos de `limit`). Cubre también los resources "solo lookup" con `globalSearch`. Sin cambio de contrato (`globalSearchResponseSchema` igual). Documentado en §17 | `763e64f` | `search.test.ts` (registro recibido, grupo vacío omitido), `fila-global-search.e2e-spec.ts` (usuario sin `view` de Ada) |
+| N5 suite no re-ejecutable | La suite borra el `User` que crea (antes de crearlo y en `afterAll`) | `763e64f` | re-ejecutada dos veces seguidas en la misma BD |
+| N7 hooks de delete dos veces | Documentado (§18.3, `usage.md`): mirar `ctx.operation` | `8ff5966` | — |
+| N8 bulk restore con P2002 | 422 `unique` con el mensaje en `_form` ("Nothing was restored…"); la fila sigue en el campo | `02173c1` | `fila-search-soft-deletes.review-wp2.6.e2e-spec.ts` (bulk) |
+| N9 `⌘K` en Windows/Linux | `Ctrl K` fuera de plataformas Apple (leído tras montar, sin desajuste de hidratación) | `8a6cd73` | — |
+| N3 coste | Documentado en §17 y `usage.md` (`pg_trgm` GIN) | `8ff5966` | — |
+| N2 etiquetas de `details` repetidas | Documentado en §17 (dar `label` distinto) | `8ff5966` | — |
+
+**Abiertos**
+
+- **S1**: lane WP2.14.
+- **N1** (reutilizar `resolveScope`/`delegateOf` en `search.service.ts`) y la comprobación al arrancar de **N2**: se dejan para después de WP2.13, que reescribe la construcción de `title`/`details` en ese archivo (evitar conflictos).
+- **N3**: el mínimo de 2 caracteres sigue siendo solo del cliente; imponerlo en el servidor rompería la búsqueda literal de `%`/`_` de un carácter que fija el propio review (cambio de protocolo; decidir en el Gate F2).
+- **N4** (un scope que lanza tumba toda la búsqueda): conforme a §11.2; documentado en §17.
+- **N6** (`?? 'without'` del compilador): defensa en profundidad, se deja.
