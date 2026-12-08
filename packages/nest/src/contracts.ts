@@ -115,14 +115,22 @@ export interface ResourceContext<TUser> {
 
 /**
  * Restricts the records a user can reach, like an Eloquent global query scope. The result is ANDed
- * with everything the server does on the resource, with no exceptions:
- * - `list` (including `count` and `getMany`), `get`, `update`, `delete`, `bulkDelete`: the record
- *   must match, or it does not exist (404 for one id; bulk ids outside the scope are not counted);
+ * with everything the server does on the resource, with no exceptions (docs/protocol.md §11.2):
+ * - `list` (including `count`, `getMany` and the CSV export), `get`, `update`, `delete`,
+ *   `bulkDelete`: the record must match, or it does not exist (404 for one id; bulk ids outside
+ *   the scope are not counted);
  * - `create` and `update`: the written record must still match, checked in the same transaction
  *   (otherwise rollback and 403 `forbidden`);
  * - `options` of a `belongsTo` and the foreign key values accepted on create/update use the
  *   *target* resource's scope (an id outside it → 422 on that field). A belongsTo target must
- *   therefore be registered in the module.
+ *   therefore be registered in the module;
+ * - `relation`: the *target* of a relation manager list (ANDed with the parent's foreign key);
+ * - `search`: global search (`GET /_search`);
+ * - `restore` / `forceDelete`: the soft-delete built-in actions;
+ * - `action`: custom actions.
+ * Keep the scope the same for every operation (tenancy, ownership) and use `operation` only to
+ * narrow it: a scope that only restricts `list` and `get` leaks through `relation`, `search`,
+ * `options`, `action`, `restore` and `forceDelete`.
  * `undefined` means "no restriction"; throwing aborts the request.
  */
 export type ResourceScope<TUser, TWhere extends object> = (

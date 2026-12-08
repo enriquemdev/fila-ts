@@ -956,3 +956,129 @@ The server answers 400 above the effective cap, and `perPageOptions`/`defaultPer
 startup error on both sides. Bulk delete and bulk actions accept as many ids as one page holds (a
 selection is at most a page), so size `transaction.timeout` when you raise it. For more rows than a
 page, use the CSV export.
+
+## Relation managers
+
+A relation manager is the table of a parent's children on its View and Edit pages ("the orders of
+this customer"), like Filament's. It reuses the child resource's whole table (columns, filters,
+search, sort, pagination, actions) through `GET /:resource/:id/relations/:relation`
+(docs/protocol.md §16). The example: `customers` → `orders`.
+
+```ts
+// customers.ts (parent): the child's belongsTo back to this resource is the `inverse`.
+import { type AnyResource, defineResource, hasMany } from '@fila-ts/core';
+import { orders } from './orders.ts';
+
+export const customers = defineResource('customers', {
+  // …
+  relationManagers: {
+    orders: hasMany((): AnyResource => orders, {
+      inverse: 'customer',      // orders.relations.customer = belongsTo(() => customers, …)
+      // label: 'Orders',       // default: the child's pluralLabel
+      // pages: ['view', 'edit'] (default), readOnlyOnView: true (default)
+    }),
+  },
+});
+```
+
+- **The import cycle.** `customers` imports `orders` and `orders`' `belongsTo` points back. Keep the
+  `(): AnyResource =>` return annotation (without it TypeScript reports TS7022, "implicitly has type
+  any … referenced in its own initializer"), and in the child do not touch the parent at module top
+  level: write its id schema as `customerId: intId().schema` rather than `customers.id.schema`, or
+  the ESM cycle hits the TDZ.
+- **Registration.** The child must be registered in `FilaModule` with the **same instance** (`===`,
+  checked at startup), as for any `belongsTo` target. Registered with `controller: false`, the manager
+  is read-only on every page, with no links (the child has no pages of its own).
+- **Server order.** Parent inside its `scope` (`operation: 'get'`, 404; a parent in the trash is
+  accepted) → parent `view` (403) → child `viewAny` (403) → the query string against the **child's**
+  whitelist (400) → child `scope` with `operation: 'relation'`, ANDed with `customerId = :id`, which no
+  client filter can remove.
+- **Writes** go through the child's own endpoints, policy and scope: nothing new to secure. On Edit
+  (and on View with `readOnlyOnView: false`) "New order" opens `/admin/orders/create?customerId=<id>`
+  with the customer prefilled, plus `returnTo=<the customer page>`: saving or cancelling comes back to
+  the customer instead of the orders list. Only a View/Edit page of the panel is accepted as
+  `returnTo`.
+- **Read-only cases.** View (by default), a child with `controller: false`, a user whose `_me` denies
+  the child's `viewAny` (the manager is not shown), and a parent in the trash (managers read-only, its
+  Edit page closed).
+- **Scope.** If the child's scope narrows by `operation`, include `relation` (see "Soft deletes" and
+  protocol §11.2 for the full list): a scope that only restricts `list`/`get` shows every child here.
+
+## Soft deletes (trash)
+
+`softDeletes: true` turns `DELETE` into "move to the trash": a nullable `DateTime` column (default
+`deletedAt`, or `softDeletes: { field }`) is set instead of deleting the row (docs/protocol.md §18).
+
+```prisma
+model Customer {
+  // …
+  email     String    @unique   // made partial by a migration, see below
+  deletedAt DateTime?
+}
+```
+
+```ts
+// customers.ts: the column is in `schema` (the client needs it), never in `input`/`update`.
+schema: z.object({ /* … */ deletedAt: z.iso.datetime().nullable() }),
+softDeletes: true,
+```
+
+What you get:
+
+- Lists hide the trash by default; the table's **Trash** filter (`?trashed=with|only`) shows it, with
+  trashed rows dimmed. `getMany` asks `trashed=with`, so references still resolve.
+- `DELETE /:id` and bulk delete trash active records; `restore` and `forceDelete` are built-in row,
+  bulk and View actions (`POST /:resource/actions/restore|forceDelete` with `{ id }` or `{ ids }`).
+  They are listed in `table.actions`/`bulkActions` by default for resources with soft deletes.
+- `GET /:id` and the parent of a relation manager accept a trashed record; `PATCH`, `DELETE` and
+  custom actions on it are 404; a foreign key to a trashed record is 422; `options` pickers skip the
+  trash; global search skips it.
+- **Abilities.** Policy rules `restore`, `restoreAny`, `forceDelete`, `forceDeleteAny` (a resource
+  with a `policy` denies them unless declared, like every built-in). A record's `$abilities` follow
+  its state: in the trash `update`, `delete` and custom row actions are `false`; active, `restore` and
+  `forceDelete` are `false`. The panel never opens Edit for a trashed record.
+- **Hooks.** `beforeRestore`/`afterRestore` (`operation: 'restore'`). `beforeDelete`/`afterDelete` run
+  on the soft delete (`'delete'`/`'bulkDelete'`) **and again** on `forceDelete` (`'forceDelete'`):
+  check `context.operation` in cleanup that must only run once. `restore` and `forceDelete` also call
+  the `scope` with their own operation name.
+- **Unique keys.** A full unique index keeps the key of a trashed row taken (a new customer cannot use
+  a deleted customer's email, and the list does not show why). Make it partial in a migration — Prisma
+  cannot write the predicate — keeping `@unique` in the schema and Prisma's index name so
+  `prisma migrate diff` stays empty and a P2002 still maps to the field:
+
+  ```sql
+  -- prisma/migrations/20261207220000_customer_email_unique_active/migration.sql
+  DROP INDEX "Customer_email_key";
+  CREATE UNIQUE INDEX "Customer_email_key" ON "Customer"("email") WHERE "deletedAt" IS NULL;
+  ```
+
+  Restoring a record whose key an active one now holds answers 422 `unique` on that field (veto it in
+  `beforeRestore` if you prefer another status). Never `findUnique` by such a key: trashed duplicates
+  may exist.
+- **Files.** Soft delete keeps a record's uploaded files (a restore needs them).
+
+## Global search (Cmd+K)
+
+`globalSearch` adds a resource to the panel's command palette (`⌘K` / `Ctrl+K`, the search button
+in the top bar) backed by `GET /_search?q=…` (docs/protocol.md §17). It needs `recordTitle`.
+
+```ts
+// customers.ts
+recordTitle: 'name',
+globalSearch: { details: ['email', 'phone'] },
+// or: globalSearch: true, or { fields: ['name', 'email'], details: […], limit: 5 }
+```
+
+- `fields` (what `q` matches; default `table.search`, else `[recordTitle]`) and `details` (label →
+  value lines under the title) are whitelisted paths of the schema, relation paths included (they
+  read the related record with the parent's scope only, as §11.2 says). `limit` defaults to 5.
+- Per resource, in navigation order: `viewAny` (else the resource takes no part), `scope` with
+  `operation: 'search'`, no trash, ordered by `recordTitle` then `id`. A result whose `view` the policy
+  denies is left out, so a result never opens a 403 page. Resources with `controller: false` never
+  take part.
+- The palette appears when at least one resource with `globalSearch` is listable. It searches from 2
+  characters with a 200 ms debounce (Enter searches at once), and Enter or a click opens the record's
+  View. It is an ARIA combobox: focus stays in the input, arrows move through the results.
+- Every search runs one `ILIKE '%…%'` per resource and field. On big tables add a trigram index in a
+  migration: `CREATE EXTENSION IF NOT EXISTS pg_trgm;` and
+  `CREATE INDEX … ON "Customer" USING gin ("name" gin_trgm_ops);`.
