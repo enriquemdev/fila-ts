@@ -64,11 +64,16 @@ export function SchemaSection<L extends { readonly type: string }, C>({
     const headingContent = (
       <div className="flex flex-col gap-1">
         {(node.heading || node.icon || isCollapsible) && (
-          <h2 id={headingId} className="font-fila-heading font-medium text-base leading-snug">
+          <h2
+            data-slot="schema-section-title"
+            id={headingId}
+            className="font-fila-heading font-medium text-base leading-snug"
+          >
             {isCollapsible ? (
               <CollapsibleTrigger
                 render={
                   <button
+                    data-slot="schema-section-trigger"
                     type="button"
                     className="flex w-full items-center justify-between gap-2 rounded-fila-md text-left outline-none hover:text-fila-foreground/80 focus-visible:ring-3 focus-visible:ring-fila-ring/50"
                   />
@@ -147,10 +152,15 @@ export function SchemaSection<L extends { readonly type: string }, C>({
       <Collapsible open={open} onOpenChange={setOpen} data-slot="schema-section">
         <Card>
           <CardHeader>
-            <h2 id={headingId} className="font-fila-heading font-medium text-base leading-snug">
+            <h2
+              data-slot="schema-section-title"
+              id={headingId}
+              className="font-fila-heading font-medium text-base leading-snug"
+            >
               <CollapsibleTrigger
                 render={
                   <button
+                    data-slot="schema-section-trigger"
                     type="button"
                     className="flex w-full items-center justify-between gap-2 rounded-fila-md text-left outline-none hover:text-fila-foreground/80 focus-visible:ring-3 focus-visible:ring-fila-ring/50"
                   />

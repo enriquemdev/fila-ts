@@ -202,7 +202,7 @@ export function BulkActionsBar({
       aria-label="Bulk actions"
       // WP2.11: stays in view under the sticky header while the list scrolls (touch: the actions
       // are always reachable), so the background is opaque.
-      className="sticky top-[calc(3.5rem+env(safe-area-inset-top)+0.5rem)] z-[2] flex flex-wrap items-center gap-2 rounded-fila-lg border border-fila-border bg-[color-mix(in_oklab,var(--fila-muted)_50%,var(--fila-background))] px-3 py-2 text-sm shadow-xs"
+      className="sticky top-[calc(var(--fila-header-height,calc(3.5rem+env(safe-area-inset-top)))+0.5rem)] z-[2] flex flex-wrap items-center gap-2 rounded-fila-lg border border-fila-border bg-[color-mix(in_oklab,var(--fila-muted)_50%,var(--fila-background))] px-3 py-2 text-sm shadow-xs"
     >
       <span className="font-medium" aria-live="polite">
         {count} selected

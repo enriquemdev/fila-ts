@@ -110,7 +110,11 @@ export function PlaceholderList({ resource }: FilaResourceViewProps) {
       ) : (
         <>
           <div className="overflow-x-auto rounded-fila-md border border-fila-border">
-            <table aria-label={resource.pluralLabel} className="w-full text-sm">
+            <table
+              data-slot="placeholder-table"
+              aria-label={resource.pluralLabel}
+              className="w-full text-sm"
+            >
               <thead className="bg-fila-muted/50 text-left">
                 <tr>
                   {columns.map((column) => (
@@ -179,6 +183,7 @@ export function PlaceholderList({ resource }: FilaResourceViewProps) {
             </span>
             <span className="flex gap-2">
               <button
+                data-slot="placeholder-page-button"
                 type="button"
                 className={buttonClass}
                 disabled={page <= 1}
@@ -187,6 +192,7 @@ export function PlaceholderList({ resource }: FilaResourceViewProps) {
                 Previous
               </button>
               <button
+                data-slot="placeholder-page-button"
                 type="button"
                 className={buttonClass}
                 disabled={page >= pages}
@@ -220,7 +226,7 @@ function FieldList({ resource }: FilaResourceViewProps) {
   const headingId = useId();
   return (
     <section aria-labelledby={headingId} className="flex flex-col gap-2">
-      <h2 id={headingId} className="font-medium text-sm">
+      <h2 data-slot="placeholder-heading" id={headingId} className="font-medium text-sm">
         Form fields
       </h2>
       <ul className="list-inside list-disc text-fila-muted-foreground text-sm">

@@ -535,15 +535,13 @@ function SidebarMenuButton({
     };
   }
 
+  // fila-ts: a hidden tooltip is also disabled, or opening on focus it swallows the first Escape
+  // meant for the mobile drawer (WP2.11).
+  const tooltipHidden = state !== 'collapsed' || isMobile;
   return (
-    <Tooltip>
+    <Tooltip disabled={tooltipHidden}>
       {comp}
-      <TooltipContent
-        side="right"
-        align="center"
-        hidden={state !== 'collapsed' || isMobile}
-        {...tooltip}
-      />
+      <TooltipContent side="right" align="center" hidden={tooltipHidden} {...tooltip} />
     </Tooltip>
   );
 }

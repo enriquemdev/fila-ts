@@ -234,7 +234,8 @@ export function GlobalSearch({
           <SearchIcon aria-hidden className="size-3.5" />
           <span className="sr-only sm:not-sr-only">{label}</span>
         </span>
-        <Kbd aria-hidden className="hidden sm:inline-flex">
+        {/* fila-ts: no keyboard-shortcut hint in touch density (WP2.11). */}
+        <Kbd aria-hidden className="hidden sm:inline-flex fila-touch:hidden">
           ⌘K
         </Kbd>
       </Button>
@@ -248,6 +249,7 @@ export function GlobalSearch({
           <div className="flex items-center gap-2 border-b border-fila-border px-3 py-2.5">
             <SearchIcon aria-hidden className="size-4 shrink-0 text-fila-muted-foreground" />
             <input
+              data-slot="global-search-input"
               ref={inputRef}
               type="search"
               role="combobox"
@@ -331,6 +333,7 @@ export function GlobalSearch({
                         const detailEntries = Object.entries(result.details);
                         return (
                           <button
+                            data-slot="global-search-option"
                             key={item.key}
                             id={item.optionId}
                             type="button"

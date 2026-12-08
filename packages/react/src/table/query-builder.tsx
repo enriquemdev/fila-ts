@@ -328,7 +328,11 @@ export function QueryBuilder({
       >
         <div className="flex items-center justify-between gap-2">
           <div className="flex flex-col gap-0.5">
-            <h4 id={titleId} className="font-medium text-sm leading-none">
+            <h4
+              data-slot="query-builder-title"
+              id={titleId}
+              className="font-medium text-sm leading-none"
+            >
               Advanced filters
             </h4>
             <p id={descId} className="text-fila-muted-foreground text-xs">
@@ -1182,6 +1186,7 @@ function EnumMultiValueEditor({
               return (
                 // biome-ignore lint/a11y/noLabelWithoutControl: Base UI Checkbox renders role="checkbox" inside the label.
                 <label
+                  data-slot="query-builder-option"
                   key={key}
                   className={cn(
                     'flex items-center gap-2 rounded-fila-md px-1.5 py-1 text-xs',
@@ -1466,6 +1471,7 @@ function RelationValueEditor({
                 return (
                   // biome-ignore lint/a11y/noLabelWithoutControl: Base UI Checkbox renders role="checkbox" inside the label.
                   <label
+                    data-slot="query-builder-option"
                     key={key}
                     className={cn(
                       'flex items-center gap-2 rounded-fila-md px-1.5 py-1 text-xs',
@@ -1504,6 +1510,7 @@ function RelationValueEditor({
                 return (
                   // biome-ignore lint/a11y/noLabelWithoutControl: Base UI Radio renders role="radio" inside the label.
                   <label
+                    data-slot="query-builder-option"
                     key={key}
                     className="flex cursor-pointer items-center gap-2 rounded-fila-md px-1.5 py-1 text-xs hover:bg-fila-muted"
                   >

@@ -519,6 +519,7 @@ function OptionList({
           return (
             // biome-ignore lint/a11y/noLabelWithoutControl: Base UI's Checkbox renders the control (role="checkbox") inside the label.
             <label
+              data-slot="filter-option"
               key={String(option.value)}
               className={cn(
                 'flex items-center gap-2 rounded-fila-md px-1.5 py-1',

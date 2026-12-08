@@ -202,6 +202,12 @@
     min-height: var(--fila-target);
   }
 
+  /* An input group's own input fills the group, so the whole 44px row focuses it. */
+  [data-fila-density="touch"] input[data-slot="input-group-control"] {
+    align-self: stretch;
+    height: auto;
+  }
+
   /* Text links (inline boxes ignore min sizes); links with any display utility keep theirs. */
   [data-fila-density="touch"]
     a[href]:not(
