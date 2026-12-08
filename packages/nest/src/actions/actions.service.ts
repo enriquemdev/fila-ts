@@ -38,6 +38,7 @@ import {
   type FieldErrors,
   FORM_ERROR_KEY,
   type FormRuleNodes,
+  filaError,
   findNulPath,
   isActionVisible,
   issuesToFieldErrors,
@@ -85,6 +86,7 @@ import {
   resourceAbilities,
   withAbilities,
 } from '../policy/policy.ts';
+import { isPrismaError } from '../prisma/errors.ts';
 import type { JsonRecord } from '../prisma/serialize.ts';
 import { activeWhere, andWhere, trashedWhere, uniqueWhere } from '../query/compile.ts';
 
@@ -314,10 +316,15 @@ export class FilaActionsService {
       for (const entry of allowed) {
         await this.runHook(runtime, 'beforeRestore', entry.record, context);
       }
-      const { count } = await delegate.updateMany({
-        where: andWhere(trashedScope, { id: { in: allowedIds } }),
-        data: { [softDeletes.field]: null },
-      });
+      let count: number;
+      try {
+        ({ count } = await delegate.updateMany({
+          where: andWhere(trashedScope, { id: { in: allowedIds } }),
+          data: { [softDeletes.field]: null },
+        }));
+      } catch (error) {
+        throw bulkRestoreConflict(runtime, error) ?? error;
+      }
       if (runtime.server.hooks?.afterRestore && count > 0) {
         let restoredRecords = allowed.map((entry) => ({
           ...entry.record,
@@ -738,4 +745,22 @@ export function checkActionHandlers(
     }
   }
   return issues;
+}
+
+/**
+ * A bulk restore that collides with a partial unique index restores nothing (one transaction). The
+ * 422 goes under `_form`: a field error would point at a form that does not exist, and `updateMany`
+ * cannot tell which record collided (review WP2.6 N8). Restoring one record still maps the P2002 to
+ * its field (docs/protocol.md §18.4).
+ */
+function bulkRestoreConflict(runtime: ResourceRuntime, error: unknown) {
+  if (!isPrismaError(error) || error.code !== 'P2002') return undefined;
+  const label = runtime.resource.label.toLowerCase();
+  return filaHttpError(
+    filaError('unique', 'Validation failed', {
+      [FORM_ERROR_KEY]: [
+        `Nothing was restored: an active ${label} already has a unique value of one of the selected records. Restore them one by one to find which.`,
+      ],
+    }),
+  );
 }

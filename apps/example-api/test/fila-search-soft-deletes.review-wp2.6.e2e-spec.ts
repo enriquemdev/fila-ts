@@ -142,6 +142,10 @@ describe('Review WP2.6: global search and soft deletes', () => {
           .send({ ids: [1, 3] })
           .expect(422);
         expect(res.body.code).toBe('unique');
+        // Under `_form`, not a field (N8, fixed in wp/2.15): a bulk has no form to point at.
+        expect(res.body.errors).toEqual({
+          _form: [expect.stringContaining('Nothing was restored')],
+        });
         expect(await trashedIds()).toEqual([1, 3]);
       } finally {
         await prisma.$executeRawUnsafe('DROP INDEX IF EXISTS "Customer_review_phone_idx"');
