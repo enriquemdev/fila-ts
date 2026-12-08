@@ -382,3 +382,8 @@ explica para el consumidor (scope en header, `record` omitido sin `view`, `TWher
 - `apps/example-api/test/fila-actions.recheck-wp2.12.e2e-spec.ts` (1 test, pasa: fija R-A1).
 
 Reviewer: independent re-check lane.
+
+#### Seguimiento del orquestador (2026-12-07)
+
+- R-A2: arreglado en `docs/usage.md` (el ejemplo usa `AND: [scope ?? {}, …]` y advierte contra el spread).
+- R2, R3, R4 y los nits de la re-check quedan abiertos como Minor/Nit; se recogen para la revisión del Gate F2.

@@ -465,8 +465,9 @@ What a handler gets besides `data` and `record`/`records`:
 
 - **`scope`** — the resource's scope for this user (the same `where` lists and `GET /:id` use;
   `undefined` without one), in every kind of action. `record`/`records` were already read through it;
-  **every other read or write of the resource must apply it** (`where: { ...scope, … }` or
-  `where: scope ?? {}`). It does not exclude soft-deleted rows. A scope that throws refuses the action
+  **every other read or write of the resource must apply it** with `AND`
+  (`where: { AND: [scope ?? {}, { … }] }`, or `where: scope ?? {}` alone). Never spread it
+  (`{ ...scope, ownerId: x }`): a key you add replaces the scope's key of the same name and widens it. It does not exclude soft-deleted rows. A scope that throws refuses the action
   (header actions included). Type it with the third parameter of `ActionHandlers` (`TWhere`).
 - **`afterCommit(effect)`** — queues an external effect (email, webhook, job) to run after the
   transaction commits, in order, before the response. Nothing runs if the action rolls back (a thrown
