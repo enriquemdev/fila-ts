@@ -1,9 +1,278 @@
 /*
- * Import from the host app's global stylesheet, after `@import "tailwindcss"`:
+ * @fila-ts/react styles. Import from the host app's global stylesheet, after Tailwind:
+ *
+ *   @import "tailwindcss";
+ *   @import "tw-animate-css";
  *   @import "@fila-ts/react/styles.css";
+ *
  * Paths are relative to this file, so they work both from the workspace and from node_modules.
- * The package never defines design tokens: it only uses shadcn semantic utilities
- * (bg-primary, text-muted-foreground, rounded-md…), so the host theme applies.
+ * Embedding guide (tokens, layers, portals, density): docs/usage.md "Embedding in a host app".
+ *
+ * - Components only read `--fila-*` tokens, through the theme keys below (`bg-fila-primary`,
+ *   `rounded-fila-lg`…). The host's own `--primary`, `--muted`, `--radius`… are never read.
+ * - Everything lives in Tailwind's layers (`theme`, `base`, `utilities`) and is scoped to
+ *   `[data-fila-scope]` (the panel root and its portal container), except one unlayered guard at
+ *   the end that shields fila's elements from the host's unlayered element rules.
+ * - No rule here selects a bare element (`a`, `button`, `body`, `*`) outside the panel.
  */
 @source "./src";
 @source "./dist";
+
+/* `fila-touch:` variant: applies inside a panel with `density="touch"`. */
+@custom-variant fila-touch (&:where([data-fila-density="touch"] *));
+
+/* Theme keys of the package's utilities. `inline`: the value is read where the utility applies, so
+   tokens set on any ancestor (`:root`, a host wrapper, the panel root) win. */
+@theme inline {
+  --color-fila-background: var(--fila-background);
+  --color-fila-foreground: var(--fila-foreground);
+  --color-fila-card: var(--fila-card);
+  --color-fila-card-foreground: var(--fila-card-foreground);
+  --color-fila-popover: var(--fila-popover);
+  --color-fila-popover-foreground: var(--fila-popover-foreground);
+  --color-fila-primary: var(--fila-primary);
+  --color-fila-primary-foreground: var(--fila-primary-foreground);
+  --color-fila-secondary: var(--fila-secondary);
+  --color-fila-secondary-foreground: var(--fila-secondary-foreground);
+  --color-fila-muted: var(--fila-muted);
+  --color-fila-muted-foreground: var(--fila-muted-foreground);
+  --color-fila-accent: var(--fila-accent);
+  --color-fila-accent-foreground: var(--fila-accent-foreground);
+  --color-fila-destructive: var(--fila-destructive);
+  --color-fila-destructive-foreground: var(--fila-destructive-foreground);
+  --color-fila-border: var(--fila-border);
+  --color-fila-input: var(--fila-input);
+  --color-fila-ring: var(--fila-ring);
+  --color-fila-chart-1: var(--fila-chart-1);
+  --color-fila-chart-2: var(--fila-chart-2);
+  --color-fila-chart-3: var(--fila-chart-3);
+  --color-fila-chart-4: var(--fila-chart-4);
+  --color-fila-chart-5: var(--fila-chart-5);
+  --color-fila-sidebar: var(--fila-sidebar);
+  --color-fila-sidebar-foreground: var(--fila-sidebar-foreground);
+  --color-fila-sidebar-primary: var(--fila-sidebar-primary);
+  --color-fila-sidebar-primary-foreground: var(--fila-sidebar-primary-foreground);
+  --color-fila-sidebar-accent: var(--fila-sidebar-accent);
+  --color-fila-sidebar-accent-foreground: var(--fila-sidebar-accent-foreground);
+  --color-fila-sidebar-border: var(--fila-sidebar-border);
+  --color-fila-sidebar-ring: var(--fila-sidebar-ring);
+
+  --radius-fila-sm: calc(var(--fila-radius) * 0.6);
+  --radius-fila-md: calc(var(--fila-radius) * 0.8);
+  --radius-fila-lg: var(--fila-radius);
+  --radius-fila-xl: calc(var(--fila-radius) * 1.4);
+  --radius-fila-2xl: calc(var(--fila-radius) * 1.8);
+  --radius-fila-3xl: calc(var(--fila-radius) * 2.2);
+  --radius-fila-4xl: calc(var(--fila-radius) * 2.6);
+
+  /* Unset by default: an undefined variable makes `font-family` inherit (the host's font). */
+  --font-fila-heading: var(--fila-font-heading);
+}
+
+/* Default tokens (shadcn "neutral"). Zero specificity in the first layer: any host declaration of a
+   `--fila-*` token wins, wherever it is (`:root`, a wrapper, the panel root via `className`). */
+@layer theme {
+  :where(:root) {
+    --fila-background: oklch(1 0 0);
+    --fila-foreground: oklch(0.145 0 0);
+    --fila-card: oklch(1 0 0);
+    --fila-card-foreground: oklch(0.145 0 0);
+    --fila-popover: oklch(1 0 0);
+    --fila-popover-foreground: oklch(0.145 0 0);
+    --fila-primary: oklch(0.205 0 0);
+    --fila-primary-foreground: oklch(0.985 0 0);
+    --fila-secondary: oklch(0.97 0 0);
+    --fila-secondary-foreground: oklch(0.205 0 0);
+    --fila-muted: oklch(0.97 0 0);
+    --fila-muted-foreground: oklch(0.556 0 0);
+    --fila-accent: oklch(0.97 0 0);
+    --fila-accent-foreground: oklch(0.205 0 0);
+    --fila-destructive: oklch(0.577 0.245 27.325);
+    --fila-destructive-foreground: oklch(0.985 0 0);
+    --fila-border: oklch(0.922 0 0);
+    --fila-input: oklch(0.922 0 0);
+    --fila-ring: oklch(0.708 0 0);
+    --fila-chart-1: oklch(0.87 0 0);
+    --fila-chart-2: oklch(0.556 0 0);
+    --fila-chart-3: oklch(0.439 0 0);
+    --fila-chart-4: oklch(0.371 0 0);
+    --fila-chart-5: oklch(0.269 0 0);
+    --fila-sidebar: oklch(0.985 0 0);
+    --fila-sidebar-foreground: oklch(0.145 0 0);
+    --fila-sidebar-primary: oklch(0.205 0 0);
+    --fila-sidebar-primary-foreground: oklch(0.985 0 0);
+    --fila-sidebar-accent: oklch(0.97 0 0);
+    --fila-sidebar-accent-foreground: oklch(0.205 0 0);
+    --fila-sidebar-border: oklch(0.922 0 0);
+    --fila-sidebar-ring: oklch(0.708 0 0);
+    --fila-radius: 0.625rem;
+  }
+
+  /* next-themes' `attribute="class"`. Hosts with another dark-mode switch map the tokens. */
+  :where(.dark) {
+    --fila-background: oklch(0.145 0 0);
+    --fila-foreground: oklch(0.985 0 0);
+    --fila-card: oklch(0.205 0 0);
+    --fila-card-foreground: oklch(0.985 0 0);
+    --fila-popover: oklch(0.205 0 0);
+    --fila-popover-foreground: oklch(0.985 0 0);
+    --fila-primary: oklch(0.922 0 0);
+    --fila-primary-foreground: oklch(0.205 0 0);
+    --fila-secondary: oklch(0.269 0 0);
+    --fila-secondary-foreground: oklch(0.985 0 0);
+    --fila-muted: oklch(0.269 0 0);
+    --fila-muted-foreground: oklch(0.708 0 0);
+    --fila-accent: oklch(0.269 0 0);
+    --fila-accent-foreground: oklch(0.985 0 0);
+    --fila-destructive: oklch(0.704 0.191 22.216);
+    --fila-destructive-foreground: oklch(0.985 0 0);
+    --fila-border: oklch(1 0 0 / 10%);
+    --fila-input: oklch(1 0 0 / 15%);
+    --fila-ring: oklch(0.556 0 0);
+    --fila-sidebar: oklch(0.205 0 0);
+    --fila-sidebar-foreground: oklch(0.985 0 0);
+    --fila-sidebar-primary: oklch(0.488 0.243 264.376);
+    --fila-sidebar-primary-foreground: oklch(0.985 0 0);
+    --fila-sidebar-accent: oklch(0.269 0 0);
+    --fila-sidebar-accent-foreground: oklch(0.985 0 0);
+    --fila-sidebar-border: oklch(1 0 0 / 10%);
+    --fila-sidebar-ring: oklch(0.556 0 0);
+  }
+}
+
+@layer base {
+  /* The panel root and its portal container (`FilaScope`). */
+  [data-fila-scope] {
+    /* Minimum size of an interactive target; 0 in the default density. */
+    --fila-target: 0px;
+    color: var(--fila-foreground);
+  }
+
+  /* What shadcn's `* { @apply border-border outline-ring/50 }` does, scoped to the panel (and with
+     one attribute of specificity, so a host's own `*` rule in this layer does not win). */
+  [data-fila-scope],
+  [data-fila-scope] *,
+  [data-fila-scope] ::before,
+  [data-fila-scope] ::after {
+    border-color: var(--fila-border);
+    outline-color: color-mix(in oklab, var(--fila-ring) 50%, transparent);
+  }
+
+  [data-fila-density="touch"] {
+    --fila-target: 2.75rem; /* 44px: Apple HIG / WCAG 2.5.5 */
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+  }
+
+  /* Touch: a wider icon rail, so 44px nav items fit (the provider sets the width inline). */
+  [data-fila-density="touch"] [data-slot="sidebar-wrapper"] {
+    /* biome-ignore lint/complexity/noImportantStyles: overrides the provider's inline style. */
+    --sidebar-width-icon: calc(var(--fila-target) + 1rem) !important;
+  }
+}
+
+/* Touch density. In the utilities layer with two attributes of specificity, so it wins over the
+   components' size utilities (`h-8`, `text-sm`) without `!important`. */
+@layer utilities {
+  /* Every interactive target at least 44×44 (checkboxes, radios and switches: see below). */
+  [data-fila-density="touch"]
+    :is(
+      button,
+      a[href],
+      [role="button"],
+      [role="tab"],
+      [role="combobox"],
+      [role="menuitem"],
+      [role="menuitemcheckbox"],
+      [role="menuitemradio"],
+      [role="option"],
+      [data-slot="input"],
+      [data-slot="input-group"],
+      [data-slot="select-trigger"]
+    ):not(
+      [role="checkbox"],
+      [role="radio"],
+      [role="switch"],
+      [aria-hidden="true"],
+      [hidden],
+      .sr-only,
+      [data-slot="sidebar-rail"]
+    ) {
+    min-width: var(--fila-target);
+    min-height: var(--fila-target);
+  }
+
+  /* Text links (inline boxes ignore min sizes); links with any display utility keep theirs. */
+  [data-fila-density="touch"]
+    a[href]:not(
+      [class*="flex"],
+      [class*="grid"],
+      [class*="block"],
+      [class*="inline"],
+      [class*="hidden"],
+      [class*="table"],
+      [class*="contents"],
+      .sr-only
+    ) {
+    display: inline-flex;
+    align-items: center;
+    vertical-align: middle;
+  }
+
+  /* No iOS zoom on focus: form controls at 16px or more. */
+  [data-fila-density="touch"]
+    :is(
+      input:not([type="checkbox"], [type="radio"], [type="hidden"], [type="file"]),
+      textarea,
+      select,
+      [data-slot="select-trigger"],
+      [role="combobox"]
+    ) {
+    font-size: max(16px, 1rem);
+  }
+
+  /* Small toggles keep a compact look and get a 44×44 hit area around them. */
+  [data-fila-density="touch"] :is([data-slot="checkbox"], [data-slot="radio-group-item"]) {
+    width: 1.25rem;
+    height: 1.25rem;
+  }
+
+  [data-fila-density="touch"] :is([role="checkbox"], [role="radio"], [role="switch"])::after {
+    content: "";
+    position: absolute;
+    inset: calc((100% - var(--fila-target)) / 2);
+  }
+
+  /* Room for the hit area of the row checkboxes. */
+  [data-fila-density="touch"] [data-slot="table-cell"]:has(> [role="checkbox"]),
+  [data-fila-density="touch"] [data-slot="table-head"]:has(> [role="checkbox"]) {
+    padding-inline: 0.75rem;
+  }
+
+  [data-fila-density="touch"] [data-slot="calendar"] {
+    --cell-size: var(--fila-target);
+  }
+
+  [data-fila-density="touch"] [data-slot="sidebar-rail"] {
+    display: none;
+  }
+}
+
+/*
+ * Guard against the host's UNLAYERED element rules. Unlayered CSS beats every layer, so a host's
+ * `a { color: var(--brand) }` would win over `text-fila-primary-foreground` on a link styled as a
+ * button. `revert-layer` here drops the unlayered declarations on fila's own elements (they carry
+ * `data-slot`) back to the layered ones: Tailwind's, fila's and the host's layered CSS.
+ * Unlayered on purpose; specificity (0,2,0) beats `a`, `a:hover`, `.prose a`.
+ */
+[data-fila-scope] [data-slot] {
+  all: revert-layer;
+}
+
+/* A host's `* { box-sizing: content-box }` (or similar) does not reach inside the panel. */
+[data-fila-scope],
+[data-fila-scope] *,
+[data-fila-scope] ::before,
+[data-fila-scope] ::after {
+  box-sizing: revert-layer;
+}

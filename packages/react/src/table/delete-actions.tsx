@@ -58,7 +58,7 @@ export function DeleteRowButton({ title, onRequest }: DeleteRowButtonProps) {
     <Button
       variant="ghost"
       size="sm"
-      className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+      className="text-fila-destructive hover:bg-fila-destructive/10 hover:text-fila-destructive"
       aria-label={`Delete ${title}`}
       onClick={onRequest}
     >
@@ -200,7 +200,7 @@ export function BulkActionsBar({
   return (
     <section
       aria-label="Bulk actions"
-      className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-muted/50 px-3 py-2 text-sm"
+      className="flex flex-wrap items-center gap-2 rounded-fila-lg border border-fila-border bg-fila-muted/50 px-3 py-2 text-sm"
     >
       <span className="font-medium" aria-live="polite">
         {count} selected

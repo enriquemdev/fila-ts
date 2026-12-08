@@ -115,12 +115,12 @@ function SortableHeader({
       type="button"
       onClick={onSort}
       className={cn(
-        '-mx-2 inline-flex h-8 items-center gap-1.5 rounded-md px-2 font-medium outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50',
+        '-mx-2 inline-flex h-8 items-center gap-1.5 rounded-fila-md px-2 font-medium outline-none hover:bg-fila-muted focus-visible:ring-3 focus-visible:ring-fila-ring/50',
         align === 'end' && 'flex-row-reverse',
       )}
     >
       {label}
-      <Icon aria-hidden className={cn('size-3.5', !order && 'text-muted-foreground/70')} />
+      <Icon aria-hidden className={cn('size-3.5', !order && 'text-fila-muted-foreground/70')} />
     </button>
   );
 }
@@ -287,7 +287,7 @@ export function ResourceTable({
           return column === titleColumn && id !== undefined && viewable ? (
             <PanelLink
               href={urls.show(resource, id)}
-              className="font-medium text-foreground underline-offset-4 hover:underline"
+              className="font-medium text-fila-foreground underline-offset-4 hover:underline"
             >
               {content}
             </PanelLink>
@@ -580,7 +580,7 @@ export function ResourceTable({
         <>
           <div
             className={cn(
-              'rounded-lg border border-border transition-opacity',
+              'rounded-fila-lg border border-fila-border transition-opacity',
               query.isFetching && !initialLoading && 'opacity-60',
             )}
           >

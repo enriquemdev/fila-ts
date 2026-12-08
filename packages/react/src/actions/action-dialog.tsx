@@ -502,7 +502,7 @@ function ActionFormDialog({
               tabIndex={-1}
               role="alert"
               data-slot="form-errors"
-              className="flex items-start gap-2.5 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-destructive text-sm outline-none focus-visible:ring-3 focus-visible:ring-destructive/30"
+              className="flex items-start gap-2.5 rounded-fila-lg border border-fila-destructive/40 bg-fila-destructive/5 p-3 text-fila-destructive text-sm outline-none focus-visible:ring-3 focus-visible:ring-fila-destructive/30"
             >
               <CircleAlertIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
               <div className="flex flex-col gap-1">

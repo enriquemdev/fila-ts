@@ -21,6 +21,7 @@ import { dirname, join, relative } from 'node:path';
 import { compile } from '@tailwindcss/node';
 import { Scanner } from '@tailwindcss/oxide';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { COLOR_TOKENS } from '../../scripts/fila-tokens.mjs';
 
 const pkg = join(import.meta.dirname, '../..');
 const require = createRequire(import.meta.url);
@@ -32,41 +33,6 @@ function walk(dir: string): string[] {
     entry.isDirectory() ? walk(join(dir, entry.name)) : [join(dir, entry.name)],
   );
 }
-
-const TOKENS = [
-  'background',
-  'foreground',
-  'card',
-  'card-foreground',
-  'popover',
-  'popover-foreground',
-  'primary',
-  'primary-foreground',
-  'secondary',
-  'secondary-foreground',
-  'muted',
-  'muted-foreground',
-  'accent',
-  'accent-foreground',
-  'destructive',
-  'border',
-  'input',
-  'ring',
-  'sidebar',
-  'sidebar-foreground',
-  'sidebar-primary',
-  'sidebar-primary-foreground',
-  'sidebar-accent',
-  'sidebar-accent-foreground',
-  'sidebar-border',
-  'sidebar-ring',
-];
-const HOST_THEME = `@theme inline {
-${TOKENS.map((t) => `  --color-${t}: var(--${t});`).join('\n')}
-  --font-heading: var(--font-sans);
-  --radius-lg: var(--radius);
-}
-`;
 
 const USE_CLIENT = /^\s*(['"])use client\1;?/;
 
@@ -128,7 +94,16 @@ describe('built output (tsdown)', () => {
   });
 
   /** A host app with the package in node_modules holding only `folder` (`dist` or `src`). */
-  async function hostUtilities(folder: 'dist' | 'src') {
+  const hosts = new Map<string, ReturnType<typeof buildHost>>();
+  const hostUtilities = (folder: 'dist' | 'src') => {
+    let host = hosts.get(folder);
+    if (!host) {
+      host = buildHost(folder);
+      hosts.set(folder, host);
+    }
+    return host;
+  };
+  async function buildHost(folder: 'dist' | 'src') {
     const host = join(tmp, `host-${folder}`);
     const installed = join(host, 'node_modules/@fila-ts/react');
     mkdirSync(installed, { recursive: true });
@@ -140,22 +115,22 @@ describe('built output (tsdown)', () => {
     });
     const tailwind = dirname(require.resolve('tailwindcss/package.json'));
     symlinkSync(tailwind, join(host, 'node_modules/tailwindcss'), 'dir');
-    // `source(none)`: scan only what the package's styles.css declares with @source. The theme
-    // mapping is the one `shadcn init` writes (README "Theme tokens").
-    const css = `@import "tailwindcss" source(none);\n@import "@fila-ts/react/styles.css";\n${HOST_THEME}`;
+    // `source(none)`: scan only what the package's styles.css declares with @source. No host theme:
+    // the package's own theme keys (`--color-fila-*`…) generate its utilities (WP2.11).
+    const css = `@import "tailwindcss" source(none);\n@import "@fila-ts/react/styles.css";\n`;
     writeFileSync(join(host, 'globals.css'), css);
 
     const compiler = await compile(css, { base: host, onDependency: () => {} });
     const scanner = new Scanner({ sources: compiler.sources });
     const candidates = scanner.scan();
     const generated = compiler.build(candidates);
-    // The utility selectors generated (one per rule), e.g. `.data-empty\:text-muted-foreground`.
+    // The utility selectors generated (one per rule), e.g. `.data-empty\:text-fila-muted-foreground`.
     const selectors = new Set(
       [...generated.matchAll(/^\s*(\.[^\s{,]+)[^{]*\{/gm)].flatMap(([, selector]) =>
         selector ? [selector] : [],
       ),
     );
-    return { sources: compiler.sources, selectors };
+    return { sources: compiler.sources, selectors, css: generated };
   }
 
   it('a host consuming dist/ (no src/) gets the package classes through @source', async () => {
@@ -163,9 +138,9 @@ describe('built output (tsdown)', () => {
     expect(fromDist.sources.map((s) => s.pattern).length).toBeGreaterThan(0);
     for (const selector of [
       '.w-\\(--sidebar-width\\)',
-      '.data-empty\\:text-muted-foreground',
-      '.font-heading',
-      '.bg-sidebar',
+      '.data-empty\\:text-fila-muted-foreground',
+      '.font-fila-heading',
+      '.bg-fila-sidebar',
     ]) {
       expect(
         [...fromDist.selectors].some((s) => s.startsWith(selector)),
@@ -178,5 +153,34 @@ describe('built output (tsdown)', () => {
     const fromSrc = await hostUtilities('src');
     const missing = [...fromSrc.selectors].filter((s) => !fromDist.selectors.has(s));
     expect(missing.filter((s) => s !== '.container')).toEqual([]);
+  }, 60_000);
+  it('reads only --fila-* tokens and scopes every rule of its own (WP2.11)', async () => {
+    const { css } = await hostUtilities('dist');
+    // Utilities read the namespaced tokens where they apply (`@theme inline`).
+    expect(css).toMatch(/\.bg-fila-primary\s*\{\s*background-color:\s*var\(--fila-primary\);/);
+    expect(css).toMatch(/\.rounded-fila-lg\s*\{\s*border-radius:\s*var\(--fila-radius\);/);
+    // No read of a host's shadcn token (`--primary`, `--muted`, `--radius`, `--sidebar-border`…).
+    const shadcn = new RegExp(
+      `var\\(--(?:${COLOR_TOKENS.join('|')}|radius(?:-(?:sm|md|lg|xl|2xl|3xl|4xl))?|font-heading)\\)`,
+      'g',
+    );
+    expect(css.match(shadcn) ?? []).toEqual([]);
+
+    // styles.css alone (Tailwind's own preflight and utilities aside): tokens only on `:root`/`.dark`
+    // (zero specificity), every other selector inside `[data-fila-scope]`/`[data-fila-density]`.
+    const own = readFileSync(join(pkg, 'styles.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    const selectors = [...own.matchAll(/(?:^|[;{}])\s*([^;{}@]+?)\s*\{/g)]
+      .map(([, selector]) => selector?.replace(/\s+/g, ' ').trim() ?? '')
+      .filter((selector) => selector !== '' && !selector.startsWith('--'));
+    expect(selectors.length).toBeGreaterThan(10);
+    const unscoped = selectors
+      .flatMap((selector) => selector.split(/,(?![^(]*\))/).map((part) => part.trim()))
+      .filter(
+        (part) =>
+          part !== ':where(:root)' &&
+          part !== ':where(.dark)' &&
+          !/^\[data-fila-(scope|density)/.test(part),
+      );
+    expect(unscoped).toEqual([]);
   }, 60_000);
 });

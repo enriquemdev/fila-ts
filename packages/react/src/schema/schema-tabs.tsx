@@ -88,7 +88,7 @@ export function SchemaTabs<L extends { readonly type: string }, C>({
     >
       <Tabs.List
         data-slot="schema-tabs-list"
-        className="inline-flex w-fit max-w-full flex-wrap items-center gap-1 rounded-lg bg-muted p-1 text-muted-foreground"
+        className="inline-flex w-fit max-w-full flex-wrap items-center gap-1 rounded-fila-lg bg-fila-muted p-1 text-fila-muted-foreground"
       >
         {visibleTabs.map(({ key, tab, leafIds }) => {
           let errorCount = 0;
@@ -103,10 +103,10 @@ export function SchemaTabs<L extends { readonly type: string }, C>({
               value={key}
               data-slot="schema-tab"
               className={cn(
-                // `text-foreground/70`, not `text-muted-foreground`: the list is `bg-muted` (WCAG AA).
-                'inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 font-medium text-foreground/70 text-sm outline-none transition-colors',
-                'hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50',
-                'data-active:bg-background data-active:text-foreground data-active:shadow-xs',
+                // `text-fila-foreground/70`, not `text-fila-muted-foreground`: the list is `bg-fila-muted` (WCAG AA).
+                'inline-flex items-center gap-1.5 rounded-fila-md px-3 py-1.5 font-medium text-fila-foreground/70 text-sm outline-none transition-colors',
+                'hover:text-fila-foreground focus-visible:ring-3 focus-visible:ring-fila-ring/50',
+                'data-active:bg-fila-background data-active:text-fila-foreground data-active:shadow-xs',
               )}
             >
               <SchemaIcon name={tab.icon} icons={icons} />
@@ -131,7 +131,7 @@ export function SchemaTabs<L extends { readonly type: string }, C>({
           value={key}
           keepMounted={keepMounted}
           data-slot="schema-tab-panel"
-          className="outline-none focus-visible:ring-3 focus-visible:ring-ring/50 [&[hidden]]:hidden"
+          className="outline-none focus-visible:ring-3 focus-visible:ring-fila-ring/50 [&[hidden]]:hidden"
         >
           <div className={cn('grid gap-4', gridColumnsClass(tab.columns))}>
             {renderNodes(tab.schema, key)}

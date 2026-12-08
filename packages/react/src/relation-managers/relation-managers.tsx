@@ -177,7 +177,7 @@ export function RelationManagerTable({
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <h2
               id={headingId}
-              className="truncate font-heading font-semibold text-lg tracking-tight"
+              className="truncate font-fila-heading font-semibold text-lg tracking-tight"
             >
               {heading}
             </h2>

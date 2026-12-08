@@ -94,7 +94,7 @@ export function AdminShell({
         >
           <a
             href={`#${mainId}`}
-            className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-md focus:bg-background focus:px-3 focus:py-2 focus:text-sm focus:shadow-md focus:ring-3 focus:ring-ring/50"
+            className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-fila-md focus:bg-fila-background focus:px-3 focus:py-2 focus:text-sm focus:shadow-md focus:ring-3 focus:ring-fila-ring/50"
           >
             {context.labels.skipToContent}
           </a>

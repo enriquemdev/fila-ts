@@ -153,7 +153,9 @@ export function InfolistEntryView({
 
   if (!evaluateVisible(entry.visible, context)) return null;
 
-  const placeholder = <span className="text-muted-foreground">{entry.placeholder ?? '—'}</span>;
+  const placeholder = (
+    <span className="text-fila-muted-foreground">{entry.placeholder ?? '—'}</span>
+  );
 
   let valueNode: ReactNode;
   if (hasFormattedOverride) {
@@ -171,7 +173,7 @@ export function InfolistEntryView({
     valueNode = (
       <PanelLink
         href={linkHref}
-        className="font-medium text-primary underline-offset-4 hover:underline"
+        className="font-medium text-fila-primary underline-offset-4 hover:underline"
       >
         {valueNode}
       </PanelLink>
@@ -183,13 +185,13 @@ export function InfolistEntryView({
       <dl className="flex flex-col gap-1">
         <dt
           className={cn(
-            'font-medium text-muted-foreground text-xs',
+            'font-medium text-fila-muted-foreground text-xs',
             entry.hiddenLabel && 'sr-only',
           )}
         >
           {label}
         </dt>
-        <dd className="flex min-w-0 items-center gap-1.5 break-words text-foreground text-sm">
+        <dd className="flex min-w-0 items-center gap-1.5 break-words text-fila-foreground text-sm">
           <span className="min-w-0">{valueNode}</span>
           {copyText !== undefined && (
             <Button
@@ -201,7 +203,7 @@ export function InfolistEntryView({
               aria-label={copied ? `Copied ${label}` : `Copy ${label}`}
               title={copied ? 'Copied' : 'Copy'}
               onClick={() => void handleCopy()}
-              className="shrink-0 text-muted-foreground hover:text-foreground"
+              className="shrink-0 text-fila-muted-foreground hover:text-fila-foreground"
             >
               {copied ? (
                 <CheckIcon
@@ -220,7 +222,9 @@ export function InfolistEntryView({
           )}
         </dd>
       </dl>
-      {entry.helperText && <p className="mt-1 text-muted-foreground text-xs">{entry.helperText}</p>}
+      {entry.helperText && (
+        <p className="mt-1 text-fila-muted-foreground text-xs">{entry.helperText}</p>
+      )}
     </div>
   );
 }

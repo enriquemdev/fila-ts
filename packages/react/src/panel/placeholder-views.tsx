@@ -20,13 +20,13 @@ import type {
   FilaResourceViewProps,
 } from './views.ts';
 
-const linkClass = 'font-medium text-primary underline-offset-4 hover:underline';
+const linkClass = 'font-medium text-fila-primary underline-offset-4 hover:underline';
 const buttonClass =
-  'inline-flex h-8 items-center justify-center rounded-md border border-border bg-background px-3 text-sm font-medium shadow-xs hover:bg-muted disabled:pointer-events-none disabled:opacity-50';
+  'inline-flex h-8 items-center justify-center rounded-fila-md border border-fila-border bg-fila-background px-3 text-sm font-medium shadow-xs hover:bg-fila-muted disabled:pointer-events-none disabled:opacity-50';
 
 function Notice({ children }: { children: ReactNode }) {
   return (
-    <p className="rounded-md border border-border border-dashed p-3 text-muted-foreground text-sm">
+    <p className="rounded-fila-md border border-fila-border border-dashed p-3 text-fila-muted-foreground text-sm">
       {children}
     </p>
   );
@@ -34,7 +34,7 @@ function Notice({ children }: { children: ReactNode }) {
 
 function Loading() {
   return (
-    <p role="status" className="text-muted-foreground text-sm">
+    <p role="status" className="text-fila-muted-foreground text-sm">
       Loading…
     </p>
   );
@@ -43,9 +43,12 @@ function Loading() {
 function ErrorState({ error, recordLabel }: { error: unknown; recordLabel?: string }) {
   const { title, message } = describeError(error, recordLabel);
   return (
-    <div role="alert" className="rounded-md border border-destructive/40 bg-destructive/5 p-4">
-      <p className="font-medium text-destructive">{title}</p>
-      <p className="text-muted-foreground text-sm">{message}</p>
+    <div
+      role="alert"
+      className="rounded-fila-md border border-fila-destructive/40 bg-fila-destructive/5 p-4"
+    >
+      <p className="font-medium text-fila-destructive">{title}</p>
+      <p className="text-fila-muted-foreground text-sm">{message}</p>
     </div>
   );
 }
@@ -61,7 +64,7 @@ export function PlaceholderHome({ resources }: FilaHomeViewProps) {
           <li key={resource.name}>
             <PanelLink
               href={urls.list(resource)}
-              className="block rounded-lg border border-border p-4 hover:bg-muted"
+              className="block rounded-fila-lg border border-fila-border p-4 hover:bg-fila-muted"
             >
               <span className="font-medium">{resource.pluralLabel}</span>
             </PanelLink>
@@ -106,9 +109,9 @@ export function PlaceholderList({ resource }: FilaResourceViewProps) {
         <Loading />
       ) : (
         <>
-          <div className="overflow-x-auto rounded-md border border-border">
+          <div className="overflow-x-auto rounded-fila-md border border-fila-border">
             <table aria-label={resource.pluralLabel} className="w-full text-sm">
-              <thead className="bg-muted/50 text-left">
+              <thead className="bg-fila-muted/50 text-left">
                 <tr>
                   {columns.map((column) => (
                     <th key={column.field} scope="col" className="px-3 py-2 font-medium">
@@ -125,7 +128,7 @@ export function PlaceholderList({ resource }: FilaResourceViewProps) {
                   <tr>
                     <td
                       colSpan={columns.length + 1}
-                      className="px-3 py-6 text-center text-muted-foreground"
+                      className="px-3 py-6 text-center text-fila-muted-foreground"
                     >
                       No {resource.pluralLabel.toLowerCase()} found
                     </td>
@@ -134,7 +137,7 @@ export function PlaceholderList({ resource }: FilaResourceViewProps) {
                   result.data.map((record) => {
                     const id = record.id;
                     return (
-                      <tr key={String(id)} className="border-border border-t">
+                      <tr key={String(id)} className="border-fila-border border-t">
                         {columns.map((column, index) => {
                           const text = displayValue(
                             readPath(record, column.field),
@@ -171,7 +174,7 @@ export function PlaceholderList({ resource }: FilaResourceViewProps) {
             </table>
           </div>
           <nav aria-label="Pagination" className="flex items-center justify-between gap-3 text-sm">
-            <span className="text-muted-foreground">
+            <span className="text-fila-muted-foreground">
               Page {page} of {pages} · {total} records
             </span>
             <span className="flex gap-2">
@@ -220,7 +223,7 @@ function FieldList({ resource }: FilaResourceViewProps) {
       <h2 id={headingId} className="font-medium text-sm">
         Form fields
       </h2>
-      <ul className="list-inside list-disc text-muted-foreground text-sm">
+      <ul className="list-inside list-disc text-fila-muted-foreground text-sm">
         {resource.form.fields.map((field) => (
           <li key={field.name}>
             {field.label ?? field.name} <span className="font-mono">({field.type})</span>
@@ -271,7 +274,7 @@ export function PlaceholderShow(props: FilaRecordViewProps) {
           {keys.map((key) => (
             <div key={key} className="contents">
               <dt className="font-medium">{columnLabel({ field: key })}</dt>
-              <dd className="text-muted-foreground">{displayValue(result[key])}</dd>
+              <dd className="text-fila-muted-foreground">{displayValue(result[key])}</dd>
             </div>
           ))}
         </dl>
@@ -296,7 +299,7 @@ export function PlaceholderEdit(props: FilaRecordViewProps) {
       ) : query.isLoading || !result ? (
         <Loading />
       ) : (
-        <pre className="overflow-x-auto rounded-md bg-muted p-3 text-xs">
+        <pre className="overflow-x-auto rounded-fila-md bg-fila-muted p-3 text-xs">
           {JSON.stringify(result, null, 2)}
         </pre>
       )}

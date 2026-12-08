@@ -84,7 +84,7 @@ export function FormFieldRenderer({
   const label = required ? (
     <>
       {meta.label}
-      <span aria-hidden className="text-destructive">
+      <span aria-hidden className="text-fila-destructive">
         *
       </span>
     </>

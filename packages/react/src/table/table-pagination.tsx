@@ -45,14 +45,14 @@ export function TablePagination({
       aria-label="Pagination"
       className="flex flex-col-reverse gap-3 text-sm sm:flex-row sm:items-center sm:justify-between"
     >
-      <p className="text-muted-foreground" aria-live="polite">
+      <p className="text-fila-muted-foreground" aria-live="polite">
         {total === 0
           ? 'No records'
           : `Showing ${formatNumber(from)}–${formatNumber(to)} of ${formatNumber(total)}`}
       </p>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <div className="flex items-center gap-2">
-          <span id={perPageId} className="text-muted-foreground">
+          <span id={perPageId} className="text-fila-muted-foreground">
             Rows per page
           </span>
           <Select

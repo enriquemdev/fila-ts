@@ -301,14 +301,14 @@ export function FileFieldControl({
       />
 
       {uploading && (
-        <div role="status" className="flex items-center gap-2 text-muted-foreground text-sm">
+        <div role="status" className="flex items-center gap-2 text-fila-muted-foreground text-sm">
           <Spinner aria-hidden />
           <span>Uploading…</span>
         </div>
       )}
 
       {uploadError && (
-        <p role="alert" className="text-destructive text-sm">
+        <p role="alert" className="text-fila-destructive text-sm">
           {uploadError}
         </p>
       )}
@@ -324,7 +324,7 @@ export function FileFieldControl({
             return (
               <li
                 key={key}
-                className="flex items-center justify-between gap-3 rounded-md border bg-muted/30 px-3 py-2"
+                className="flex items-center justify-between gap-3 rounded-fila-md border bg-fila-muted/30 px-3 py-2"
               >
                 <div className="flex min-w-0 items-center gap-3">
                   {isImage && previewUrl ? (
@@ -332,10 +332,10 @@ export function FileFieldControl({
                     <img
                       src={previewUrl}
                       alt={displayName}
-                      className="size-12 shrink-0 rounded-md border object-cover"
+                      className="size-12 shrink-0 rounded-fila-md border object-cover"
                     />
                   ) : (
-                    <div className="flex size-10 shrink-0 items-center justify-center rounded-md border bg-background text-muted-foreground">
+                    <div className="flex size-10 shrink-0 items-center justify-center rounded-fila-md border bg-fila-background text-fila-muted-foreground">
                       <FileIcon className="size-5" aria-hidden />
                     </div>
                   )}
@@ -353,7 +353,7 @@ export function FileFieldControl({
                       <p className="truncate font-medium text-sm">{displayName}</p>
                     )}
                     {local && (
-                      <p className="text-muted-foreground text-xs">
+                      <p className="text-fila-muted-foreground text-xs">
                         {formatByteSize(local.size)} · {local.type}
                       </p>
                     )}

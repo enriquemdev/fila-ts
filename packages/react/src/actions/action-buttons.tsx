@@ -60,7 +60,7 @@ export function ActionButton({
       className={cn(
         danger &&
           variant !== 'destructive' &&
-          'text-destructive hover:bg-destructive/10 hover:text-destructive',
+          'text-fila-destructive hover:bg-fila-destructive/10 hover:text-fila-destructive',
         className,
       )}
       aria-label={ariaLabel}
@@ -199,7 +199,7 @@ export function RecordPageActions({
             type="button"
             variant="outline"
             size={size}
-            className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+            className="text-fila-destructive hover:bg-fila-destructive/10 hover:text-fila-destructive"
             onClick={() => setDeleting({ id, title })}
           >
             <Trash2Icon data-icon="inline-start" aria-hidden />

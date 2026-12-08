@@ -176,7 +176,7 @@ export function TableToolbar({
         </Button>
       )}
       {limitNotice && (
-        <p role="status" className="w-full text-muted-foreground text-xs">
+        <p role="status" className="w-full text-fila-muted-foreground text-xs">
           {limitNotice}
         </p>
       )}
@@ -356,7 +356,7 @@ function TrashedFilterControl({
       }}
     >
       <SelectTrigger aria-labelledby={labelId} className="min-w-36">
-        <span id={labelId} className="text-muted-foreground">
+        <span id={labelId} className="text-fila-muted-foreground">
           Trash
         </span>
         <SelectValue />
@@ -395,7 +395,7 @@ function LabeledSelect({
       onValueChange={(next) => onChange(typeof next === 'string' ? next : ALL)}
     >
       <SelectTrigger aria-labelledby={labelId} className="min-w-32">
-        <span id={labelId} className="text-muted-foreground">
+        <span id={labelId} className="text-fila-muted-foreground">
           {label}
         </span>
         <SelectValue />
@@ -454,11 +454,14 @@ function MultiTrigger({ label, selected }: { label: string; selected: readonly s
       render={
         <Button
           variant="outline"
-          className={cn('min-w-32 justify-between', selected.length > 0 && 'border-primary/50')}
+          className={cn(
+            'min-w-32 justify-between',
+            selected.length > 0 && 'border-fila-primary/50',
+          )}
         />
       }
     >
-      <span className="text-muted-foreground">{label}</span>
+      <span className="text-fila-muted-foreground">{label}</span>
       {selected.length === 1 ? (
         <span className="max-w-40 truncate">{selected[0]}</span>
       ) : selected.length > 1 ? (
@@ -467,7 +470,7 @@ function MultiTrigger({ label, selected }: { label: string; selected: readonly s
           <span className="sr-only"> selected</span>
         </Badge>
       ) : null}
-      <ChevronDownIcon data-icon="inline-end" aria-hidden className="text-muted-foreground" />
+      <ChevronDownIcon data-icon="inline-end" aria-hidden className="text-fila-muted-foreground" />
     </PopoverTrigger>
   );
 }
@@ -488,12 +491,12 @@ function OptionList({
   const selected = new Set(value.map(String));
   const atLimit = maxSelected !== undefined && value.length >= maxSelected;
   if (options.length === 0) {
-    return <p className="px-1 py-2 text-muted-foreground text-sm">No options</p>;
+    return <p className="px-1 py-2 text-fila-muted-foreground text-sm">No options</p>;
   }
   return (
     <div className="flex flex-col gap-1">
       {atLimit && (
-        <p role="status" className="px-1 text-muted-foreground text-xs">
+        <p role="status" className="px-1 text-fila-muted-foreground text-xs">
           Maximum of {maxSelected} selections reached.
         </p>
       )}
@@ -507,8 +510,8 @@ function OptionList({
             <label
               key={String(option.value)}
               className={cn(
-                'flex items-center gap-2 rounded-md px-1.5 py-1',
-                disabled ? 'cursor-not-allowed opacity-50' : 'cursor-pointer hover:bg-muted',
+                'flex items-center gap-2 rounded-fila-md px-1.5 py-1',
+                disabled ? 'cursor-not-allowed opacity-50' : 'cursor-pointer hover:bg-fila-muted',
               )}
             >
               <Checkbox
@@ -673,11 +676,11 @@ function RelationFilter({
           )}
         </InputGroup>
         {results.isError ? (
-          <p role="alert" className="px-1 py-2 text-destructive text-sm">
+          <p role="alert" className="px-1 py-2 text-fila-destructive text-sm">
             Could not load the options.
           </p>
         ) : results.isPending && open ? (
-          <p role="status" className="px-1 py-2 text-muted-foreground text-sm">
+          <p role="status" className="px-1 py-2 text-fila-muted-foreground text-sm">
             Loading…
           </p>
         ) : (

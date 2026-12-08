@@ -64,37 +64,43 @@ export function SchemaSection<L extends { readonly type: string }, C>({
     const headingContent = (
       <div className="flex flex-col gap-1">
         {(node.heading || node.icon || isCollapsible) && (
-          <h2 id={headingId} className="font-heading font-medium text-base leading-snug">
+          <h2 id={headingId} className="font-fila-heading font-medium text-base leading-snug">
             {isCollapsible ? (
               <CollapsibleTrigger
                 render={
                   <button
                     type="button"
-                    className="flex w-full items-center justify-between gap-2 rounded-md text-left outline-none hover:text-foreground/80 focus-visible:ring-3 focus-visible:ring-ring/50"
+                    className="flex w-full items-center justify-between gap-2 rounded-fila-md text-left outline-none hover:text-fila-foreground/80 focus-visible:ring-3 focus-visible:ring-fila-ring/50"
                   />
                 }
               >
                 <span className="inline-flex items-center gap-2">
-                  <SchemaIcon name={node.icon} icons={icons} className="text-muted-foreground" />
+                  <SchemaIcon
+                    name={node.icon}
+                    icons={icons}
+                    className="text-fila-muted-foreground"
+                  />
                   <span>{node.heading ?? 'Details'}</span>
                 </span>
                 <ChevronDownIcon
                   aria-hidden
                   className={cn(
-                    'size-4 shrink-0 text-muted-foreground transition-transform duration-150',
+                    'size-4 shrink-0 text-fila-muted-foreground transition-transform duration-150',
                     open && 'rotate-180',
                   )}
                 />
               </CollapsibleTrigger>
             ) : (
               <span className="inline-flex items-center gap-2">
-                <SchemaIcon name={node.icon} icons={icons} className="text-muted-foreground" />
+                <SchemaIcon name={node.icon} icons={icons} className="text-fila-muted-foreground" />
                 {node.heading}
               </span>
             )}
           </h2>
         )}
-        {node.description && <p className="text-muted-foreground text-sm">{node.description}</p>}
+        {node.description && (
+          <p className="text-fila-muted-foreground text-sm">{node.description}</p>
+        )}
       </div>
     );
 
@@ -141,23 +147,27 @@ export function SchemaSection<L extends { readonly type: string }, C>({
       <Collapsible open={open} onOpenChange={setOpen} data-slot="schema-section">
         <Card>
           <CardHeader>
-            <h2 id={headingId} className="font-heading font-medium text-base leading-snug">
+            <h2 id={headingId} className="font-fila-heading font-medium text-base leading-snug">
               <CollapsibleTrigger
                 render={
                   <button
                     type="button"
-                    className="flex w-full items-center justify-between gap-2 rounded-md text-left outline-none hover:text-foreground/80 focus-visible:ring-3 focus-visible:ring-ring/50"
+                    className="flex w-full items-center justify-between gap-2 rounded-fila-md text-left outline-none hover:text-fila-foreground/80 focus-visible:ring-3 focus-visible:ring-fila-ring/50"
                   />
                 }
               >
                 <span className="inline-flex items-center gap-2">
-                  <SchemaIcon name={node.icon} icons={icons} className="text-muted-foreground" />
+                  <SchemaIcon
+                    name={node.icon}
+                    icons={icons}
+                    className="text-fila-muted-foreground"
+                  />
                   <span>{node.heading ?? 'Details'}</span>
                 </span>
                 <ChevronDownIcon
                   aria-hidden
                   className={cn(
-                    'size-4 shrink-0 text-muted-foreground transition-transform duration-150',
+                    'size-4 shrink-0 text-fila-muted-foreground transition-transform duration-150',
                     open && 'rotate-180',
                   )}
                 />
@@ -185,9 +195,9 @@ export function SchemaSection<L extends { readonly type: string }, C>({
             <h2
               id={headingId}
               data-slot="card-title"
-              className="flex items-center gap-2 font-heading font-medium text-base leading-snug"
+              className="flex items-center gap-2 font-fila-heading font-medium text-base leading-snug"
             >
-              <SchemaIcon name={node.icon} icons={icons} className="text-muted-foreground" />
+              <SchemaIcon name={node.icon} icons={icons} className="text-fila-muted-foreground" />
               {node.heading}
             </h2>
           )}

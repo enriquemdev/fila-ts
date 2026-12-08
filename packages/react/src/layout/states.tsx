@@ -61,9 +61,9 @@ export function ErrorState({
   className,
 }: ErrorStateProps) {
   return (
-    <Empty role="alert" className={cn('border border-destructive/30', className)}>
+    <Empty role="alert" className={cn('border border-fila-destructive/30', className)}>
       <EmptyHeader>
-        <EmptyMedia variant="icon" className="bg-destructive/10 text-destructive">
+        <EmptyMedia variant="icon" className="bg-fila-destructive/10 text-fila-destructive">
           <CircleAlertIcon aria-hidden />
         </EmptyMedia>
         <EmptyTitle>{title}</EmptyTitle>
@@ -123,7 +123,7 @@ export function LoadingState({
       aria-live="polite"
       aria-busy="true"
       className={cn(
-        'flex flex-1 items-center justify-center gap-2 p-6 text-muted-foreground text-sm',
+        'flex flex-1 items-center justify-center gap-2 p-6 text-fila-muted-foreground text-sm',
         className,
       )}
     >

@@ -1,7 +1,7 @@
 {
   "name": "@fila-ts/react",
   "version": "0.0.0",
-  "description": "React/Next.js admin panel UI for fila-ts (Refine + shadcn/ui tokens).",
+  "description": "React/Next.js admin panel UI for fila-ts (Refine + shadcn/ui, namespaced --fila-* tokens).",
   "license": "MIT",
   "type": "module",
   "sideEffects": [
@@ -40,7 +40,9 @@
     "test": "vitest run",
     "registry:diff": "node scripts/registry.mjs diff",
     "registry:local": "node scripts/registry.mjs local",
-    "registry:update": "node scripts/registry.mjs update"
+    "registry:update": "node scripts/registry.mjs update",
+    "tokens:namespace": "node scripts/fila-tokens.mjs",
+    "tokens:check": "node scripts/fila-tokens.mjs --check"
   },
   "dependencies": {
     "class-variance-authority": "0.7.1",

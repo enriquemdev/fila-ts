@@ -160,7 +160,7 @@ export function ResourceView({
       <div>
         <PanelLink
           href={listHref}
-          className="font-medium text-primary text-sm underline-offset-4 hover:underline"
+          className="font-medium text-fila-primary text-sm underline-offset-4 hover:underline"
         >
           Back to {resource.pluralLabel.toLowerCase()}
         </PanelLink>

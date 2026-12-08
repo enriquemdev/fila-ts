@@ -302,11 +302,15 @@ export function QueryBuilder({
         render={
           <Button
             variant="outline"
-            className={cn('justify-between', activeCount > 0 && 'border-primary/50')}
+            className={cn('justify-between', activeCount > 0 && 'border-fila-primary/50')}
           />
         }
       >
-        <ListFilterIcon data-icon="inline-start" aria-hidden className="text-muted-foreground" />
+        <ListFilterIcon
+          data-icon="inline-start"
+          aria-hidden
+          className="text-fila-muted-foreground"
+        />
         Filters
         {activeCount > 0 && (
           <Badge variant="secondary">
@@ -327,7 +331,7 @@ export function QueryBuilder({
             <h4 id={titleId} className="font-medium text-sm leading-none">
               Advanced filters
             </h4>
-            <p id={descId} className="text-muted-foreground text-xs">
+            <p id={descId} className="text-fila-muted-foreground text-xs">
               {draft.children.length > 0
                 ? 'Combine conditions with AND / OR groups.'
                 : 'Add a condition or group to refine rows.'}
@@ -335,7 +339,7 @@ export function QueryBuilder({
           </div>
           {draft.children.length > 0 && (
             <div className="flex items-center gap-1.5">
-              <span className="text-muted-foreground text-xs">Match</span>
+              <span className="text-fila-muted-foreground text-xs">Match</span>
               <Select
                 items={MATCH_ITEMS}
                 value={draft.operator}
@@ -427,7 +431,7 @@ export function QueryBuilder({
         </div>
 
         {limitNotice && (
-          <p role="status" className="text-muted-foreground text-xs">
+          <p role="status" className="text-fila-muted-foreground text-xs">
             {limitNotice}
           </p>
         )}
@@ -548,11 +552,11 @@ function QueryBuilderNodeRow(props: QueryBuilderNodeRowProps) {
   if (node.kind === 'group') {
     const groupDepth = depth + 1;
     return (
-      <li className="flex flex-col gap-2 rounded-md border border-border bg-muted/30 p-3">
+      <li className="flex flex-col gap-2 rounded-fila-md border border-fila-border bg-fila-muted/30 p-3">
         <fieldset aria-label={`Group ${path}`} className="flex min-w-0 flex-col gap-2">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <span className="min-w-10 font-medium text-muted-foreground text-xs">
+              <span className="min-w-10 font-medium text-fila-muted-foreground text-xs">
                 {combinator}
               </span>
               <Select
@@ -737,7 +741,9 @@ function ConditionRow({
         aria-label={`Condition ${path}`}
         className="flex min-w-0 flex-wrap items-center gap-2"
       >
-        <span className="min-w-10 font-medium text-muted-foreground text-xs">{combinator}</span>
+        <span className="min-w-10 font-medium text-fila-muted-foreground text-xs">
+          {combinator}
+        </span>
 
         <Select items={fieldItems} value={spec.path} onValueChange={handleFieldChange}>
           <SelectTrigger
@@ -802,7 +808,7 @@ function ConditionRow({
         </Button>
       </fieldset>
       {error && (
-        <p id={errorId} role="alert" className="pl-12 text-destructive text-xs">
+        <p id={errorId} role="alert" className="pl-12 text-fila-destructive text-xs">
           {error}
         </p>
       )}
@@ -924,7 +930,7 @@ function ConditionValueEditor({
             onChangeDebounced={(next) => onChangeDebounced([next, rawTo])}
             onFlush={onFlush}
           />
-          <span className="text-muted-foreground text-xs" aria-hidden>
+          <span className="text-fila-muted-foreground text-xs" aria-hidden>
             –
           </span>
           <DateScalarEditor
@@ -1006,7 +1012,7 @@ function ConditionValueEditor({
             if (event.key === 'Enter') onFlush();
           }}
         />
-        <span className="text-muted-foreground text-xs" aria-hidden>
+        <span className="text-fila-muted-foreground text-xs" aria-hidden>
           –
         </span>
         <Input
@@ -1145,7 +1151,7 @@ function EnumMultiValueEditor({
       >
         <span className="sr-only">Value: </span>
         {selectedLabels.length === 0 ? (
-          <span className="text-muted-foreground">Select…</span>
+          <span className="text-fila-muted-foreground">Select…</span>
         ) : selectedLabels.length === 1 ? (
           <span className="max-w-32 truncate">{selectedLabels[0]}</span>
         ) : (
@@ -1154,12 +1160,16 @@ function EnumMultiValueEditor({
             <span className="sr-only"> selected</span>
           </Badge>
         )}
-        <ChevronDownIcon data-icon="inline-end" aria-hidden className="text-muted-foreground" />
+        <ChevronDownIcon
+          data-icon="inline-end"
+          aria-hidden
+          className="text-fila-muted-foreground"
+        />
       </PopoverTrigger>
       <PopoverContent align="start" className="w-56 p-2" aria-label={`${label} values`}>
         <div className="flex flex-col gap-1">
           {atLimit && (
-            <p role="status" className="px-1 text-muted-foreground text-xs">
+            <p role="status" className="px-1 text-fila-muted-foreground text-xs">
               Maximum of {MAX_IN_VALUES} values reached.
             </p>
           )}
@@ -1174,8 +1184,10 @@ function EnumMultiValueEditor({
                 <label
                   key={key}
                   className={cn(
-                    'flex items-center gap-2 rounded-md px-1.5 py-1 text-xs',
-                    disabled ? 'cursor-not-allowed opacity-50' : 'cursor-pointer hover:bg-muted',
+                    'flex items-center gap-2 rounded-fila-md px-1.5 py-1 text-xs',
+                    disabled
+                      ? 'cursor-not-allowed opacity-50'
+                      : 'cursor-pointer hover:bg-fila-muted',
                   )}
                 >
                   <Checkbox
@@ -1287,12 +1299,12 @@ function MultiValueInput({
         </div>
       </div>
       {atLimit && (
-        <p role="status" className="text-muted-foreground text-xs">
+        <p role="status" className="text-fila-muted-foreground text-xs">
           Maximum of {MAX_IN_VALUES} values reached.
         </p>
       )}
       {itemError && (
-        <p role="alert" className="text-destructive text-xs">
+        <p role="alert" className="text-fila-destructive text-xs">
           {itemError}
         </p>
       )}
@@ -1394,7 +1406,7 @@ function RelationValueEditor({
       >
         <span className="sr-only">Value: </span>
         {selectedLabels.length === 0 ? (
-          <span className="text-muted-foreground">Select…</span>
+          <span className="text-fila-muted-foreground">Select…</span>
         ) : selectedLabels.length === 1 ? (
           <span className="max-w-32 truncate">{selectedLabels[0]}</span>
         ) : (
@@ -1403,7 +1415,11 @@ function RelationValueEditor({
             <span className="sr-only"> selected</span>
           </Badge>
         )}
-        <ChevronDownIcon data-icon="inline-end" aria-hidden className="text-muted-foreground" />
+        <ChevronDownIcon
+          data-icon="inline-end"
+          aria-hidden
+          className="text-fila-muted-foreground"
+        />
       </PopoverTrigger>
       <PopoverContent align="start" className="w-60 p-2" aria-label={label}>
         <div className="flex flex-col gap-1.5">
@@ -1425,20 +1441,20 @@ function RelationValueEditor({
             )}
           </InputGroup>
           {atLimit && (
-            <p role="status" className="px-1 text-muted-foreground text-xs">
+            <p role="status" className="px-1 text-fila-muted-foreground text-xs">
               Maximum of {MAX_IN_VALUES} values reached.
             </p>
           )}
           {results.isError ? (
-            <p role="alert" className="px-1 py-2 text-destructive text-xs">
+            <p role="alert" className="px-1 py-2 text-fila-destructive text-xs">
               Could not load the options.
             </p>
           ) : results.isPending && open ? (
-            <p role="status" className="px-1 py-2 text-muted-foreground text-xs">
+            <p role="status" className="px-1 py-2 text-fila-muted-foreground text-xs">
               Loading…
             </p>
           ) : options.length === 0 ? (
-            <p className="px-1 py-2 text-muted-foreground text-xs">No options</p>
+            <p className="px-1 py-2 text-fila-muted-foreground text-xs">No options</p>
           ) : multiple ? (
             <fieldset className="flex max-h-56 flex-col gap-0.5 overflow-y-auto">
               <legend className="sr-only">{label}</legend>
@@ -1451,8 +1467,10 @@ function RelationValueEditor({
                   <label
                     key={key}
                     className={cn(
-                      'flex items-center gap-2 rounded-md px-1.5 py-1 text-xs',
-                      disabled ? 'cursor-not-allowed opacity-50' : 'cursor-pointer hover:bg-muted',
+                      'flex items-center gap-2 rounded-fila-md px-1.5 py-1 text-xs',
+                      disabled
+                        ? 'cursor-not-allowed opacity-50'
+                        : 'cursor-pointer hover:bg-fila-muted',
                     )}
                   >
                     <Checkbox
@@ -1486,7 +1504,7 @@ function RelationValueEditor({
                   // biome-ignore lint/a11y/noLabelWithoutControl: Base UI Radio renders role="radio" inside the label.
                   <label
                     key={key}
-                    className="flex cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-xs hover:bg-muted"
+                    className="flex cursor-pointer items-center gap-2 rounded-fila-md px-1.5 py-1 text-xs hover:bg-fila-muted"
                   >
                     <RadioGroupItem value={key} />
                     <span className="truncate">{option.label}</span>
